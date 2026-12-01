@@ -1,0 +1,10 @@
+# No newspaper source is configured or enabled in Phase 0.
+newspapers:
+  - newspaper_id: example-unconfigured
+    newspaper_name: null
+    official_website: null
+    authorized_feed_or_source: null
+    language: null
+    relevant_sections: [national, international, sports, economy]
+    copyright_policy: Permission and terms must be documented before any reuse.
+    enabled: false

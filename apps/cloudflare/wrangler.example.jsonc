@@ -1,0 +1,6 @@
+{
+  // Copy to wrangler.jsonc for local development; no real account IDs here.
+  "name": "exam-update-hub-health",
+  "main": "src/index.ts",
+  "compatibility_date": "2025-04-01"
+}

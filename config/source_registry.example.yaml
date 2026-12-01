@@ -1,0 +1,212 @@
+# Illustrative entries only; null URLs require verification. No monitoring is enabled.
+sources:
+- source_id: ssc
+  organization: Staff Selection Commission
+  category: central-exams
+  official_homepage: https://ssc.gov.in/
+  recruitment_url: null
+  notification_url: null
+  admit_card_url: null
+  result_url: null
+  answer_key_url: null
+  priority: high
+  monitoring_interval: 15m
+  parser_type: unselected
+  enabled: false
+  last_checked: null
+  notes: Subpages, terms and parser need verification; no monitoring enabled.
+- source_id: ibps
+  organization: Institute of Banking Personnel Selection
+  category: banking
+  official_homepage: https://www.ibps.in/
+  recruitment_url: null
+  notification_url: null
+  admit_card_url: null
+  result_url: null
+  answer_key_url: null
+  priority: high
+  monitoring_interval: 30m
+  parser_type: unselected
+  enabled: false
+  last_checked: null
+  notes: Subpages, terms and parser need verification; no monitoring enabled.
+- source_id: uppsc
+  organization: Uttar Pradesh Public Service Commission
+  category: state-exams
+  official_homepage: https://uppsc.up.nic.in/
+  recruitment_url: null
+  notification_url: null
+  admit_card_url: null
+  result_url: null
+  answer_key_url: null
+  priority: high
+  monitoring_interval: 30m
+  parser_type: unselected
+  enabled: false
+  last_checked: null
+  notes: Subpages, terms and parser require verification; disabled.
+- source_id: upsssc
+  organization: Uttar Pradesh Subordinate Services Selection Commission
+  category: state-exams
+  official_homepage: null
+  recruitment_url: null
+  notification_url: null
+  admit_card_url: null
+  result_url: null
+  answer_key_url: null
+  priority: high
+  monitoring_interval: 30m
+  parser_type: unselected
+  enabled: false
+  last_checked: null
+  notes: Homepage and subpages require verification before activation.
+- source_id: sbi
+  organization: State Bank of India Careers
+  category: banking
+  official_homepage: null
+  recruitment_url: null
+  notification_url: null
+  admit_card_url: null
+  result_url: null
+  answer_key_url: null
+  priority: high
+  monitoring_interval: 30m
+  parser_type: unselected
+  enabled: false
+  last_checked: null
+  notes: Homepage and subpages require verification before activation.
+- source_id: icar
+  organization: Indian Council of Agricultural Research
+  category: agriculture
+  official_homepage: https://icar.org.in/
+  recruitment_url: null
+  notification_url: null
+  admit_card_url: null
+  result_url: null
+  answer_key_url: null
+  priority: high
+  monitoring_interval: 30m
+  parser_type: unselected
+  enabled: false
+  last_checked: null
+  notes: Subpages, terms and parser require verification; disabled.
+- source_id: iari
+  organization: Indian Agricultural Research Institute
+  category: agriculture
+  official_homepage: null
+  recruitment_url: null
+  notification_url: null
+  admit_card_url: null
+  result_url: null
+  answer_key_url: null
+  priority: high
+  monitoring_interval: 30m
+  parser_type: unselected
+  enabled: false
+  last_checked: null
+  notes: Homepage and subpages require verification before activation.
+- source_id: asrb
+  organization: Agricultural Scientists Recruitment Board
+  category: agriculture
+  official_homepage: https://asrb.gov.in/
+  recruitment_url: null
+  notification_url: null
+  admit_card_url: null
+  result_url: null
+  answer_key_url: null
+  priority: high
+  monitoring_interval: 30m
+  parser_type: unselected
+  enabled: false
+  last_checked: null
+  notes: Subpages, terms and parser require verification; disabled.
+- source_id: iffco
+  organization: Indian Farmers Fertiliser Cooperative
+  category: agriculture
+  official_homepage: null
+  recruitment_url: null
+  notification_url: null
+  admit_card_url: null
+  result_url: null
+  answer_key_url: null
+  priority: high
+  monitoring_interval: 30m
+  parser_type: unselected
+  enabled: false
+  last_checked: null
+  notes: Homepage and subpages require verification before activation.
+- source_id: nabard
+  organization: National Bank for Agriculture and Rural Development
+  category: banking
+  official_homepage: null
+  recruitment_url: null
+  notification_url: null
+  admit_card_url: null
+  result_url: null
+  answer_key_url: null
+  priority: high
+  monitoring_interval: 30m
+  parser_type: unselected
+  enabled: false
+  last_checked: null
+  notes: Homepage and subpages require verification before activation.
+- source_id: fci
+  organization: Food Corporation of India
+  category: central-exams
+  official_homepage: null
+  recruitment_url: null
+  notification_url: null
+  admit_card_url: null
+  result_url: null
+  answer_key_url: null
+  priority: high
+  monitoring_interval: 30m
+  parser_type: unselected
+  enabled: false
+  last_checked: null
+  notes: Homepage and subpages require verification before activation.
+- source_id: upsc
+  organization: Union Public Service Commission
+  category: central-exams
+  official_homepage: null
+  recruitment_url: null
+  notification_url: null
+  admit_card_url: null
+  result_url: null
+  answer_key_url: null
+  priority: high
+  monitoring_interval: 30m
+  parser_type: unselected
+  enabled: false
+  last_checked: null
+  notes: Homepage and subpages require verification before activation.
+- source_id: nta
+  organization: National Testing Agency
+  category: examinations
+  official_homepage: null
+  recruitment_url: null
+  notification_url: null
+  admit_card_url: null
+  result_url: null
+  answer_key_url: null
+  priority: high
+  monitoring_interval: 30m
+  parser_type: unselected
+  enabled: false
+  last_checked: null
+  notes: Homepage and subpages require verification before activation.
+- source_id: rrb
+  organization: Railway Recruitment Boards
+  category: railways
+  official_homepage: https://rrb.indianrailways.gov.in/
+  recruitment_url: null
+  notification_url: null
+  admit_card_url: null
+  result_url: null
+  answer_key_url: null
+  priority: high
+  monitoring_interval: 30m
+  parser_type: unselected
+  enabled: false
+  last_checked: null
+  notes: Subpages, terms and parser require verification; disabled.

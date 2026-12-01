@@ -1,0 +1,7 @@
+# Illustrative editorial rules, not an implemented scoring engine.
+criteria:
+  official_source: 5
+  exam_relevance: 4
+  timely_deadline: 3
+  missing_verification: -10
+auto_publish: false

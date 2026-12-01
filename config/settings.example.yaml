@@ -1,0 +1,8 @@
+project:
+  name: EXAM UPDATE HUB
+  timezone: Asia/Kolkata
+  phase: foundation
+  enable_live_integrations: false
+retention:
+  temporary_days: 7  # proposal; not enforced in Phase 0
+  delete_after_verified_delivery: true  # future policy, not active
