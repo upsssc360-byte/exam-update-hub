@@ -1,0 +1,11 @@
+# Database schema — incomplete local foundation
+
+**Implemented:** three sequential additive SQL migrations and a parameterized jobs repository, tested against local SQLite. **Not implemented:** remaining repositories, a live D1 database/binding, outbox, worker integration, consumer, reliable recovery and production/staging migrations. No cloud database has been created. The job repository is not a complete orchestrator and must not be treated as one.
+
+`0001` creates `sources`, `jobs`, `content_items`, `deliveries`, `audit_logs` and `system_health`; `0002` adds due-job, delivery and audit indexes plus the lifecycle trigger; `0003` adds approvals and its resource index. Source-to-content and jobs/content-to-deliveries have foreign keys. Audit and approval resource references are polymorphic and cannot be database foreign keys; future authorization must validate them. Unique idempotency keys, source/URL pairs and content hashes prevent common duplicates; JSON objects and bounded strings use SQLite checks. Source URLs, semantic timestamps, metadata sensitivity, schemas and authorization require additional application-level validation. The timestamp shape checks are not full calendar validation. A caller must use parameter binding and UTC ISO timestamps. Short original summaries only: no newspaper full text, credentials or unnecessary student data.
+
+All seven tables are tested by Python SQLite tests; only the jobs repository has repository tests. D1 implicitly enforces foreign keys; no live D1 compatibility or load test was done. [D1 foreign keys](https://developers.cloudflare.com/d1/sql-api/foreign-keys/), checked 2026-12-01.
+
+## Migration and rollback
+
+Never apply Phase 2 migrations to production. For future use, review the schema, test migrations on an isolated synthetic database, verify a restorable backup, then apply by explicit environment using Wrangler. Migration versions are immutable after release. Rollback may require a separately reviewed forward corrective migration or restore from verified backup; do not blindly drop tables, especially with data. No rollback or restore has been executed. The current schema lacks a transactional outbox and processing lease/fencing; therefore queue delivery and crash recovery are not yet safe for activation.

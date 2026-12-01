@@ -1,0 +1,5 @@
+# Phase 2 cost analysis — local foundation only
+
+No Phase 2 cloud resource or paid subscription has been created. Recheck prices before any activation. Official figures checked 2026-12-01: Workers Free 100,000 requests/day and 10ms CPU per invocation; five cron triggers/account ([limits](https://developers.cloudflare.com/workers/platform/limits/)). D1 Free 5 million rows read/day, 100,000 rows written/day and 5 GB total storage ([pricing](https://developers.cloudflare.com/d1/platform/pricing/)). Queues Free 10,000 operations/day, 24-hour retention; a message typically consumes three operations plus retries ([pricing](https://developers.cloudflare.com/queues/platform/pricing/)). D1 indexes also cost writes. Limits are shared, are not unlimited and may change.
+
+70% warning and 85% non-critical pause remain proposed, not implemented. Alerts are not a guaranteed invoice cap. Do not enable R2, paid plans or any billable service without explicit approval; R2 setup can require subscription. Batch limits, duplicate suppression and retries require implementation and tests before activation. No actual projected usage or invoice is verified.
