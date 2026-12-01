@@ -91,7 +91,7 @@ python -m pip install -r requirements-dev.txt
 npm run dev --workspace @exam-hub/dashboard
 ```
 
-Open the local Vite URL printed by the command. The page has no external runtime API or font dependency. Worker local development is documented in [apps/cloudflare](apps/cloudflare/README.md). No production deployment is included.
+Open the local Vite URL printed by the command. The page has no external runtime API or font dependency. Worker local development is documented in [apps/cloudflare](apps/cloudflare/README.md). The owner manually deployed the health-only Worker; no automated deployment is included. See [deployment runbook](docs/DEPLOYMENT_RUNBOOK.md).
 
 ## Environment Variables
 No environment variables are required for the Phase 0 health Worker or Phase 1 offline tests. [.env.example](.env.example) lists **empty, future-only** names. Never commit populated environment files; use a secret manager and least-privilege credentials in future phases.

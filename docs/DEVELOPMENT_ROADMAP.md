@@ -14,7 +14,7 @@ This is a planning sequence, not a completion claim. Some phases can overlap aft
 - **Objectives:** Design isolated environments and a secrets process without provisioning.
 - **Dependencies:** Phase 0; owner accounts and budget approval for later activation.
 - **Deliverables:** Offline examples and validation, cloud resource inventory, security policies and runbooks.
-- **Acceptance criteria:** Planning/tests complete and PR submitted; actual least-privilege isolation remains unverified until later owner-approved provisioning. No production deployment in Phase 1.
+- **Acceptance criteria:** Planning/tests complete and PR submitted; actual least-privilege isolation remains unverified until later owner-approved provisioning. The owner subsequently approved and manually deployed the health-only Worker; broader production automation remains unapproved.
 
 ## PHASE 2 — Central Database and Orchestrator
 
