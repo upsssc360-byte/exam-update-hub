@@ -1,0 +1,21 @@
+# Design template only; names do not create or isolate resources.
+environment: staging
+resource_prefix: exam-update-hub-staging
+deploy_enabled: false
+monitoring_enabled: false
+monthly_budget_inr: 0
+quota_warning_percent: 70
+quota_pause_percent: 85
+resource_names:
+  worker: exam-update-hub-staging-worker
+  database: exam-update-hub-staging-db
+  bucket: exam-update-hub-staging-objects
+  queue: exam-update-hub-staging-jobs
+required_secrets: []
+future_secret_names:
+  - EXAM_HUB_STAGING_TELEGRAM_BOT_TOKEN
+  - EXAM_HUB_STAGING_TELEGRAM_CHANNEL_ID
+  - EXAM_HUB_STAGING_GOOGLE_OAUTH_CLIENT_SECRET
+  - EXAM_HUB_STAGING_GOOGLE_DRIVE_FOLDER_ID
+  - EXAM_HUB_STAGING_CLOUDFLARE_API_TOKEN
+  - EXAM_HUB_STAGING_AI_API_KEY

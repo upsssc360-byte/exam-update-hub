@@ -6,9 +6,9 @@
 
 **Powered by Agri Learning Point**
 
-![Phase](https://img.shields.io/badge/phase-0%20foundation-1c563d) ![Status](https://img.shields.io/badge/status-in%20development-b89958) ![License](https://img.shields.io/badge/license-all%20rights%20reserved-lightgrey)
+![Phase](https://img.shields.io/badge/phase-1%20planning-1c563d) ![Status](https://img.shields.io/badge/status-in%20development-b89958) ![License](https://img.shields.io/badge/license-all%20rights%20reserved-lightgrey)
 
-> **Phase 0 only.** This repository contains a project information landing page, a health-only Worker, architecture and safe examples. Collection, verification, Telegram publishing, Drive integration and all other platform features are **planned**, not operational. No uptime is guaranteed.
+> **Phase 1 planning.** This repository contains a project information landing page, a health-only Worker, architecture and safe examples. Collection, verification, Telegram publishing, Drive integration and all other platform features are **planned**, not operational. No uptime is guaranteed.
 
 ## Project Introduction
 A student-first engineering foundation for finding and presenting trustworthy examination updates and learning information. The initial website describes the vision; it is not a student portal.
@@ -65,7 +65,7 @@ No credentials belong in this public repository. Separate staging and production
 See the [complete 13-phase roadmap](docs/DEVELOPMENT_ROADMAP.md), from foundation through a potential education platform. Ordering is subject to feasibility and approval.
 
 ## Project Status
-**Phase 0: foundation.** Repository, documentation, landing page and Worker health endpoint only. No live source monitoring, Telegram delivery, AI, Drive or deployment. Future features are explicitly marked planned.
+**Phase 1: infrastructure planning.** Phase 0 functionality is preserved; offline configuration validation and security plans are added. No infrastructure has been deployed by Phase 1. No live source monitoring, Telegram delivery, AI, Drive or deployment. Future features are explicitly marked planned.
 
 ## Repository Structure
 
@@ -94,7 +94,7 @@ npm run dev --workspace @exam-hub/dashboard
 Open the local Vite URL printed by the command. The page has no external runtime API or font dependency. Worker local development is documented in [apps/cloudflare](apps/cloudflare/README.md). No production deployment is included.
 
 ## Environment Variables
-No environment variables are required for Phase 0. [.env.example](.env.example) lists **empty, future-only** names. Never commit populated environment files; use a secret manager and least-privilege credentials in future phases.
+No environment variables are required for the Phase 0 health Worker or Phase 1 offline tests. [.env.example](.env.example) lists **empty, future-only** names. Never commit populated environment files; use a secret manager and least-privilege credentials in future phases.
 
 ## Testing
 
@@ -102,6 +102,8 @@ No environment variables are required for Phase 0. [.env.example](.env.example) 
 npm run check
 python scripts/validate.py
 ruff check scripts
+python scripts/validate_environments.py
+python -m unittest discover -s tests/unit -p "test_*.py"
 ```
 
 `npm run check` typechecks both apps, runs Vitest and builds the landing page. The Python validator checks examples, local Markdown file links and common credential patterns; it is not a comprehensive security audit. See [testing strategy](docs/TESTING_STRATEGY.md).
@@ -114,3 +116,5 @@ Discuss substantial work first and follow [CONTRIBUTING.md](CONTRIBUTING.md) and
 
 ## Disclaimer
 This is an independent project and is not affiliated with any examination body, government agency, newspaper, Telegram, Google or Cloudflare. Future summaries do not replace official notices. Verify eligibility, deadlines, application links and exam details on the official source before acting. No exam coverage, timeliness or uninterrupted service is guaranteed.
+
+Infrastructure planning, boundaries and limitations are documented in [infrastructure plan](docs/INFRASTRUCTURE_PLAN.md).

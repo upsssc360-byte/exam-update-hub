@@ -11,10 +11,10 @@ This is a planning sequence, not a completion claim. Some phases can overlap aft
 
 ## PHASE 1 — Infrastructure and Environment Setup
 
-- **Objectives:** Establish isolated development and staging environments and secrets process.
-- **Dependencies:** Phase 0; owner accounts and budget approval.
-- **Deliverables:** Cloud resource inventory, identities, secret setup and runbook.
-- **Acceptance criteria:** Least-privilege access tested; no secrets in Git; no production deployment without approval.
+- **Objectives:** Design isolated environments and a secrets process without provisioning.
+- **Dependencies:** Phase 0; owner accounts and budget approval for later activation.
+- **Deliverables:** Offline examples and validation, cloud resource inventory, security policies and runbooks.
+- **Acceptance criteria:** Planning/tests complete and PR submitted; actual least-privilege isolation remains unverified until later owner-approved provisioning. No production deployment in Phase 1.
 
 ## PHASE 2 — Central Database and Orchestrator
 

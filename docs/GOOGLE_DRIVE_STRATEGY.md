@@ -9,3 +9,23 @@ Goal: a dedicated project folder with restricted access, not broad access to a p
 - Backups and records have independent retention; deletion from Drive does not delete Telegram copies or recipients' downloads.
 
 See Google's [Shared drives overview](https://developers.google.com/workspace/drive/api/guides/about-shareddrives).
+
+## Phase 1 isolation design
+
+**Implemented:** documentation only. **Configured but not deployed:** none. **Planned:** distinct per-environment project storage and credential principals. **Owner action:** choose Workspace Shared Drive versus dedicated project account and approve a least-privilege proof of concept; no account is connected in this phase.
+
+Future hierarchy (each environment gets its own independently permissioned root, not merely a subfolder name):
+
+```text
+exam-update-hub-{dev|staging|prod}/
+  temporary/       # time-limited, never public by default
+  approved-archive/ # only permitted student resources
+  reports/         # redacted operational reports
+  backups/         # only if independently protected and separately retained
+```
+
+A folder ID is **not** an access boundary. For supported Workspace Shared Drives, scope the separate service principal and resource roles as narrowly as the platform actually allows; check inherited permissions, sharing restrictions, ownership, and role required for create/delete. A service account has no storage quota and cannot own personal My Drive files. For personal Google accounts, a dedicated project account plus per-app `drive.file` user OAuth can reduce exposure, but `drive.file` is app/file-scoped, not a strict one-folder grant. Test selection/creation, listing, uploading and trash behavior using synthetic files. Do not grant access to the owner's entire personal Drive. Avoid domain-wide delegation.
+
+Required isolation test before enablement: attempt access to the intended project location **and** unrelated personal and other-environment locations using the selected identity; verify denial for the latter, including inherited access. Record principal type, scope, observed permission and date without credentials or personal file identifiers. Negative tests must use a controlled fixture, not private user files. Do not claim isolation based on configuration names alone.
+
+No public folder sharing by default. Prefer authorized official links or direct Telegram attachments where rights permit. Temporary cleanup must use an explicit allowlist, dry run, minimum age, successful-delivery confirmation and an auditable decision; never empty global trash. Trash behavior and permanent deletion differ; deletion breaks Drive links and does not erase downloaded or Telegram copies. Archive and independent backup retention require separate owner approval and restore testing. Access logs are planned, subject to account/provider capabilities; they are not currently active. Sources checked 2026-12-01: [Drive scopes](https://developers.google.com/workspace/drive/api/guides/api-specific-auth), [Shared drives](https://developers.google.com/workspace/drive/api/guides/about-shareddrives).

@@ -1,0 +1,21 @@
+# Design template only; names do not create or isolate resources.
+environment: production
+resource_prefix: exam-update-hub-prod
+deploy_enabled: false
+monitoring_enabled: false
+monthly_budget_inr: 0
+quota_warning_percent: 70
+quota_pause_percent: 85
+resource_names:
+  worker: exam-update-hub-prod-worker
+  database: exam-update-hub-prod-db
+  bucket: exam-update-hub-prod-objects
+  queue: exam-update-hub-prod-jobs
+required_secrets: []
+future_secret_names:
+  - EXAM_HUB_PROD_TELEGRAM_BOT_TOKEN
+  - EXAM_HUB_PROD_TELEGRAM_CHANNEL_ID
+  - EXAM_HUB_PROD_GOOGLE_OAUTH_CLIENT_SECRET
+  - EXAM_HUB_PROD_GOOGLE_DRIVE_FOLDER_ID
+  - EXAM_HUB_PROD_CLOUDFLARE_API_TOKEN
+  - EXAM_HUB_PROD_AI_API_KEY
