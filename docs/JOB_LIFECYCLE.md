@@ -1,6 +1,6 @@
 # Job lifecycle
 
-**Phase 2 design in progress; not activated or deployed.** D1 is the source of truth; queue delivery is at least once, not exactly once. Jobs have UUID IDs and a unique, caller-supplied idempotency key. Timestamps use UTC ISO 8601 with `Z`.
+**Phase 2A local foundation only:** no live job API, Queue consumer or scheduler is enabled. D1 is the source of truth and delivery is at least once, not exactly once. `createJobWithOutbox` accepts only the validated `foundation.noop` type and creates the job and event atomically. IDs are UUIDs and timestamps are UTC ISO 8601 with `Z`.
 
 | Current | Allowed next states |
 |---|---|
@@ -10,4 +10,4 @@
 | failed | pending, cancelled, dead_letter |
 | completed, cancelled, dead_letter | none |
 
-Same-state updates are allowed. A trigger rejects other transitions. Retry is bounded by `max_attempts`; a processing attempt is recorded atomically before execution. A failed-to-pending retry must not silently reset attempts. Recovery of stuck processing requires a reviewed lease/reconciliation mechanism; no external side effect is safe to claim as exactly-once merely because the job row is unique. Provider DLQ retention, message retry and business dead-letter state are separate concepts. No real source polling or external delivery is authorized.
+Same-state updates are allowed; a trigger rejects other edges. The local no-op consumer atomically claims a processing lease, then increments attempts and transitions to processing. Completion is recorded before its caller may acknowledge. A retryable error transitions through failed to pending; permanent or exhausted errors reach dead-letter. Stuck processing is detected for manual review, not automatically reclaimed. Do not use a no-op test guarantee to infer exactly-once side effects for future handlers. See [outbox](TRANSACTIONAL_OUTBOX.md) and [queue reliability](QUEUE_RELIABILITY.md).

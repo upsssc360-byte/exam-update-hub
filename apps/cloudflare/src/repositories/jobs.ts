@@ -21,13 +21,13 @@ export interface Database { prepare(sql: string): DbStatement }
 export class JobsRepository {
   constructor(private readonly db: Database) {}
 
-  async create(job: NewJob): Promise<boolean> {
-    const result = await this.db.prepare(`INSERT INTO jobs
+  /** Prepare the insert only; accepted jobs must be committed with an outbox event. */
+  prepareCreate(job: NewJob): DbStatement {
+    return this.db.prepare(`INSERT INTO jobs
       (id, job_type, status, priority, payload_json, scheduled_at, attempts, max_attempts, idempotency_key, created_at, updated_at)
       VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?) ON CONFLICT(idempotency_key) DO NOTHING`)
       .bind(job.id, job.jobType, job.scheduledAt ? 'scheduled' : 'pending', job.priority,
-        job.payloadJson, job.scheduledAt, job.maxAttempts, job.idempotencyKey, job.now, job.now).run();
-    return result.meta.changes === 1;
+        job.payloadJson, job.scheduledAt, job.maxAttempts, job.idempotencyKey, job.now, job.now);
   }
 
   async get(id: string): Promise<JobRow | null> {
@@ -42,6 +42,6 @@ export class JobsRepository {
   async transition(id: string, from: JobStatus, to: JobStatus, now: string): Promise<boolean> {
     const result = await this.db.prepare('UPDATE jobs SET status = ?, updated_at = ? WHERE id = ? AND status = ?')
       .bind(to, now, id, from).run();
-    return result.meta.changes === 1;
+    return result.meta.changes > 0;
   }
 }

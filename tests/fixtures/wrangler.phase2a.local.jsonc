@@ -1,0 +1,13 @@
+{
+  // Test fixture only. Never deploy, and always pass --local.
+  "name": "phase2a-local-only",
+  "main": "../../apps/cloudflare/src/index.ts",
+  "compatibility_date": "2025-04-01",
+  "workers_dev": false,
+  "d1_databases": [{
+    "binding": "DB",
+    "database_name": "phase2a-local-only",
+    "database_id": "00000000-0000-4000-8000-000000000002",
+    "migrations_dir": "../../apps/cloudflare/migrations"
+  }]
+}

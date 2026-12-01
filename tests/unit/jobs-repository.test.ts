@@ -23,13 +23,13 @@ const job = { id:'j-1', jobType:'test', payloadJson:'{}', idempotencyKey:'same',
 describe('job repository with real SQLite and simulated D1 transport', () => {
   it('creates and loads a job, refusing duplicate idempotency keys', async () => {
     const { repo, db } = repository();
-    expect(await repo.create(job)).toBe(true);
-    expect(await repo.create({ ...job, id:'j-2' })).toBe(false);
+    expect(await repo.prepareCreate(job).run().then(r => r.meta.changes === 1)).toBe(true);
+    expect(await repo.prepareCreate({ ...job, id:'j-2' }).run().then(r => r.meta.changes === 1)).toBe(false);
     expect((await repo.getByIdempotencyKey('same'))?.id).toBe('j-1');
     expect(await repo.get('j-2')).toBeNull(); db.close();
   });
   it('uses a compare-and-set transition and rejects invalid transitions', async () => {
-    const { repo, db } = repository(); await repo.create(job);
+    const { repo, db } = repository(); await repo.prepareCreate(job).run().then(r => r.meta.changes === 1);
     expect(await repo.transition('j-1','pending','processing',job.now)).toBe(true);
     expect(await repo.transition('j-1','pending','cancelled',job.now)).toBe(false);
     await expect(repo.transition('j-1','processing','scheduled',job.now)).rejects.toThrow();
@@ -37,13 +37,13 @@ describe('job repository with real SQLite and simulated D1 transport', () => {
     db.close();
   });
   it('binds lookup values rather than interpreting SQL injection', async () => {
-    const { repo, db } = repository(); await repo.create(job);
+    const { repo, db } = repository(); await repo.prepareCreate(job).run().then(r => r.meta.changes === 1);
     expect(await repo.get("j-1' OR 1=1 --")).toBeNull();
     expect((await repo.get('j-1'))?.id).toBe('j-1'); db.close();
   });
   it('rejects invalid JSON at the database boundary', async () => {
     const { repo, db } = repository();
-    await expect(repo.create({ ...job, payloadJson:'not-json' })).rejects.toThrow();
+    await expect(repo.prepareCreate({ ...job, payloadJson:'not-json' }).run()).rejects.toThrow();
     expect(await repo.get('j-1')).toBeNull(); db.close();
   });
 });
