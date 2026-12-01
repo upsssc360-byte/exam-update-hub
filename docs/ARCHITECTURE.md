@@ -2,7 +2,7 @@
 
 ## Scope and boundaries
 
-Phase 0 implements only a static project page, an isolated health endpoint and validation. All integrations below are proposed.
+Phase 0 implements only a static project page, an isolated health endpoint and validation. Phase 1 adds offline environment examples, validation and plans. The owner subsequently deployed a health-only production Worker manually; no other integrations are verified. All integrations below are proposed. See [infrastructure plan](INFRASTRUCTURE_PLAN.md).
 
 ## Proposed hybrid
 

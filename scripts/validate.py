@@ -81,8 +81,9 @@ for path in all_files:
             for pattern in patterns:
                 if re.search(pattern, text):
                     fail(path, 'possible credential detected (value redacted)')
-    except (OSError, UnicodeError, ValueError, yaml.YAMLError) as exc:
-        fail(path, f'parse error: {exc}')
+    except (OSError, UnicodeError, ValueError, yaml.YAMLError):
+        # Parser errors can include source lines: do not echo possible credentials.
+        fail(path, 'parse error (details redacted)')
 
 for name, key, required in [
     ('source_registry.example.yaml', 'sources', SOURCE_FIELDS),
@@ -97,8 +98,8 @@ for name, key, required in [
                 fail(path, f'missing required fields: {sorted(missing)}')
             if item.get('enabled') is not False:
                 fail(path, 'example sources must remain disabled')
-    except (KeyError, TypeError, yaml.YAMLError) as exc:
-        fail(path, f'invalid registry: {exc}')
+    except (KeyError, TypeError, yaml.YAMLError):
+        fail(path, 'invalid registry (details redacted)')
 
 if errors:
     print('\n'.join(errors))
