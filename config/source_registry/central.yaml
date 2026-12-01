@@ -1,0 +1,371 @@
+# Planning inventory only; every profile is disabled and unverified.
+version: 1
+sources:
+- id: ssc
+  organization: Staff Selection Commission
+  jurisdiction: central
+  enabled: false
+  official_domain: null
+  homepage_url: null
+  section_urls:
+    recruitment: null
+    notification: null
+    admit_card: null
+    exam_city: null
+    answer_key: null
+    result: null
+    calendar: null
+    corrigendum: null
+  official_pdf_patterns: []
+  extraction_method: unselected
+  verified_at: null
+  verification_evidence: []
+  monitoring_frequency: null
+  failure_policy: disable_and_reverify
+  official_x_accounts: []
+  notes: Unverified planning entry; no monitoring or publication.
+- id: upsc
+  organization: Union Public Service Commission
+  jurisdiction: central
+  enabled: false
+  official_domain: null
+  homepage_url: null
+  section_urls:
+    recruitment: null
+    notification: null
+    admit_card: null
+    exam_city: null
+    answer_key: null
+    result: null
+    calendar: null
+    corrigendum: null
+  official_pdf_patterns: []
+  extraction_method: unselected
+  verified_at: null
+  verification_evidence: []
+  monitoring_frequency: null
+  failure_policy: disable_and_reverify
+  official_x_accounts: []
+  notes: Unverified planning entry; no monitoring or publication.
+- id: rrb
+  organization: Railway Recruitment Boards — regional boards
+  jurisdiction: central
+  enabled: false
+  official_domain: null
+  homepage_url: null
+  section_urls:
+    recruitment: null
+    notification: null
+    admit_card: null
+    exam_city: null
+    answer_key: null
+    result: null
+    calendar: null
+    corrigendum: null
+  official_pdf_patterns: []
+  extraction_method: unselected
+  verified_at: null
+  verification_evidence: []
+  monitoring_frequency: null
+  failure_policy: disable_and_reverify
+  official_x_accounts: []
+  notes: Unverified planning entry; no monitoring or publication.
+- id: ibps
+  organization: Institute of Banking Personnel Selection
+  jurisdiction: central
+  enabled: false
+  official_domain: null
+  homepage_url: null
+  section_urls:
+    recruitment: null
+    notification: null
+    admit_card: null
+    exam_city: null
+    answer_key: null
+    result: null
+    calendar: null
+    corrigendum: null
+  official_pdf_patterns: []
+  extraction_method: unselected
+  verified_at: null
+  verification_evidence: []
+  monitoring_frequency: null
+  failure_policy: disable_and_reverify
+  official_x_accounts: []
+  notes: Unverified planning entry; no monitoring or publication.
+- id: sbi_careers
+  organization: State Bank of India Careers
+  jurisdiction: central
+  enabled: false
+  official_domain: null
+  homepage_url: null
+  section_urls:
+    recruitment: null
+    notification: null
+    admit_card: null
+    exam_city: null
+    answer_key: null
+    result: null
+    calendar: null
+    corrigendum: null
+  official_pdf_patterns: []
+  extraction_method: unselected
+  verified_at: null
+  verification_evidence: []
+  monitoring_frequency: null
+  failure_policy: disable_and_reverify
+  official_x_accounts: []
+  notes: Unverified planning entry; no monitoring or publication.
+- id: nabard
+  organization: National Bank for Agriculture and Rural Development
+  jurisdiction: central
+  enabled: false
+  official_domain: null
+  homepage_url: null
+  section_urls:
+    recruitment: null
+    notification: null
+    admit_card: null
+    exam_city: null
+    answer_key: null
+    result: null
+    calendar: null
+    corrigendum: null
+  official_pdf_patterns: []
+  extraction_method: unselected
+  verified_at: null
+  verification_evidence: []
+  monitoring_frequency: null
+  failure_policy: disable_and_reverify
+  official_x_accounts: []
+  notes: Unverified planning entry; no monitoring or publication.
+- id: fci
+  organization: Food Corporation of India
+  jurisdiction: central
+  enabled: false
+  official_domain: null
+  homepage_url: null
+  section_urls:
+    recruitment: null
+    notification: null
+    admit_card: null
+    exam_city: null
+    answer_key: null
+    result: null
+    calendar: null
+    corrigendum: null
+  official_pdf_patterns: []
+  extraction_method: unselected
+  verified_at: null
+  verification_evidence: []
+  monitoring_frequency: null
+  failure_policy: disable_and_reverify
+  official_x_accounts: []
+  notes: Unverified planning entry; no monitoring or publication.
+- id: icar
+  organization: Indian Council of Agricultural Research
+  jurisdiction: central
+  enabled: false
+  official_domain: null
+  homepage_url: null
+  section_urls:
+    recruitment: null
+    notification: null
+    admit_card: null
+    exam_city: null
+    answer_key: null
+    result: null
+    calendar: null
+    corrigendum: null
+  official_pdf_patterns: []
+  extraction_method: unselected
+  verified_at: null
+  verification_evidence: []
+  monitoring_frequency: null
+  failure_policy: disable_and_reverify
+  official_x_accounts: []
+  notes: Unverified planning entry; no monitoring or publication.
+- id: asrb
+  organization: Agricultural Scientists Recruitment Board
+  jurisdiction: central
+  enabled: false
+  official_domain: null
+  homepage_url: null
+  section_urls:
+    recruitment: null
+    notification: null
+    admit_card: null
+    exam_city: null
+    answer_key: null
+    result: null
+    calendar: null
+    corrigendum: null
+  official_pdf_patterns: []
+  extraction_method: unselected
+  verified_at: null
+  verification_evidence: []
+  monitoring_frequency: null
+  failure_policy: disable_and_reverify
+  official_x_accounts: []
+  notes: Unverified planning entry; no monitoring or publication.
+- id: iari
+  organization: Indian Agricultural Research Institute
+  jurisdiction: central
+  enabled: false
+  official_domain: null
+  homepage_url: null
+  section_urls:
+    recruitment: null
+    notification: null
+    admit_card: null
+    exam_city: null
+    answer_key: null
+    result: null
+    calendar: null
+    corrigendum: null
+  official_pdf_patterns: []
+  extraction_method: unselected
+  verified_at: null
+  verification_evidence: []
+  monitoring_frequency: null
+  failure_policy: disable_and_reverify
+  official_x_accounts: []
+  notes: Unverified planning entry; no monitoring or publication.
+- id: nta
+  organization: National Testing Agency
+  jurisdiction: central
+  enabled: false
+  official_domain: null
+  homepage_url: null
+  section_urls:
+    recruitment: null
+    notification: null
+    admit_card: null
+    exam_city: null
+    answer_key: null
+    result: null
+    calendar: null
+    corrigendum: null
+  official_pdf_patterns: []
+  extraction_method: unselected
+  verified_at: null
+  verification_evidence: []
+  monitoring_frequency: null
+  failure_policy: disable_and_reverify
+  official_x_accounts: []
+  notes: Unverified planning entry; no monitoring or publication.
+- id: epfo
+  organization: Employees Provident Fund Organisation
+  jurisdiction: central
+  enabled: false
+  official_domain: null
+  homepage_url: null
+  section_urls:
+    recruitment: null
+    notification: null
+    admit_card: null
+    exam_city: null
+    answer_key: null
+    result: null
+    calendar: null
+    corrigendum: null
+  official_pdf_patterns: []
+  extraction_method: unselected
+  verified_at: null
+  verification_evidence: []
+  monitoring_frequency: null
+  failure_policy: disable_and_reverify
+  official_x_accounts: []
+  notes: Unverified planning entry; no monitoring or publication.
+- id: esic
+  organization: Employees State Insurance Corporation
+  jurisdiction: central
+  enabled: false
+  official_domain: null
+  homepage_url: null
+  section_urls:
+    recruitment: null
+    notification: null
+    admit_card: null
+    exam_city: null
+    answer_key: null
+    result: null
+    calendar: null
+    corrigendum: null
+  official_pdf_patterns: []
+  extraction_method: unselected
+  verified_at: null
+  verification_evidence: []
+  monitoring_frequency: null
+  failure_policy: disable_and_reverify
+  official_x_accounts: []
+  notes: Unverified planning entry; no monitoring or publication.
+- id: india_post
+  organization: India Post
+  jurisdiction: central
+  enabled: false
+  official_domain: null
+  homepage_url: null
+  section_urls:
+    recruitment: null
+    notification: null
+    admit_card: null
+    exam_city: null
+    answer_key: null
+    result: null
+    calendar: null
+    corrigendum: null
+  official_pdf_patterns: []
+  extraction_method: unselected
+  verified_at: null
+  verification_evidence: []
+  monitoring_frequency: null
+  failure_policy: disable_and_reverify
+  official_x_accounts: []
+  notes: Unverified planning entry; no monitoring or publication.
+- id: employment_news
+  organization: Employment News
+  jurisdiction: central
+  enabled: false
+  official_domain: null
+  homepage_url: null
+  section_urls:
+    recruitment: null
+    notification: null
+    admit_card: null
+    exam_city: null
+    answer_key: null
+    result: null
+    calendar: null
+    corrigendum: null
+  official_pdf_patterns: []
+  extraction_method: unselected
+  verified_at: null
+  verification_evidence: []
+  monitoring_frequency: null
+  failure_policy: disable_and_reverify
+  official_x_accounts: []
+  notes: Unverified planning entry; no monitoring or publication.
+- id: iffco
+  organization: Indian Farmers Fertiliser Cooperative
+  jurisdiction: central
+  enabled: false
+  official_domain: null
+  homepage_url: null
+  section_urls:
+    recruitment: null
+    notification: null
+    admit_card: null
+    exam_city: null
+    answer_key: null
+    result: null
+    calendar: null
+    corrigendum: null
+  official_pdf_patterns: []
+  extraction_method: unselected
+  verified_at: null
+  verification_evidence: []
+  monitoring_frequency: null
+  failure_policy: disable_and_reverify
+  official_x_accounts: []
+  notes: Unverified planning entry; no monitoring or publication.

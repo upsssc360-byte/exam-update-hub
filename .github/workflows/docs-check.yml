@@ -16,4 +16,5 @@ jobs:
       - run: ruff check scripts
       - run: python scripts/validate.py
       - run: python scripts/validate_environments.py
+      - run: python scripts/validate_source_registry.py
       - run: python -m unittest discover -s tests/unit -p "test_*.py"
