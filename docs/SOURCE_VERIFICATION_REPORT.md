@@ -1,6 +1,7 @@
 # Source Verification Report — Phase 2B Controlled Read-Only Audit
 
-**Audit Timestamp:** `2026-12-02T04:58Z` – `2026-12-02T05:02Z`  
+**Audit Timestamp:** `2026-12-02T04:58Z` – `2026-12-02T05:02Z`
+
 **Method:** Controlled read-only HTTP GET checks (`curl.exe -L --max-time 20`, no CAPTCHA/WAF bypassing, no form submissions, no crawling beyond 1-level internal verification of discovered links).
 
 ## Central Government & National Recruitment
