@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { compareCorrigendumWithPrior, verifyNoticeWithOptionalAi, type AiCompletionTransport } from '../../apps/cloudflare/src/ai/verifier';
-import { extractPdfContent, isApplicationWindowExpired } from '../../apps/cloudflare/src/extraction/pdf_extractor';
+import { compareCorrigendumWithPrior, createHttpAiTransport, verifyNoticeWithOptionalAi, type AiCompletionTransport } from '../../apps/cloudflare/src/ai/verifier';
+import { extractPdfContent, isApplicationWindowExpired, MAX_PDF_BYTES } from '../../apps/cloudflare/src/extraction/pdf_extractor';
 import type { ExamUpdateRecord } from '../../apps/cloudflare/src/models/exam_update';
 import { ALL_SOURCE_SECTIONS, type SectionMapping, type SourceProfile, type SourceSectionKey } from '../../apps/cloudflare/src/sources/registry';
 
@@ -124,5 +124,60 @@ describe('Agent 3 & 5: PDF extraction & AI fact-checking', () => {
     const diff = compareCorrigendumWithPrior('Last Date: 2026-12-25', 'Corrigendum: Last Date extended to 2027-01-05');
     expect(diff.changedDatesDetected).toBe(true);
     expect(diff.corrigendumDates).toContain('2027-01-05');
+  });
+
+  it('rejects oversized PDFs and flags FlateDecode compressed streams honestly', async () => {
+    const tooBig = new Uint8Array(MAX_PDF_BYTES + 10);
+    const bigRes = await extractPdfContent(makeProfile(), 'https://upsssc.gov.in/huge.pdf', tooBig, '2026-12-02T05:00:00.000Z');
+    expect(bigRes.validPdf).toBe(false);
+    expect(bigRes.failureReason).toBe('PDF_TOO_LARGE');
+
+    const flatePdf = new TextEncoder().encode('%PDF-1.7\n1 0 obj << /Filter /FlateDecode /Length 12 >> stream\nbinary\nendstream\n%%EOF');
+    const flateRes = await extractPdfContent(makeProfile(), 'https://upsssc.gov.in/compressed.pdf', flatePdf, '2026-12-02T05:00:00.000Z');
+    expect(flateRes.validPdf).toBe(true);
+    expect(flateRes.compressedStreamDetected).toBe(true);
+    expect(flateRes.hasExtractableText).toBe(false);
+  });
+
+  it('uses Gemini HTTP transport header auth, falls back to Groq on outage, and handles malformed JSON', async () => {
+    let calls = 0;
+    const mockFetch = (async (url: string | URL | Request, init?: RequestInit) => {
+      calls++;
+      const u = String(url);
+      if (u.includes('generativelanguage.googleapis.com')) {
+        expect((init?.headers as Record<string, string>)['x-goog-api-key']).toBe('gem-test');
+        expect(u).not.toContain('gem-test');
+        return new Response('upstream error', { status: 500 });
+      }
+      return new Response(JSON.stringify({
+        choices: [{ message: { content: JSON.stringify({ hindiSummary: 'UPSSSC सूचना', englishSummary: 'Notice', extractedDates: ['2026-12-25'], missingFields: [] }) } }],
+      }), { status: 200 });
+    }) as typeof fetch;
+
+    const transport = createHttpAiTransport({ geminiApiKey: 'gem-test', groqApiKey: 'groq-test', fetchImpl: mockFetch });
+    const res = await verifyNoticeWithOptionalAi({
+      record: sampleRecord,
+      officialDomain: 'upsssc.gov.in',
+      sourceText: 'Last Date: 2026-12-25',
+      geminiConfigured: true,
+      groqConfigured: true,
+      transport,
+    });
+    expect(calls).toBe(2);
+    expect(res.providerUsed).toBe('groq');
+    expect(res.aiVerified).toBe(true);
+
+    const badFetch = (async () => new Response('not-json', { status: 200 })) as typeof fetch;
+    const brokenTransport = createHttpAiTransport({ geminiApiKey: 'gem-test', fetchImpl: badFetch });
+    const fallback = await verifyNoticeWithOptionalAi({
+      record: sampleRecord,
+      officialDomain: 'upsssc.gov.in',
+      sourceText: 'Last Date: 2026-12-25',
+      geminiConfigured: true,
+      groqConfigured: false,
+      transport: brokenTransport,
+    });
+    expect(fallback.providerUsed).toBe('deterministic_fallback');
+    expect(fallback.aiVerified).toBe(false);
   });
 });

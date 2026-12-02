@@ -156,5 +156,16 @@ describe('Milestone 8: End-to-End Orchestration Pipeline (Fixtures + Mock Telegr
     expect(updatesResp.status).toBe(200);
     const updatesJson = await updatesResp.json() as { updates: Array<{ verification_status: string }> };
     expect(updatesJson.updates[0].verification_status).toBe('PUBLISHED');
+
+    // Verify scheduler overlap guard blocks concurrent run while an active 'running' run exists
+    await db.prepare(`INSERT INTO scheduler_runs (id, correlation_id, started_at, completed_at, sources_scanned, jobs_enqueued, status) VALUES ('run-active', 'corr-1', ?, NULL, 0, 0, 'running')`)
+      .bind(now.toISOString())
+      .run();
+    const overlap = await runBoundedSchedulerCycle({ db, profiles: [profile], now });
+    expect(overlap.skippedDueToOverlap).toBe(true);
+    expect(overlap.jobsEnqueued).toBe(0);
+
+    // Verify Worker scheduled() handler executes cleanly
+    await worker.scheduled({ cron: '0 * * * *' }, { DB: db, JOBS_QUEUE: { async send() {} } });
   });
 });

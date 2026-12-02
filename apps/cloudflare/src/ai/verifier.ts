@@ -1,6 +1,6 @@
 /**
  * Agent 5 — AI Verification & Fact-Checking Service.
- * Uses at most one primary provider and one optional fallback.
+ * Uses at most one primary provider (Gemini) and one optional fallback (Groq).
  * Never treats AI output as proof; cross-checks dates, numbers, and URLs against source text.
  */
 
@@ -21,8 +21,79 @@ export interface AiCompletionTransport {
   complete(provider: 'gemini' | 'groq', req: AiCompletionRequest): Promise<AiCompletionResponse>;
 }
 
+export interface HttpAiTransportConfig {
+  readonly geminiApiKey?: string;
+  readonly groqApiKey?: string;
+  readonly timeoutMs?: number;
+  readonly fetchImpl?: typeof fetch;
+}
+
+function stripJsonCodeFence(raw: string): string {
+  return raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+}
+
+/**
+ * Worker-compatible HTTP AI transport using Web Fetch + AbortSignal.timeout.
+ * Keys are sent only in request headers (never URLs) and never included in errors.
+ */
+export function createHttpAiTransport(config: HttpAiTransportConfig): AiCompletionTransport {
+  const fetchFn = config.fetchImpl ?? fetch;
+  const timeoutMs = config.timeoutMs ?? 10_000;
+
+  return {
+    async complete(provider, req) {
+      const signal = AbortSignal.timeout(timeoutMs);
+      if (provider === 'gemini') {
+        const key = config.geminiApiKey?.trim();
+        if (!key) throw new Error('GEMINI_NOT_CONFIGURED');
+        const resp = await fetchFn(
+          'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: req.prompt }] }],
+              generationConfig: { maxOutputTokens: req.maxTokens, responseMimeType: 'application/json' },
+            }),
+            signal,
+          }
+        );
+        if (!resp.ok) throw new Error(`GEMINI_HTTP_${resp.status}`);
+        const data = await resp.json() as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> };
+        const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (!text) throw new Error('GEMINI_EMPTY_RESPONSE');
+        return { provider: 'gemini', text: stripJsonCodeFence(text) };
+      }
+
+      const key = config.groqApiKey?.trim();
+      if (!key) throw new Error('GROQ_NOT_CONFIGURED');
+      const resp = await fetchFn('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${key}`,
+          'User-Agent': 'ExamUpdateHub/1.0',
+        },
+        body: JSON.stringify({
+          model: 'llama-3.3-70b-versatile',
+          messages: [{ role: 'user', content: req.prompt }],
+          max_tokens: req.maxTokens,
+          response_format: { type: 'json_object' },
+        }),
+        signal,
+      });
+      if (!resp.ok) throw new Error(`GROQ_HTTP_${resp.status}`);
+      const data = await resp.json() as { choices?: Array<{ message?: { content?: string } }> };
+      const text = data.choices?.[0]?.message?.content;
+      if (!text) throw new Error('GROQ_EMPTY_RESPONSE');
+      return { provider: 'groq', text: stripJsonCodeFence(text) };
+    },
+  };
+}
+
 export interface AiVerificationResult {
   readonly providerUsed: 'gemini' | 'groq' | 'deterministic_fallback';
+  readonly aiVerified: boolean;
   readonly hindiSummary: string;
   readonly englishSummary: string;
   readonly extractedDates: readonly string[];
@@ -57,6 +128,7 @@ function buildDeterministicSummary(record: ExamUpdateRecord, sourceText: string)
 
   return {
     providerUsed: 'deterministic_fallback',
+    aiVerified: false,
     hindiSummary,
     englishSummary,
     extractedDates: dates,
@@ -80,7 +152,6 @@ export function crossCheckAiOutput(
   const extractedDates = Array.isArray(parsed.extractedDates)
     ? parsed.extractedDates.filter((x): x is string => typeof x === 'string') : [];
 
-  // Fact-check 1: Any date claimed by AI must appear in source text or verified record dates
   for (const d of extractedDates) {
     const inSource = sourceText.includes(d) ||
       (record.officialPublishedAt?.startsWith(d) ?? false) ||
@@ -90,7 +161,6 @@ export function crossCheckAiOutput(
     }
   }
 
-  // Fact-check 2: Any URL returned by AI must match officialDomain
   if (Array.isArray(parsed.referencedUrls)) {
     for (const u of parsed.referencedUrls) {
       if (typeof u === 'string' && !isOfficialDomainUrl(u, officialDomain)) {
@@ -99,7 +169,6 @@ export function crossCheckAiOutput(
     }
   }
 
-  // Fact-check 3: Any vacancy count claimed by AI must appear verbatim in sourceText
   if (typeof parsed.claimedVacancies === 'number' && Number.isFinite(parsed.claimedVacancies)) {
     if (!sourceText.includes(String(parsed.claimedVacancies))) {
       contradictions.push(`UNVERIFIED_VACANCY_COUNT:${parsed.claimedVacancies}`);
@@ -124,6 +193,7 @@ export function crossCheckAiOutput(
 
   return {
     providerUsed,
+    aiVerified: true,
     hindiSummary,
     englishSummary,
     extractedDates,
@@ -153,7 +223,7 @@ export async function verifyNoticeWithOptionalAi(params: {
   if (groqConfigured) providers.push('groq');
 
   const prompt = JSON.stringify({
-    task: 'Summarize verified Indian government exam notice in simple Hindi and concise English without inventing facts.',
+    task: 'Return JSON with keys hindiSummary, englishSummary, extractedDates, missingFields, referencedUrls, claimedVacancies without inventing any facts.',
     organization: record.organization,
     title: record.title,
     officialSourceUrl: record.officialSourceUrl,
@@ -166,7 +236,7 @@ export async function verifyNoticeWithOptionalAi(params: {
       const parsed = JSON.parse(resp.text) as ParsedAiJson;
       return crossCheckAiOutput(parsed, record, officialDomain, sourceText, provider);
     } catch {
-      // Fall back to optional secondary provider or deterministic verifier
+      // Fall back to secondary provider or deterministic verifier
     }
   }
 

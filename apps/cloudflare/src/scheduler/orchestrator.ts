@@ -22,11 +22,12 @@ export interface SchedulerCycleResult {
   readonly sourcesScanned: number;
   readonly jobsEnqueued: number;
   readonly skippedDisabledOrDegraded: number;
+  readonly skippedDueToOverlap: boolean;
 }
 
 /**
- * Bounded scheduler: creates at most `maxJobsPerTick` idempotent `source.poll` jobs
- * for enabled, non-degraded sources within their time-bucket window.
+ * Bounded scheduler: prevents overlapping runs within a 5-minute window and creates
+ * at most `maxJobsPerTick` idempotent `source.poll` jobs for enabled, non-degraded sources.
  */
 export async function runBoundedSchedulerCycle(params: {
   db: AtomicDatabase;
@@ -39,7 +40,15 @@ export async function runBoundedSchedulerCycle(params: {
   const runId = crypto.randomUUID();
   const correlationId = crypto.randomUUID();
   const timeIso = now.toISOString();
+  const overlapCutoff = new Date(now.getTime() - 300_000).toISOString();
   const hourBucket = timeIso.slice(0, 13); // hourly idempotency bucket
+
+  const activeRun = await db.prepare(`SELECT id FROM scheduler_runs WHERE status = 'running' AND started_at > ? LIMIT 1`)
+    .bind(overlapCutoff)
+    .first<{ id: string }>();
+  if (activeRun) {
+    return { runId: activeRun.id, correlationId, sourcesScanned: 0, jobsEnqueued: 0, skippedDisabledOrDegraded: 0, skippedDueToOverlap: true };
+  }
 
   await db.prepare(`INSERT INTO scheduler_runs (id, correlation_id, started_at, completed_at, sources_scanned, jobs_enqueued, status)
     VALUES (?, ?, ?, NULL, 0, 0, 'running')`)
@@ -50,26 +59,66 @@ export async function runBoundedSchedulerCycle(params: {
   let enqueued = 0;
   let skipped = 0;
 
-  for (const profile of profiles) {
-    if (enqueued >= maxJobs) break;
-    scanned++;
-    if (!profile.enabled || profile.verificationStatus === 'DEGRADED' || profile.verificationStatus === 'PENDING_ACCESS') {
-      skipped++;
-      continue;
+  try {
+    for (const profile of profiles) {
+      if (enqueued >= maxJobs) break;
+      scanned++;
+      if (!profile.enabled || profile.verificationStatus === 'DEGRADED' || profile.verificationStatus === 'PENDING_ACCESS') {
+        skipped++;
+        continue;
+      }
+      const res = await enqueueSourceIntelligenceJob(db, {
+        jobType: 'source.poll',
+        payload: { sourceId: profile.id },
+        idempotencyKey: `poll:${profile.id}:${hourBucket}`,
+      }, now);
+      if (res.kind === 'created') enqueued++;
     }
-    const res = await enqueueSourceIntelligenceJob(db, {
-      jobType: 'source.poll',
-      payload: { sourceId: profile.id },
-      idempotencyKey: `poll:${profile.id}:${hourBucket}`,
-    }, now);
-    if (res.kind === 'created') enqueued++;
+
+    await db.prepare(`UPDATE scheduler_runs SET completed_at = ?, sources_scanned = ?, jobs_enqueued = ?, status = 'completed' WHERE id = ?`)
+      .bind(now.toISOString(), scanned, enqueued, runId)
+      .run();
+  } catch (err) {
+    await db.prepare(`UPDATE scheduler_runs SET completed_at = ?, status = 'failed' WHERE id = ?`)
+      .bind(now.toISOString(), runId)
+      .run();
+    throw err;
   }
 
-  await db.prepare(`UPDATE scheduler_runs SET completed_at = ?, sources_scanned = ?, jobs_enqueued = ?, status = 'completed' WHERE id = ?`)
-    .bind(now.toISOString(), scanned, enqueued, runId)
-    .run();
+  return { runId, correlationId, sourcesScanned: scanned, jobsEnqueued: enqueued, skippedDisabledOrDegraded: skipped, skippedDueToOverlap: false };
+}
 
-  return { runId, correlationId, sourcesScanned: scanned, jobsEnqueued: enqueued, skippedDisabledOrDegraded: skipped };
+/**
+ * Worker scheduled() entrypoint helper: runs bounded scheduler, dispatches up to
+ * 5 outbox events, recovers expired leases, and performs read-only reconciliation.
+ */
+export async function handleScheduledTick(params: {
+  db?: AtomicDatabase;
+  queue?: QueueProducer;
+  profiles?: readonly SourceProfile[];
+  now?: Date;
+}): Promise<{ executed: boolean; reason: string; dispatched: number; recovered: number; issues: number }> {
+  const now = params.now ?? new Date();
+  if (!params.db || !params.queue) {
+    return { executed: false, reason: 'BINDINGS_NOT_CONFIGURED', dispatched: 0, recovered: 0, issues: 0 };
+  }
+  await runBoundedSchedulerCycle({ db: params.db, profiles: params.profiles ?? [], now });
+
+  let recovered = 0;
+  for (let i = 0; i < 5; i++) {
+    if (await recoverOneExpired(params.db, () => now)) recovered++;
+    else break;
+  }
+
+  let dispatched = 0;
+  for (let i = 0; i < 5; i++) {
+    const res = await dispatchOne(params.db, params.queue, () => now);
+    if (res === 'empty') break;
+    if (res === 'sent') dispatched++;
+  }
+
+  const issues = await inspectReconciliation(params.db, now);
+  return { executed: true, reason: 'SCHEDULED_TICK_COMPLETED', dispatched, recovered, issues: issues.length };
 }
 
 export interface PipelineFixtureInput {

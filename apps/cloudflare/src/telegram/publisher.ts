@@ -140,8 +140,66 @@ async function sha256Hex(text: string): Promise<string> {
   return Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('');
 }
 
+export function createHttpTelegramTransport(
+  botToken: string,
+  fetchImpl: typeof fetch = fetch,
+  timeoutMs = 10_000
+): TelegramApiTransport {
+  const token = botToken.trim();
+  const baseUrl = `https://api.telegram.org/bot${token}`;
+
+  async function callApi<T>(method: string, body?: Record<string, unknown>): Promise<T> {
+    const resp = await fetchImpl(`${baseUrl}/${method}`, {
+      method: body ? 'POST' : 'GET',
+      headers: body ? { 'Content-Type': 'application/json' } : undefined,
+      body: body ? JSON.stringify(body) : undefined,
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    const data = await resp.json() as T & { ok?: boolean; error_code?: number; description?: string };
+    return data;
+  }
+
+  return {
+    async getMe() {
+      const r = await callApi<{ ok: boolean; result?: { id: number; username: string; is_bot: boolean }; error_code?: number; description?: string }>('getMe');
+      return {
+        ok: r.ok,
+        result: r.result ? { id: r.result.id, username: r.result.username, isBot: r.result.is_bot } : undefined,
+        errorCode: r.error_code,
+        description: r.description ? redactSensitiveText(r.description, [token]) : undefined,
+      };
+    },
+    async getChat(chatId) {
+      const r = await callApi<{ ok: boolean; result?: { id: number; username?: string; type: string }; error_code?: number }>('getChat', { chat_id: chatId });
+      return { ok: r.ok, result: r.result, errorCode: r.error_code };
+    },
+    async getChatMember(chatId, userId) {
+      const r = await callApi<{ ok: boolean; result?: { status: TelegramChatMember['status']; can_post_messages?: boolean }; error_code?: number }>('getChatMember', { chat_id: chatId, user_id: userId });
+      return {
+        ok: r.ok,
+        result: r.result ? { status: r.result.status, canPostMessages: r.result.can_post_messages } : undefined,
+        errorCode: r.error_code,
+      };
+    },
+    async sendMessage(params) {
+      const r = await callApi<{ ok: boolean; result?: { message_id: number }; error_code?: number; description?: string }>('sendMessage', {
+        chat_id: params.chatId,
+        text: params.text,
+        parse_mode: params.parseMode,
+        disable_web_page_preview: params.disableWebPagePreview,
+      });
+      return {
+        ok: r.ok,
+        messageId: r.result?.message_id,
+        errorCode: r.error_code,
+        description: r.description ? redactSensitiveText(r.description, [token]) : undefined,
+      };
+    },
+  };
+}
+
 export interface TelegramPublishOutcome {
-  readonly status: 'dry_run_ok' | 'delivered' | 'duplicate_blocked' | 'cap_exceeded' | 'unapproved_blocked' | 'retryable_failed' | 'permanent_failed';
+  readonly status: 'dry_run_ok' | 'delivered' | 'duplicate_blocked' | 'cap_exceeded' | 'unapproved_blocked' | 'retryable_failed' | 'permanent_failed' | 'ambiguous_unknown';
   readonly deliveryId: string | null;
   readonly telegramMessageId: string | null;
   readonly renderedHtml: string;
@@ -235,12 +293,35 @@ export async function publishUpdateToTelegram(params: {
     };
   }
 
-  const sendRes = await transport.sendMessage({
-    chatId,
-    text: renderedHtml,
-    parseMode: 'HTML',
-    disableWebPagePreview: false,
-  });
+  let sendRes: Awaited<ReturnType<TelegramApiTransport['sendMessage']>>;
+  try {
+    sendRes = await transport.sendMessage({
+      chatId,
+      text: renderedHtml,
+      parseMode: 'HTML',
+      disableWebPagePreview: false,
+    });
+  } catch (err) {
+    // Network timeout or connection drop: external Telegram state is ambiguous, never claim delivered or failed blindly.
+    const safeMsg = redactSensitiveText(err instanceof Error ? err.message : 'NETWORK_TIMEOUT', params.knownSecrets ?? []).slice(0, 200);
+    await db.batch([
+      db.prepare(`INSERT INTO deliveries
+        (id, job_id, content_item_id, destination_type, destination_identifier, delivery_status, external_message_id, delivered_at, error_message, created_at)
+        VALUES (?, ?, NULL, 'telegram_channel', ?, 'unknown', NULL, NULL, ?, ?)`)
+        .bind(deliveryId, jobId, chatId, safeMsg, timeIso),
+      db.prepare(`INSERT INTO telegram_delivery_attempts
+        (id, delivery_id, exam_update_id, chat_id, message_hash, dry_run, attempt_number, status, telegram_message_id, error_code, created_at)
+        VALUES (?, ?, ?, ?, ?, 0, 1, 'retryable_failed', NULL, 'AMBIGUOUS_NETWORK_ERROR', ?)`)
+        .bind(attemptId, deliveryId, record.id, chatId, messageHash, timeIso),
+    ]);
+    return {
+      status: 'ambiguous_unknown',
+      deliveryId,
+      telegramMessageId: null,
+      renderedHtml,
+      reason: 'AMBIGUOUS_NETWORK_OR_TIMEOUT_RECONCILE_BEFORE_RETRY',
+    };
+  }
 
   if (sendRes.ok && sendRes.messageId !== undefined) {
     const extId = String(sendRes.messageId);

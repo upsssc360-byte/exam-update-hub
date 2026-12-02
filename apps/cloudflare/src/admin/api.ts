@@ -8,6 +8,7 @@ import { assessCentralEnvironment } from '../config/environment';
 import type { AtomicDatabase } from '../outbox/create';
 import { enqueueSourceIntelligenceJob, writeSanitizedAuditLog } from '../outbox/source_jobs';
 import type { DbStatement } from '../repositories/jobs';
+import { handleScheduledTick } from '../scheduler/orchestrator';
 import { DEFAULT_EXAM_ALERT_CHANNEL } from '../telegram/publisher';
 
 export interface WorkerRuntimeEnv extends Record<string, unknown> {
@@ -44,6 +45,11 @@ export function resetAdminRateLimitForTests(): void {
 }
 
 function checkRateLimit(key: string, nowMs: number, limit = 60, windowMs = 60_000): boolean {
+  if (rateBucket.size > 100) {
+    for (const [k, v] of rateBucket) {
+      if (nowMs - v.windowStart >= windowMs) rateBucket.delete(k);
+    }
+  }
   const existing = rateBucket.get(key);
   if (!existing || nowMs - existing.windowStart >= windowMs) {
     rateBucket.set(key, { windowStart: nowMs, count: 1 });
@@ -237,6 +243,14 @@ export async function handleAdminRequest(
       subsystems: envReport.subsystems,
       entries: envReport.entries, // status & names only, never raw values
     });
+  }
+
+  if (request.method === 'POST' && path === '/api/admin/scheduler/tick') {
+    const tick = await handleScheduledTick({ db, queue: env.JOBS_QUEUE, now });
+    await writeSanitizedAuditLog(db, {
+      actorType: 'admin', actorId, action: 'scheduler_tick_triggered', resourceType: 'scheduler', resourceId: 'bounded_cycle', result: tick.executed ? 'success' : 'skipped', now,
+    });
+    return Response.json(tick);
   }
 
   return new Response('Not found', { status: 404 });

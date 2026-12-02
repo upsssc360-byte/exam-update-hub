@@ -6,7 +6,7 @@ import worker from '../../apps/cloudflare/src/index';
 import type { ExamUpdateRecord } from '../../apps/cloudflare/src/models/exam_update';
 import type { AtomicDatabase } from '../../apps/cloudflare/src/outbox/create';
 import { enqueueSourceIntelligenceJob } from '../../apps/cloudflare/src/outbox/source_jobs';
-import { publishUpdateToTelegram, validateBotAndChannelPermissions, type TelegramApiTransport } from '../../apps/cloudflare/src/telegram/publisher';
+import { createHttpTelegramTransport, publishUpdateToTelegram, validateBotAndChannelPermissions, type TelegramApiTransport } from '../../apps/cloudflare/src/telegram/publisher';
 import { renderTelegramPostHtml } from '../../apps/cloudflare/src/telegram/templates';
 
 let mf: Miniflare;
@@ -139,5 +139,43 @@ describe('Agents 7, 8 & 9: Telegram templates, permission checks, delivery guard
     const body = await ok.text();
     expect(body).not.toContain('super-secret-value-never-leak');
     expect(body).not.toContain('secret-admin-token-123');
+
+    const tick = await worker.fetch(new Request('https://example.test/api/admin/scheduler/tick', { method: 'POST', headers: { Authorization: 'Bearer secret-admin-token-123' } }), { DB: db, JOBS_QUEUE: { async send() {} }, ADMIN_API_TOKEN: 'secret-admin-token-123' });
+    expect(tick.status).toBe(200);
+    expect(((await tick.json()) as { executed: boolean }).executed).toBe(true);
+  });
+
+  it('bounds Telegram message length <= 4096 and records ambiguous_unknown on timeout and retryable_failed on 429', async () => {
+    const longSummary = 'अ'.repeat(5000);
+    const rendered = renderTelegramPostHtml({ record: verifiedUpdate, hindiSummary: longSummary });
+    expect(rendered.length).toBeLessThanOrEqual(4096);
+    expect(rendered).toContain('@examupdatehub1');
+
+    const now = new Date('2026-12-02T05:15:00.000Z');
+    await db.prepare(`INSERT INTO source_profiles (id, organization, jurisdiction, verification_status, created_at, updated_at) VALUES ('ssc','SSC','central','PARTIAL',?,?)`).bind(now.toISOString(), now.toISOString()).run();
+    await db.prepare(`INSERT INTO exam_updates (id,source_id,organization,exam_name,category,title,official_source_url,first_detected_at,last_checked_at,verification_status,confidence_score,content_hash,deduplication_key,source_adapter_id,created_at,updated_at) VALUES (?,'ssc','SSC','CGL','admit_card','Title','https://ssc.gov.in/',?,?,'VERIFIED',0.9,?,'k2','ssc-html',?,?)`).bind(verifiedUpdate.id, now.toISOString(), now.toISOString(), verifiedUpdate.contentHash, now.toISOString(), now.toISOString()).run();
+    const job = await enqueueSourceIntelligenceJob(db, { jobType: 'update.publish_dryrun', payload: { sourceId: 'ssc' }, idempotencyKey: 'tg-timeout-1' }, now);
+
+    const timeoutTransport: TelegramApiTransport = {
+      async getMe() { return { ok: true, result: { id: 1, username: 'b', isBot: true } }; },
+      async getChat() { return { ok: true, result: { id: 2, type: 'channel' } }; },
+      async getChatMember() { return { ok: true, result: { status: 'administrator', canPostMessages: true } }; },
+      async sendMessage() { throw new Error('AbortError: request timed out'); },
+    };
+
+    const amb = await publishUpdateToTelegram({ db, jobId: job.job.id, templateInput: { record: verifiedUpdate }, chatId: '@examupdatehub1', dryRun: false, now, transport: timeoutTransport });
+    expect(amb.status).toBe('ambiguous_unknown');
+
+    const rateLimitTransport: TelegramApiTransport = {
+      ...timeoutTransport,
+      async sendMessage() { return { ok: false, errorCode: 429, description: 'Too Many Requests' }; },
+    };
+    const rl = await publishUpdateToTelegram({ db, jobId: job.job.id, templateInput: { record: verifiedUpdate, hindiSummary: 'दूसरा प्रयास' }, chatId: '@examupdatehub1', dryRun: false, now, transport: rateLimitTransport });
+    expect(rl.status).toBe('retryable_failed');
+
+    const httpMock = createHttpTelegramTransport('123456:FAKE_TOKEN', (async () => new Response(JSON.stringify({ ok: true, result: { id: 9, username: 'exam_bot', is_bot: true } }), { status: 200 })) as typeof fetch);
+    const me = await httpMock.getMe();
+    expect(me.ok).toBe(true);
+    expect(me.result?.username).toBe('exam_bot');
   });
 });

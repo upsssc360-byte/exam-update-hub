@@ -1,9 +1,11 @@
 /**
  * Cloudflare Worker entrypoint.
- * Preserves Phase 0 /health contract while routing authenticated /api/admin/* endpoints.
+ * Preserves Phase 0 /health contract, routes authenticated /api/admin/* endpoints,
+ * and connects bounded scheduled() cron execution to the transactional outbox.
  */
 
 import { handleAdminRequest, type WorkerRuntimeEnv } from './admin/api';
+import { handleScheduledTick } from './scheduler/orchestrator';
 
 export default {
   async fetch(request: Request, env: WorkerRuntimeEnv = {}): Promise<Response> {
@@ -21,5 +23,15 @@ export default {
     }
 
     return new Response('Not found', { status: 404 });
+  },
+
+  async scheduled(
+    _controller: { scheduledTime?: number; cron?: string },
+    env: WorkerRuntimeEnv = {},
+    ctx?: { waitUntil(promise: Promise<unknown>): void }
+  ): Promise<void> {
+    const work = handleScheduledTick({ db: env.DB, queue: env.JOBS_QUEUE });
+    if (ctx) ctx.waitUntil(work);
+    else await work;
   },
 };

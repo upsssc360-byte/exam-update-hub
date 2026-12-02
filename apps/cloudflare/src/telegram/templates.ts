@@ -133,21 +133,31 @@ export function renderTelegramPostHtml(
     if (input.examDateOrShift) lines.push(`<b>मुख्य तिथियाँ:</b> ${escapeTelegramHtml(input.examDateOrShift)}`);
   }
 
-  if (input.hindiSummary) {
-    lines.push('');
-    lines.push(`<b>सारांश:</b> ${escapeTelegramHtml(input.hindiSummary)}`);
-  }
-
-  lines.push('');
-  lines.push(`<b>प्रकाशन तिथि:</b> ${pubDate}`);
-  lines.push(`<b>आधिकारिक स्रोत:</b> ${org}`);
-  lines.push(`<b>आधिकारिक लिंक:</b> <a href="${actionUrl}">यहाँ देखें</a>`);
+  const suffixLines: string[] = [
+    '',
+    `<b>प्रकाशन तिथि:</b> ${pubDate}`,
+    `<b>आधिकारिक स्रोत:</b> ${org}`,
+    `<b>आधिकारिक लिंक:</b> <a href="${actionUrl}">यहाँ देखें</a>`,
+  ];
   if (docUrl && docUrl !== actionUrl) {
-    lines.push(`<b>आधिकारिक PDF/नोटिस:</b> <a href="${docUrl}">दस्तावेज़ खोलें</a>`);
+    suffixLines.push(`<b>आधिकारिक PDF/नोटिस:</b> <a href="${docUrl}">दस्तावेज़ खोलें</a>`);
   }
-  lines.push('');
-  lines.push(`<i>नोट: किसी भी निर्णय से पहले आधिकारिक वेबसाइट पर विवरण अवश्य सत्यापित करें।</i>`);
-  lines.push(`@examupdatehub1`);
+  suffixLines.push('');
+  suffixLines.push(`<i>नोट: किसी भी निर्णय से पहले आधिकारिक वेबसाइट पर विवरण अवश्य सत्यापित करें।</i>`);
+  suffixLines.push(`@examupdatehub1`);
 
-  return lines.join('\n');
+  const suffix = suffixLines.join('\n');
+  const maxSummaryBudget = Math.max(120, 4096 - lines.join('\n').length - suffix.length - 30);
+
+  if (input.hindiSummary) {
+    const escapedSummary = escapeTelegramHtml(input.hindiSummary);
+    const boundedSummary = escapedSummary.length > maxSummaryBudget
+      ? `${escapedSummary.slice(0, maxSummaryBudget - 1)}…`
+      : escapedSummary;
+    lines.push('');
+    lines.push(`<b>सारांश:</b> ${boundedSummary}`);
+  }
+
+  const full = `${lines.join('\n')}\n${suffix}`;
+  return full.length <= 4096 ? full : `${full.slice(0, 4095)}…`;
 }

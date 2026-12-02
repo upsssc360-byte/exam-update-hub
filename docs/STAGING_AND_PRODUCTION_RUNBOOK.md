@@ -1,29 +1,33 @@
 # Staging & Production Readiness Runbook
 
-## Environment Separation
+## Environment Separation & Variable Registry
 
-- **Development / Local:** Miniflare D1 emulator + `.dev.vars.development` (gitignored).
-- **Staging:** Dedicated Cloudflare D1/Queue/Worker bindings (`exam-update-hub-staging-*`), separate test Telegram destination, separate `ADMIN_API_TOKEN`.
-- **Production:** Explicitly disabled until owner approval, credential rotations, and live Telegram permission verification pass.
+- **GitHub Actions (`github_actions`):** `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`, `SENTRY_AUTH_TOKEN`, plus optional CI config `TELEGRAM_EXAM_ALERT_BOT_TOKEN` / `TELEGRAM_EXAM_CHAT_ID`. Never assumed to exist inside Workers.
+- **Cloudflare Worker Runtime (`cloudflare_runtime`):** `EXAM_HUB_ENV`, `DB`, `JOBS_QUEUE`, `ADMIN_API_TOKEN`, `TELEGRAM_EXAM_ALERT_BOT_TOKEN`, `TELEGRAM_EXAM_CHAT_ID`, plus optional `GEMINI_API_KEY`, `GROQ_API_KEY`, `GOOGLE_SERVICE_ACCOUNT_JSON`, `GOOGLE_DRIVE_FOLDER_ID`.
+- **Owner-Pending Credential Rotations:** Revoke `GH_PERSONAL_ACCESS_TOKEN` in GitHub Settings; remove `CLOUDFLARE_GLOBAL_API_KEY` from Cloudflare & GitHub Secrets; independently verify scoped `CLOUDFLARE_API_TOKEN`.
 
-## D1 Database Migration Procedure (0001–0006)
+## Database Backup & D1 Migration Procedure (0001–0006)
 
-Verify locally first, then apply forward migrations in order without modifying historical migration files:
+1. **Pre-migration backup:**
+   ```bash
+   npx wrangler d1 export <db-name> --remote --output backup-pre-migration.sql
+   ```
+2. **Apply additive migrations in order (local verification first):**
+   ```bash
+   npx wrangler d1 migrations apply phase2a-local-only --local --config tests/fixtures/wrangler.phase2a.local.jsonc
+   # Staging (when owner-authorized):
+   # npx wrangler d1 migrations apply exam-update-hub-staging-db --env staging --remote
+   ```
+3. Never edit historical migrations `0001`–`0006`; fix schema issues only via new forward migrations.
 
-```bash
-npx wrangler d1 migrations apply phase2a-local-only --local --config tests/fixtures/wrangler.phase2a.local.jsonc
-# Staging (only when owner-authorized):
-# npx wrangler d1 migrations apply exam-update-hub-staging-db --env staging
-```
+## Deployment, Scheduler Monitoring & Rollback
 
-## Backup, Recovery & Rollback
+- **Deployment (owner-authorized only):** Configure staging `wrangler.jsonc` bindings (`DB`, `JOBS_QUEUE`), set runtime secrets via `wrangler secret put`, run `npm run check`, then deploy with `npx wrangler deploy --env staging`.
+- **Scheduler monitoring:** Query `GET /api/admin/jobs` and `scheduler_runs` for `failed`/`dead_letter` jobs or `reconciliation` alerts (`STUCK_PROCESSING`, `EXHAUSTED_OUTBOX`, `DISPATCHED_PENDING_JOB`); pause degraded sources via `/api/admin/sources/:id/pause`.
+- **Rollback:** Revert Worker code via `npx wrangler rollback --env staging` and revert PR on GitHub (never force-push `main`). Restore D1 from `backup-pre-migration.sql` if data restoration is needed.
 
-1. **Before schema or Worker release:** Export a D1 backup snapshot via Cloudflare Dashboard or `wrangler d1 export`.
-2. **Code rollback:** Roll back to the previous Worker version via Cloudflare Workers Versions (`wrangler rollback`) or revert the PR on GitHub (never force-push `main`).
-3. **Queue / Outbox recovery:** `recoverOneExpired` reclaims expired dispatcher leases; `inspectReconciliation` surfaces `STUCK_PROCESSING`, `MISSING_OUTBOX`, or `EXHAUSTED_OUTBOX` issues for safe `/api/admin/jobs/:id/replay`.
+## Incident Response
 
-## Free-Tier Guardrails
-
-- Keep bounded scheduler (`maxJobsPerTick <= 25`, hourly idempotency buckets).
-- Enforce daily Telegram `publication_caps` (`daily_limit` default `20`).
-- Keep AI providers optional with deterministic fallback; do not enable paid X API tiers or paid crawler infrastructure without explicit owner budget sign-off.
+1. Pause affected sources or Workers immediately via Admin API / Cloudflare dashboard.
+2. Revoke compromised credentials at issuing provider (`BotFather`, GitHub, Cloudflare) immediately.
+3. Inspect sanitized `audit_logs` and `deliveries` without logging raw secrets; rotate and re-verify independently.

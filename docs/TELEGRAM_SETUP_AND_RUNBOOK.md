@@ -1,14 +1,12 @@
 # Telegram Setup & Secure Token Replacement Runbook (`@examupdatehub1`)
 
-## Credential Security Rules
+## Credential Policy & Rotation
 
-1. **Never reuse, print, commit, or pass in CLI arguments** any previously exposed Telegram bot token.
-2. Revoke the exposed bot token in `@BotFather` (`/revoke`) and generate a fresh replacement token.
-3. GitHub Actions secrets and Cloudflare Worker runtime secrets are **independent scopes** — setting a GitHub secret does not automatically configure the Cloudflare Worker.
+1. **Previously exposed Telegram bot tokens are compromised.** Never reuse, print, commit, or pass any token in CLI arguments, chat, logs, or source code.
+2. Revoke the exposed token in `@BotFather` (`/revoke`) and generate a fresh replacement token.
+3. **Scope separation:** GitHub Actions secrets (`github_actions`) are available only to CI workflows and do **not** populate Cloudflare Worker runtime secrets (`cloudflare_runtime`). Configure both independently.
 
 ## Step 1 — GitHub Actions Secret & Variable (Owner Terminal)
-
-Verify authentication, set the replacement token interactively (terminal prompts securely without echoing to shell history or logs), and configure the channel variable:
 
 ```bash
 gh auth status
@@ -20,15 +18,17 @@ gh variable list --repo upsssc360-byte/exam-update-hub
 
 ## Step 2 — Cloudflare Worker Runtime Secrets (Separate Environment Scope)
 
-Configure staging and production Workers independently via Wrangler interactive prompts:
-
 ```bash
 npx wrangler secret put TELEGRAM_EXAM_ALERT_BOT_TOKEN --env staging
 npx wrangler secret put ADMIN_API_TOKEN --env staging
+# Optional AI providers (only if AI verification is enabled):
+# npx wrangler secret put GEMINI_API_KEY --env staging
+# npx wrangler secret put GROQ_API_KEY --env staging
 ```
 
-## Step 3 — Channel Permissions & Dry-Run Verification
+## Step 3 — Bot Permissions, Manual Approval & Dry-Run
 
-1. Add the bot as an **Administrator** of `@examupdatehub1` with **`Post Messages`** permission enabled.
-2. Run `validateBotAndChannelPermissions` (uses read-only `getMe`, `getChat`, and `getChatMember` without sending any public message).
-3. Run `publishUpdateToTelegram(..., { dryRun: true })` to verify template rendering and duplicate-delivery hashing before any live send is authorized.
+1. Add the bot as **Administrator** of `@examupdatehub1` with **`Post Messages`** (`can_post_messages`) enabled.
+2. Run `validateBotAndChannelPermissions` (`getMe`, `getChat`, `getChatMember` — read-only, zero messages sent).
+3. Manual approval workflow: discovered updates enter `VERIFICATION_PENDING` -> operator reviews/edits Hindi summary in Console -> `/api/admin/updates/:id/approve` -> `publishUpdateToTelegram(..., { dryRun: true })` validates 4096-char HTML formatting and duplicate hashing before any authorized live send.
+4. Network timeouts during live `sendMessage` record `delivery_status = 'unknown'` (`ambiguous_unknown`); reconcile channel state before manual replay.

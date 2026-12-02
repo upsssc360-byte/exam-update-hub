@@ -29,3 +29,4 @@
 .row-actions button{background:#f3f6ee;border:1px solid #d5e0d4;border-radius:3px;padding:4px 6px;cursor:pointer;color:#164936}
 @media(max-width:750px){.metric-grid{grid-template-columns:1fr}.console-auth-box input{width:100%}}
 .nav-controls{display:flex;align-items:center;gap:8px}
+.empty-state{display:flex;align-items:center;gap:12px;color:#53705d;font-size:13px;padding:18px 4px}

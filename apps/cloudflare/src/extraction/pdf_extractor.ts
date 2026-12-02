@@ -1,10 +1,14 @@
 /**
- * Agent 3 — PDF Text & Structured Fact Extraction (fixture-safe, zero invented values).
- * Extracts reference numbers, explicit dates, explicit vacancy counts, and expired-window checks.
+ * Agent 3 — PDF Text & Structured Fact Extraction (Cloudflare Workers compatible).
+ * Uses pure Web APIs (TextDecoder, crypto.subtle). Enforces 5 MiB memory/CPU bound.
+ * Extracts uncompressed literal text operators (Tj/TJ) and PDF metadata; flags
+ * compressed/scanned FlateDecode streams honestly for manual or external-worker review.
  */
 
 import type { SourceProfile } from '../sources/registry';
 import { isOfficialDomainUrl } from '../sources/registry';
+
+export const MAX_PDF_BYTES = 5 * 1024 * 1024; // 5 MiB Worker memory guard
 
 export interface PdfExtractionResult {
   readonly validPdf: boolean;
@@ -20,6 +24,8 @@ export interface PdfExtractionResult {
   readonly totalVacancies: number | null;
   readonly eligibilitySummary: string | null;
   readonly extractedText: string;
+  readonly hasExtractableText: boolean;
+  readonly compressedStreamDetected: boolean;
   readonly isExpired: boolean;
   readonly failureReason: string | null;
 }
@@ -34,7 +40,6 @@ function toIsoDate(raw: string): string | null {
 
 function extractTextOperators(latin1: string): string {
   const chunks: string[] = [];
-  // Extract PDF literal text operators `(Text) Tj` and `[ (Text) ... ] TJ`
   const tjMatches = latin1.matchAll(/\(([^()\\]{2,300})\)\s*Tj/g);
   for (const m of tjMatches) chunks.push(m[1]);
   const tjArrayMatches = latin1.matchAll(/\[([\s\S]{2,500}?)\]\s*TJ/g);
@@ -60,24 +65,32 @@ export async function extractPdfContent(
   bytes: Uint8Array,
   nowIso: string
 ): Promise<PdfExtractionResult> {
+  const emptyFail = (sha256: string, failureReason: string): PdfExtractionResult => ({
+    validPdf: false,
+    sourceId: profile.id,
+    documentUrl,
+    sha256,
+    title: null,
+    referenceNumber: null,
+    officialPublishedAt: null,
+    applicationStartDate: null,
+    applicationDeadline: null,
+    examDate: null,
+    totalVacancies: null,
+    eligibilitySummary: null,
+    extractedText: '',
+    hasExtractableText: false,
+    compressedStreamDetected: false,
+    isExpired: false,
+    failureReason,
+  });
+
   if (!profile.officialDomain || !isOfficialDomainUrl(documentUrl, profile.officialDomain, profile.allowedSubdomains)) {
-    return {
-      validPdf: false,
-      sourceId: profile.id,
-      documentUrl,
-      sha256: '',
-      title: null,
-      referenceNumber: null,
-      officialPublishedAt: null,
-      applicationStartDate: null,
-      applicationDeadline: null,
-      examDate: null,
-      totalVacancies: null,
-      eligibilitySummary: null,
-      extractedText: '',
-      isExpired: false,
-      failureReason: 'OFF_DOMAIN_PDF_URL',
-    };
+    return emptyFail('', 'OFF_DOMAIN_PDF_URL');
+  }
+
+  if (bytes.byteLength > MAX_PDF_BYTES) {
+    return emptyFail('', 'PDF_TOO_LARGE');
   }
 
   const digest = await crypto.subtle.digest('SHA-256', bytes as BufferSource);
@@ -85,30 +98,16 @@ export async function extractPdfContent(
   const raw = new TextDecoder('latin1').decode(bytes);
 
   if (!raw.startsWith('%PDF-1.') && !raw.startsWith('%PDF-2.')) {
-    return {
-      validPdf: false,
-      sourceId: profile.id,
-      documentUrl,
-      sha256,
-      title: null,
-      referenceNumber: null,
-      officialPublishedAt: null,
-      applicationStartDate: null,
-      applicationDeadline: null,
-      examDate: null,
-      totalVacancies: null,
-      eligibilitySummary: null,
-      extractedText: '',
-      isExpired: false,
-      failureReason: 'INVALID_PDF_HEADER',
-    };
+    return emptyFail(sha256, 'INVALID_PDF_HEADER');
   }
 
   const title = raw.match(/\/Title\s*\(([^)]{1,200})\)/)?.[1]?.trim() ?? null;
   const creationMatch = raw.match(/\/CreationDate\s*\(D:(\d{4})(\d{2})(\d{2})/);
   const metadataDate = creationMatch ? `${creationMatch[1]}-${creationMatch[2]}-${creationMatch[3]}T00:00:00.000Z` : null;
 
+  const compressedStreamDetected = /\/FlateDecode\b/.test(raw);
   const extractedText = extractTextOperators(raw);
+  const hasExtractableText = extractedText.length > 0;
   const combined = `${title ?? ''} ${extractedText}`.trim();
 
   const refMatch = combined.match(/\b(?:Advt\.?\s*No\.?|Advertisement\s*No\.?|Notification\s*No\.?|F\.?\s*No\.?)\s*[:.-]?\s*([A-Za-z0-9/_-]{3,40})/i);
@@ -136,6 +135,8 @@ export async function extractPdfContent(
     totalVacancies: vacancyMatch ? Number(vacancyMatch[1]) : null,
     eligibilitySummary: eligibilityMatch ? eligibilityMatch[1].trim() : null,
     extractedText,
+    hasExtractableText,
+    compressedStreamDetected,
     isExpired: isApplicationWindowExpired(applicationDeadline, nowIso),
     failureReason: null,
   };
