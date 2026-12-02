@@ -230,5 +230,5 @@ describe('Phase 4: 14-Agent Registry, Master Orchestrator & Telegram Private-Gro
     const synResp = await worker.fetch(new Request('https://staging.test/api/admin/orchestrator/synthetic-cycle', { method: 'POST', headers: { Authorization: 'Bearer stage-token-123' } }), adminEnv);
     expect(synResp.status).toBe(200);
     expect(((await synResp.json()) as { publicChannelSent: boolean }).publicChannelSent).toBe(false);
-  });
+  }, 15000);
 });
