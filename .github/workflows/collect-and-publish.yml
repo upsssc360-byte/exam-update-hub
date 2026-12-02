@@ -1,0 +1,85 @@
+name: Collect & Publish Exam Alerts and Morning Digest
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Pipeline mode (sites, morning, all)
+        type: choice
+        required: true
+        default: all
+        options:
+          - sites
+          - morning
+          - all
+      target:
+        description: Delivery target (dry-run, admin, monitor, public)
+        type: choice
+        required: true
+        default: monitor
+        options:
+          - dry-run
+          - admin
+          - monitor
+          - public
+  schedule:
+    # 06:30 IST daily morning student news digest (01:00 UTC)
+    - cron: '0 1 * * *'
+    # Every 15 minutes Tier-1 official exam websites + court/PIB checks
+    - cron: '*/15 * * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: collect-and-publish
+  cancel-in-progress: false
+
+jobs:
+  collect-and-publish:
+    name: Exam Site Watchers & Student News Pack
+    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch' || vars.ENABLE_AUTOMATED_COLLECTION == 'true'
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+
+      - name: Install collector dependencies & Devanagari fonts
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq fonts-noto-core fonts-noto-devanagari
+          python -m pip install -r requirements-dev.txt
+
+      - name: Run official site, court & Mode B morning digest collector
+        env:
+          TELEGRAM_EXAM_ALERT_BOT_TOKEN: ${{ secrets.TELEGRAM_EXAM_ALERT_BOT_TOKEN }}
+          TELEGRAM_ADMIN_CHAT_ID: ${{ vars.TELEGRAM_ADMIN_CHAT_ID }}
+          TELEGRAM_MONITOR_CHAT_ID: ${{ vars.TELEGRAM_MONITOR_CHAT_ID }}
+          TELEGRAM_EXAM_CHAT_ID: ${{ vars.TELEGRAM_EXAM_CHAT_ID }}
+          GNEWS_API_KEY: ${{ secrets.GNEWS_API_KEY }}
+          SERPER_API_KEY: ${{ secrets.SERPER_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          INPUT_MODE: ${{ inputs.mode }}
+          INPUT_TARGET: ${{ inputs.target }}
+          SCHEDULE_CRON: ${{ github.event.schedule }}
+          VAR_PUBLIC_ENABLE: ${{ vars.PUBLISH_PUBLIC_CHANNEL }}
+        run: |
+          MODE="${INPUT_MODE:-sites}"
+          if [ "${SCHEDULE_CRON}" = "0 1 * * *" ]; then
+            MODE="morning"
+          fi
+          TARGET="${INPUT_TARGET:-dry-run}"
+          if [ "${GITHUB_EVENT_NAME}" = "schedule" ]; then
+            if [ "${VAR_PUBLIC_ENABLE}" = "true" ]; then
+              TARGET="public"
+            else
+              TARGET="monitor"
+            fi
+          fi
+          python -m scripts.collectors.run_pipeline --mode "${MODE}" --target "${TARGET}"

@@ -161,3 +161,56 @@ export function renderTelegramPostHtml(
   const full = `${lines.join('\n')}\n${suffix}`;
   return full.length <= 4096 ? full : `${full.slice(0, 4095)}…`;
 }
+
+/**
+ * Concise single-notice caption matching the channel style:
+ * headline + verified deadline/source link + shareable @examupdatehub1 tag.
+ */
+export function renderConciseChannelNoticeHtml(input: TemplateRenderInput): string {
+  const { record } = input;
+  const org = escapeTelegramHtml(record.organization);
+  const title = escapeTelegramHtml(record.title);
+  const actionUrl = escapeTelegramHtml(input.applyOrActionUrl ?? record.officialSourceUrl);
+  const docUrl = record.documentUrl ? escapeTelegramHtml(record.documentUrl) : null;
+
+  const lines: string[] = [
+    `🌀 <b>${org}: ${title}</b> ✔️`,
+    '',
+  ];
+  if (typeof input.totalVacancies === 'number') {
+    lines.push(`📌 <b>कुल पद:</b> ${input.totalVacancies}`);
+  }
+  if (record.applicationDeadline) {
+    lines.push(`📅 <b>अंतिम तिथि:</b> ${escapeTelegramHtml(record.applicationDeadline.slice(0, 10))}`);
+  }
+  if (input.hindiSummary) {
+    lines.push(escapeTelegramHtml(input.hindiSummary.slice(0, 500)));
+  }
+  lines.push(`🔗 <a href="${actionUrl}">आधिकारिक लिंक देखें</a>${docUrl && docUrl !== actionUrl ? ` | <a href="${docUrl}">PDF</a>` : ''}`);
+  lines.push('');
+  lines.push('📢 <b>Join:</b> https://t.me/examupdatehub1 | @examupdatehub1');
+  const full = lines.join('\n');
+  return full.length <= 1024 ? full : `${full.slice(0, 1023)}…`;
+}
+
+/**
+ * Album caption for the daily 10-card Mode B student morning news digest.
+ */
+export function renderMorningDigestCaptionHtml(params: {
+  readonly dateStr: string;
+  readonly hindiCount: number;
+  readonly englishCount: number;
+  readonly topics: readonly string[];
+}): string {
+  const safeTopics = params.topics.slice(0, 6).map(t => `• ${escapeTelegramHtml(t)}`).join('\n');
+  const lines = [
+    `🗞️ <b>EXAM UPDATE HUB — मॉर्निंग स्टूडेंट न्यूज़ डाइजेस्ट (${escapeTelegramHtml(params.dateStr)})</b>`,
+    `📚 <b>${params.hindiCount} हिंदी + ${params.englishCount} English Student Exam Cards</b> (Front, Economy, Sports &amp; Schemes)`,
+    '',
+    safeTopics,
+    '',
+    '📢 <b>Join Channel:</b> https://t.me/examupdatehub1 | @examupdatehub1',
+  ];
+  const full = lines.join('\n');
+  return full.length <= 1024 ? full : `${full.slice(0, 1023)}…`;
+}

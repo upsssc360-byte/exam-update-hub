@@ -1,0 +1,71 @@
+"""Offline unit tests for live collectors, PNG card renderer, and caption builders."""
+from pathlib import Path
+import tempfile
+import unittest
+
+from scripts.collectors.card_renderer import render_morning_digest_pack, render_notice_card
+from scripts.collectors.court_and_news import NewsDigestItem, classify_student_section, is_exam_relevant_news
+from scripts.collectors.official_sites import CollectedNotice, parse_anchor_notices, parse_uppsc_notifications
+from scripts.collectors.run_pipeline import format_digest_caption, format_notice_caption
+
+
+class CollectorsAndCardTests(unittest.TestCase):
+    def test_uppsc_and_anchor_notice_parsers(self):
+        html = """
+        <table>
+          <tr><th>Mode</th><th>Examination Name</th><th>Advt. Number</th><th>Start</th><th>Application Filling Last Date</th><th>Fee</th></tr>
+          <tr><td>Examination</td><td>Civil Judge Exam</td><td>A-6/E-1/2026, 20/11/2026</td><td>20/11/2026</td><td>21/12/2026</td><td>28/12/2026</td></tr>
+        </table>
+        """
+        rows = parse_uppsc_notifications(html)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0].advt_no, 'A-6/E-1/2026')
+        self.assertEqual(rows[0].deadline, '21/12/2026')
+
+        ibps_html = '<a href="/index.php/rural-bank-xv/">Online Preliminary Exam Call Letter for CRP-RRBs-XV</a>'
+        anchors = parse_anchor_notices(ibps_html, source_id='ibps', organization='IBPS', base_url='https://www.ibps.in/')
+        self.assertEqual(len(anchors), 1)
+        self.assertEqual(anchors[0].category, 'admit_card')
+
+    def test_student_news_classifier_and_noise_filter(self):
+        self.assertEqual(classify_student_section('India wins hockey World Cup gold medal'), 'SPORTS / खेल')
+        self.assertEqual(classify_student_section('RBI holds repo rate steady on GDP outlook'), 'ECONOMY / आर्थिक')
+        self.assertFalse(is_exam_relevant_news('Party leader slams rival in political taunt'))
+        self.assertTrue(is_exam_relevant_news('ISRO launches next-gen navigation satellite'))
+
+    def test_render_notice_and_10_card_morning_digest_pack(self):
+        notice = CollectedNotice(
+            source_id='uppsc',
+            organization='UPPSC',
+            category='recruitment_announcement',
+            title='Civil Judge (JD) Exam (A-6/E-1/2026)',
+            source_url='https://uppsc.up.nic.in/CandidatePages/Notifications.aspx',
+            deadline='21/12/2026',
+            advt_no='A-6/E-1/2026',
+            content_hash='abc123',
+        )
+        hi_items = [
+            NewsDigestItem('NATIONAL / राष्ट्रीय', 'hi', f'समाचार {i}', f'सारांश {i}', 'PIB India', 'https://pib.gov.in/', '2026-12-02', f'h{i}')
+            for i in range(1, 7)
+        ]
+        en_items = [
+            NewsDigestItem('ECONOMY / आर्थिक', 'en', f'Headline {i}', f'Summary {i}', 'RBI / PIB', 'https://pib.gov.in/', '2026-12-02', f'e{i}')
+            for i in range(1, 5)
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            notice_png = render_notice_card(notice, tmp_dir / 'notice.png', '2026-12-02')
+            self.assertTrue(notice_png.exists())
+            self.assertTrue(notice_png.read_bytes().startswith(b'\x89PNG'))
+
+            cards = render_morning_digest_pack(hi_items, en_items, tmp_dir / 'morning', '2026-12-02')
+            self.assertEqual(len(cards), 10)
+            self.assertEqual(sum(1 for c in cards if '_hi.png' in c.name), 6)
+            self.assertEqual(sum(1 for c in cards if '_en.png' in c.name), 4)
+            for card in cards:
+                self.assertTrue(card.read_bytes().startswith(b'\x89PNG'))
+
+        cap = format_notice_caption(notice)
+        self.assertIn('https://t.me/examupdatehub1', cap)
+        digest_cap = format_digest_caption('2026-12-02', 6, 4)
+        self.assertIn('6 हिंदी + 4 English', digest_cap)

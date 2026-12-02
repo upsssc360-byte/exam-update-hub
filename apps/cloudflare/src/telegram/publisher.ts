@@ -45,6 +45,16 @@ export interface TelegramApiTransport {
     caption: string;
     parseMode: 'HTML';
   }): Promise<{ ok: boolean; messageId?: number; errorCode?: number; description?: string }>;
+  sendPhoto?(params: {
+    chatId: string;
+    photoUrl: string;
+    caption: string;
+    parseMode: 'HTML';
+  }): Promise<{ ok: boolean; messageId?: number; errorCode?: number; description?: string }>;
+  sendMediaGroup?(params: {
+    chatId: string;
+    media: readonly { type: 'photo'; media: string; caption?: string; parse_mode?: 'HTML' }[];
+  }): Promise<{ ok: boolean; messageIds?: readonly number[]; errorCode?: number; description?: string }>;
 }
 
 export interface BotChannelValidationResult {
@@ -191,6 +201,32 @@ export function createHttpTelegramTransport(
       return {
         ok: r.ok,
         messageId: r.result?.message_id,
+        errorCode: r.error_code,
+        description: r.description ? redactSensitiveText(r.description, [token]) : undefined,
+      };
+    },
+    async sendPhoto(params) {
+      const r = await callApi<{ ok: boolean; result?: { message_id: number }; error_code?: number; description?: string }>('sendPhoto', {
+        chat_id: params.chatId,
+        photo: params.photoUrl,
+        caption: params.caption.slice(0, 1024),
+        parse_mode: params.parseMode,
+      });
+      return {
+        ok: r.ok,
+        messageId: r.result?.message_id,
+        errorCode: r.error_code,
+        description: r.description ? redactSensitiveText(r.description, [token]) : undefined,
+      };
+    },
+    async sendMediaGroup(params) {
+      const r = await callApi<{ ok: boolean; result?: { message_id: number }[]; error_code?: number; description?: string }>('sendMediaGroup', {
+        chat_id: params.chatId,
+        media: params.media.slice(0, 10),
+      });
+      return {
+        ok: r.ok,
+        messageIds: r.result?.map(item => item.message_id),
         errorCode: r.error_code,
         description: r.description ? redactSensitiveText(r.description, [token]) : undefined,
       };

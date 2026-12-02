@@ -24,3 +24,4 @@ __pycache__/
 .DS_Store
 # Local Cloudflare configuration may contain account-specific values
 apps/cloudflare/wrangler.jsonc
+data/

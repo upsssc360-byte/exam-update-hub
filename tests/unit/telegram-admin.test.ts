@@ -7,7 +7,7 @@ import type { ExamUpdateRecord } from '../../apps/cloudflare/src/models/exam_upd
 import type { AtomicDatabase } from '../../apps/cloudflare/src/outbox/create';
 import { enqueueSourceIntelligenceJob } from '../../apps/cloudflare/src/outbox/source_jobs';
 import { createHttpTelegramTransport, publishUpdateToTelegram, validateBotAndChannelPermissions, type TelegramApiTransport } from '../../apps/cloudflare/src/telegram/publisher';
-import { renderTelegramPostHtml } from '../../apps/cloudflare/src/telegram/templates';
+import { renderConciseChannelNoticeHtml, renderMorningDigestCaptionHtml, renderTelegramPostHtml } from '../../apps/cloudflare/src/telegram/templates';
 
 let mf: Miniflare;
 let db: AtomicDatabase;
@@ -177,5 +177,19 @@ describe('Agents 7, 8 & 9: Telegram templates, permission checks, delivery guard
     const me = await httpMock.getMe();
     expect(me.ok).toBe(true);
     expect(me.result?.username).toBe('exam_bot');
+
+    const concise = renderConciseChannelNoticeHtml({ record: verifiedUpdate, totalVacancies: 500 });
+    expect(concise).toContain('🌀');
+    expect(concise).toContain('https://t.me/examupdatehub1');
+    expect(concise.length).toBeLessThanOrEqual(1024);
+
+    const digestCap = renderMorningDigestCaptionHtml({
+      dateStr: '2026-12-02',
+      hindiCount: 6,
+      englishCount: 4,
+      topics: ['National', 'Economy', 'Sports'],
+    });
+    expect(digestCap).toContain('6 हिंदी + 4 English');
+    expect(digestCap).toContain('https://t.me/examupdatehub1');
   });
 });
