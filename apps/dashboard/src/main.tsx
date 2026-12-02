@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ArrowDownRight, ArrowRight, BellRing, BookOpen, Check, CircleCheck, ClipboardList, FileCheck2, FileText, Globe2, GraduationCap, Layers3, Newspaper, Radio, ShieldCheck, Sparkles } from 'lucide-react';
+import { ArrowDownRight, ArrowRight, BellRing, BookOpen, Check, CircleCheck, ClipboardList, FileCheck2, Globe2, GraduationCap, Layers3, Newspaper, Radio, ShieldCheck, Sparkles } from 'lucide-react';
+import { OperationsConsole } from './Console';
 import './styles.css';
 
 const features = [
@@ -27,13 +28,23 @@ const roadmap = [
 ];
 const technologies = ['GitHub', 'Cloudflare', 'Telegram', 'Google Drive', 'Python', 'TypeScript'];
 function App() {
+  const [view, setView] = useState<'landing' | 'console'>('landing');
   return <>
     <header className="header"><div className="shell nav">
-      <a className="brand" href="#top" aria-label="Exam Update Hub home"><span className="brand-mark"><BookOpen size={19} strokeWidth={2}/></span><span><b>EXAM UPDATE HUB</b><small>BY AGRI LEARNING POINT</small></span></a>
-      <nav aria-label="Main navigation"><a href="#features">What we do</a><a href="#process">How it works</a><a href="#roadmap">Roadmap</a></nav>
-      <a className="nav-action" href="https://github.com/upsssc360-byte/exam-update-hub">View project <ArrowRight size={15}/></a>
+      <a className="brand" href="#top" onClick={() => setView('landing')} aria-label="Exam Update Hub home"><span className="brand-mark"><BookOpen size={19} strokeWidth={2}/></span><span><b>EXAM UPDATE HUB</b><small>BY AGRI LEARNING POINT</small></span></a>
+      <nav aria-label="Main navigation">
+        <a href="#features" onClick={() => setView('landing')}>What we do</a>
+        <a href="#process" onClick={() => setView('landing')}>How it works</a>
+        <a href="#roadmap" onClick={() => setView('landing')}>Roadmap</a>
+      </nav>
+      <div className="nav-controls">
+        <button type="button" className="nav-console-btn" onClick={() => setView(v => v === 'landing' ? 'console' : 'landing')}>
+          {view === 'landing' ? 'Console' : 'Vision'}
+        </button>
+        <a className="nav-action" href="https://github.com/upsssc360-byte/exam-update-hub">View project <ArrowRight size={15}/></a>
+      </div>
     </div></header>
-    <main id="top">
+    {view === 'console' ? <main id="top"><OperationsConsole /></main> : <main id="top">
       <section className="hero"><div className="shell hero-inner"><div className="hero-copy">
         <div className="eyebrow"><span className="dot"/> A BETTER WAY TO STAY INFORMED</div>
         <h1>For every exam.<br/><em>For every ambition.</em></h1>
@@ -51,7 +62,7 @@ function App() {
       <section id="roadmap" className="section roadmap"><div className="shell"><div className="section-heading"><div><span className="kicker">THE ROAD AHEAD <i/></span><h2>Built step by step.<br/><em>With purpose.</em></h2></div><p>We're starting with a strong foundation and building each part carefully, one phase at a time.</p></div><div className="roadmap-grid">{roadmap.map(([n,title,sub])=><article key={n} className="roadmap-item"><span>{n}</span><div><h3>{title}</h3><p>{sub}</p></div>{n === '01' ? <span className="current">CURRENT</span> : <ArrowDownRight size={18}/>}</article>)}</div></div></section>
       <section className="stack"><div className="shell stack-inner"><div><span className="kicker">THE TOOLKIT <i/></span><h2>Thoughtful technology.<br/><em>Student-first purpose.</em></h2></div><div><p>Designed as a flexible, cost-conscious system using tools chosen for the work they do best.</p><div className="tech-list">{technologies.map(t=><span key={t}><Check size={13}/>{t}</span>)}</div></div></div></section>
       <section className="closing"><div className="shell closing-inner"><div><span className="kicker">THE MISSION <i/></span><h2>Good information can<br/><em>change a student's journey.</em></h2><p>Follow along as we build something useful, one thoughtful step at a time.</p></div><a className="button cream" href="https://github.com/upsssc360-byte/exam-update-hub">View the project <ArrowRight size={17}/></a></div></section>
-    </main>
+    </main>}
     <footer><div className="shell footer-main"><a className="brand footer-brand" href="#top"><span className="brand-mark"><GraduationCap size={19}/></span><span><b>EXAM UPDATE HUB</b><small>BY AGRI LEARNING POINT</small></span></a><p>A student-first initiative, powered by Agri Learning Point.</p><a href="https://github.com/upsssc360-byte/exam-update-hub">GitHub repository <ArrowRight size={14}/></a></div><div className="shell footer-bottom"><span>© Agri Learning Point</span><span>Project information page · Features are planned</span><a href="#top">Back to top ↑</a></div></footer>
   </>;
 }

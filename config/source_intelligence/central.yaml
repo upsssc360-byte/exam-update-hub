@@ -111,27 +111,33 @@ sources:
     organization: Institute of Banking Personnel Selection
     category: banking_recruitment
     official_domain: ibps.in
+    allowed_subdomains:
+      - ibpsreg.ibps.in
     official_homepage: https://www.ibps.in/
-    page_render_mode: unknown
-    extraction_method: unselected
-    verification_status: PENDING_ACCESS
-    last_verified_at: null
+    page_render_mode: dynamic_server
+    extraction_method: html
+    verification_status: PARTIAL
+    last_verified_at: "2026-12-02T07:18:00Z"
     known_restrictions:
-      - "TLS handshake failure observed during read-only check: curl (35) schannel failed to receive handshake."
+      - "Transient TLS handshake failure observed earlier; subsequent audit succeeded HTTP 200 (nginx)."
     failure_policy: disable_and_reverify
     sections:
-      recruitment: { status: UNVERIFIED, url: null }
-      latest_notices: { status: UNVERIFIED, url: null }
-      admit_card: { status: UNVERIFIED, url: null }
-      exam_city: { status: UNVERIFIED, url: null }
-      exam_calendar: { status: UNVERIFIED, url: null }
-      answer_key: { status: UNVERIFIED, url: null }
-      result: { status: UNVERIFIED, url: null }
-      merit_list: { status: UNVERIFIED, url: null }
-      document_verification: { status: UNVERIFIED, url: null }
-      corrigendum: { status: UNVERIFIED, url: null }
+      recruitment:
+        status: VERIFIED
+        url: https://www.ibps.in/index.php/recruitment/
+      latest_notices:
+        status: VERIFIED
+        url: https://www.ibps.in/index.php/crp-updates
+      admit_card: { status: UNKNOWN, url: null }
+      exam_city: { status: UNKNOWN, url: null }
+      exam_calendar: { status: UNKNOWN, url: null }
+      answer_key: { status: UNKNOWN, url: null }
+      result: { status: UNKNOWN, url: null }
+      merit_list: { status: UNKNOWN, url: null }
+      document_verification: { status: UNKNOWN, url: null }
+      corrigendum: { status: UNKNOWN, url: null }
     evidence:
-      - "2026-12-02T04:58Z TLS handshake failed; marked PENDING_ACCESS without fabricating section URLs."
+      - "GET https://www.ibps.in/ -> HTTP 200, 94 links; /index.php/recruitment/ and /index.php/crp-updates discovered."
 
   - id: sbi_careers
     organization: State Bank of India Careers
@@ -253,30 +259,38 @@ sources:
   - id: asrb
     organization: Agricultural Scientists Recruitment Board
     category: agriculture_recruitment
-    official_domain: asrb.org.in
+    official_domain: asrb.gov.in
     allowed_subdomains:
-      - asrb.gov.in
-    official_homepage: https://asrb.org.in/
-    page_render_mode: unknown
-    extraction_method: unselected
-    verification_status: PENDING_ACCESS
-    last_verified_at: null
+      - asrb.org.in
+    official_homepage: https://asrb.gov.in/
+    page_render_mode: dynamic_server
+    extraction_method: html
+    verification_status: PARTIAL
+    last_verified_at: "2026-12-02T07:18:00Z"
     known_restrictions:
-      - "Connection timed out after 20004ms on https://asrb.org.in/; ICAR homepage also links https://asrb.gov.in/."
+      - "Legacy asrb.org.in timed out; active official portal linked by ICAR is https://asrb.gov.in/ (external exam links reference cbexams.com, kept unverified)."
     failure_policy: disable_and_reverify
     sections:
-      recruitment: { status: UNVERIFIED, url: null }
-      latest_notices: { status: UNVERIFIED, url: null }
-      admit_card: { status: UNVERIFIED, url: null }
-      exam_city: { status: UNVERIFIED, url: null }
-      exam_calendar: { status: UNVERIFIED, url: null }
-      answer_key: { status: UNVERIFIED, url: null }
-      result: { status: UNVERIFIED, url: null }
-      merit_list: { status: UNVERIFIED, url: null }
-      document_verification: { status: UNVERIFIED, url: null }
-      corrigendum: { status: UNVERIFIED, url: null }
+      recruitment:
+        status: VERIFIED
+        url: https://asrb.gov.in/vacancy
+      latest_notices:
+        status: VERIFIED
+        url: https://asrb.gov.in/arsexamination
+      admit_card: { status: UNKNOWN, url: null }
+      exam_city: { status: UNKNOWN, url: null }
+      exam_calendar: { status: UNKNOWN, url: null }
+      answer_key: { status: UNKNOWN, url: null }
+      result:
+        status: VERIFIED
+        url: https://asrb.gov.in/result
+      merit_list: { status: UNKNOWN, url: null }
+      document_verification: { status: UNKNOWN, url: null }
+      corrigendum: { status: UNKNOWN, url: null }
+    pdf_locations:
+      - https://asrb.gov.in/UserDocs/
     evidence:
-      - "2026-12-02T04:58Z connection timeout; marked PENDING_ACCESS."
+      - "GET https://asrb.gov.in/ -> HTTP 200, 89 links; /vacancy, /arsexamination, /result, and /UserDocs/ PDFs verified."
 
   - id: iari
     organization: ICAR-Indian Agricultural Research Institute

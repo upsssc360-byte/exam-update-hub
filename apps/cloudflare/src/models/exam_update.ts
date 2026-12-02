@@ -6,12 +6,18 @@
 
 export type ExamUpdateCategory =
   | 'recruitment_announcement'
+  | 'new_recruitment'
+  | 'advertisement'
   | 'new_vacancy'
   | 'application_opening'
+  | 'application_started'
   | 'application_deadline'
+  | 'deadline_extended'
   | 'application_correction_window'
+  | 'correction_window'
   | 'eligibility_change'
   | 'corrigendum'
+  | 'exam_date'
   | 'exam_schedule'
   | 'exam_postponement'
   | 'exam_city_slip'
@@ -22,6 +28,8 @@ export type ExamUpdateCategory =
   | 'cut_off'
   | 'merit_list'
   | 'document_verification'
+  | 'interview'
+  | 'selection_list'
   | 'final_selection'
   | 'official_clarification';
 
@@ -76,10 +84,15 @@ export interface ExamUpdateRecord {
 
 export const CRITICAL_UPDATE_CATEGORIES: ReadonlySet<ExamUpdateCategory> = new Set([
   'recruitment_announcement',
+  'new_recruitment',
+  'advertisement',
   'new_vacancy',
+  'application_started',
   'application_deadline',
+  'deadline_extended',
   'eligibility_change',
   'corrigendum',
+  'exam_date',
   'exam_schedule',
   'exam_postponement',
   'admit_card',
@@ -87,6 +100,8 @@ export const CRITICAL_UPDATE_CATEGORIES: ReadonlySet<ExamUpdateCategory> = new S
   'result',
   'merit_list',
   'document_verification',
+  'interview',
+  'selection_list',
   'final_selection',
 ]);
 

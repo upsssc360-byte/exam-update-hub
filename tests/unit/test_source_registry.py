@@ -90,8 +90,8 @@ class SourceIntelligenceRegistryTests(unittest.TestCase):
             validate_source_intelligence(self.docs)
 
     def test_pending_access_cannot_claim_verified_section(self):
-        ibps = next(s for s in self.docs['central']['sources'] if s['id'] == 'ibps')
-        ibps['sections']['recruitment'] = {'status': 'VERIFIED', 'url': 'https://www.ibps.in/careers'}
+        pending = next(s for s in self.docs['central']['sources'] if s['verification_status'] == 'PENDING_ACCESS')
+        pending['sections']['recruitment'] = {'status': 'VERIFIED', 'url': f"https://{pending['official_domain']}/vacancies"}
         with self.assertRaises(ValueError):
             validate_source_intelligence(self.docs)
 
