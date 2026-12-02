@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import { resetAdminRateLimitForTests } from '../../apps/cloudflare/src/admin/api';
+import { assessCentralEnvironment } from '../../apps/cloudflare/src/config/environment';
 import { retryAgentExecution, runMasterOrchestrationCycle, setOrchestratorLifecycle } from '../../apps/cloudflare/src/agents/master_orchestrator';
 import { ALL_14_AGENTS, ensureAll14AgentsRegistered, listRegisteredAgents, validateAgentDependencies } from '../../apps/cloudflare/src/agents/registry';
 import worker from '../../apps/cloudflare/src/index';
@@ -231,4 +232,36 @@ describe('Phase 4: 14-Agent Registry, Master Orchestrator & Telegram Private-Gro
     expect(synResp.status).toBe(200);
     expect(((await synResp.json()) as { publicChannelSent: boolean }).publicChannelSent).toBe(false);
   }, 15000);
+
+  it('enforces Phase 5 staging pre-activation readiness requirements for D1, Queue, Admin, Monitoring, and Channel', () => {
+    const missingReport = assessCentralEnvironment({
+      runtimeTarget: 'cloudflare_runtime',
+      bindings: { EXAM_HUB_ENV: 'staging' },
+      enabledSubsystems: ['core_runtime', 'admin_api', 'telegram_exam_alert', 'telegram_monitoring'],
+    });
+    expect(missingReport.platformOperational).toBe(false);
+    expect(missingReport.blockedSubsystems).toEqual(['core_runtime', 'admin_api', 'telegram_exam_alert', 'telegram_monitoring']);
+    const findSub = (report: typeof missingReport, id: string) => report.subsystems.find(s => s.subsystem === id);
+    expect(findSub(missingReport, 'core_runtime')?.missing).toEqual(['DB', 'JOBS_QUEUE']);
+    expect(findSub(missingReport, 'admin_api')?.missing).toEqual(['ADMIN_API_TOKEN']);
+    expect(findSub(missingReport, 'telegram_exam_alert')?.missing).toEqual(['TELEGRAM_EXAM_ALERT_BOT_TOKEN', 'TELEGRAM_EXAM_CHAT_ID']);
+    expect(findSub(missingReport, 'telegram_monitoring')?.missing).toEqual(['TELEGRAM_MONITOR_CHAT_ID']);
+
+    const readyReport = assessCentralEnvironment({
+      runtimeTarget: 'cloudflare_runtime',
+      bindings: {
+        EXAM_HUB_ENV: 'staging',
+        DB: db,
+        JOBS_QUEUE: { async send() {} },
+        ADMIN_API_TOKEN: 'synthetic-admin-token-for-readiness-test',
+        TELEGRAM_EXAM_ALERT_BOT_TOKEN: '123456789:synthetic_test_bot_token_format_ok',
+        TELEGRAM_EXAM_CHAT_ID: '@examupdatehub1',
+        TELEGRAM_MONITOR_CHAT_ID: '-1001234567890',
+      },
+      enabledSubsystems: ['core_runtime', 'admin_api', 'telegram_exam_alert', 'telegram_monitoring'],
+    });
+    expect(readyReport.platformOperational).toBe(true);
+    expect(readyReport.blockedSubsystems).toEqual([]);
+    expect(findSub(readyReport, 'telegram_monitoring')?.status).toBe('configured_unverified');
+  });
 });

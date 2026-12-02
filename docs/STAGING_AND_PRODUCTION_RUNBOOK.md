@@ -3,10 +3,11 @@
 ## Environment Separation & Variable Registry
 
 - **GitHub Actions (`github_actions`):** `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`, `SENTRY_AUTH_TOKEN`, plus optional CI config `TELEGRAM_EXAM_ALERT_BOT_TOKEN` / `TELEGRAM_EXAM_CHAT_ID`. Never assumed to exist inside Workers.
-- **Cloudflare Worker Runtime (`cloudflare_runtime`):** `EXAM_HUB_ENV`, `DB`, `JOBS_QUEUE`, `ADMIN_API_TOKEN`, `TELEGRAM_EXAM_ALERT_BOT_TOKEN`, `TELEGRAM_EXAM_CHAT_ID`, plus optional `GEMINI_API_KEY`, `GROQ_API_KEY`, `GOOGLE_SERVICE_ACCOUNT_JSON`, `GOOGLE_DRIVE_FOLDER_ID`.
+- **Cloudflare Worker Runtime (`cloudflare_runtime`):** `EXAM_HUB_ENV`, `DB`, `JOBS_QUEUE`, `ADMIN_API_TOKEN`, `TELEGRAM_EXAM_ALERT_BOT_TOKEN`, `TELEGRAM_EXAM_CHAT_ID`, `TELEGRAM_MONITOR_CHAT_ID`, plus optional `GEMINI_API_KEY`, `GROQ_API_KEY`, `GOOGLE_SERVICE_ACCOUNT_JSON`, `GOOGLE_DRIVE_FOLDER_ID`.
 - **Owner-Pending Credential Rotations:** Revoke `GH_PERSONAL_ACCESS_TOKEN` in GitHub Settings; remove `CLOUDFLARE_GLOBAL_API_KEY` from Cloudflare & GitHub Secrets; independently verify scoped `CLOUDFLARE_API_TOKEN`.
+- **Step-by-step staging setup wizard:** See [`docs/OWNER_SETUP_WIZARD.md`](OWNER_SETUP_WIZARD.md).
 
-## Database Backup & D1 Migration Procedure (0001–0006)
+## Database Backup & D1 Migration Procedure (0001–0007)
 
 1. **Pre-migration backup:**
    ```bash
@@ -16,9 +17,9 @@
    ```bash
    npx wrangler d1 migrations apply phase2a-local-only --local --config tests/fixtures/wrangler.phase2a.local.jsonc
    # Staging (when owner-authorized):
-   # npx wrangler d1 migrations apply exam-update-hub-staging-db --env staging --remote
+   # npx wrangler d1 migrations apply exam-update-hub-staging-db --env staging --remote --config apps/cloudflare/wrangler.jsonc
    ```
-3. Never edit historical migrations `0001`–`0006`; fix schema issues only via new forward migrations.
+3. Never edit historical migrations `0001`–`0007`; fix schema issues only via new forward migrations.
 
 ## Deployment, Scheduler Monitoring & Rollback
 
