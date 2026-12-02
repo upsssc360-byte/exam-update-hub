@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   Activity,
   AlertTriangle,
+  Bot,
   CheckCircle2,
   Clock,
   Database,
@@ -19,6 +20,7 @@ import {
 
 export type ConsoleTab =
   | 'overview'
+  | 'agents'
   | 'source_health'
   | 'registry'
   | 'discovered'
@@ -30,6 +32,55 @@ export type ConsoleTab =
   | 'integrations'
   | 'audit'
   | 'configuration';
+
+interface AgentItem {
+  agent_id: string;
+  agent_name: string;
+  role: string;
+  enabled: boolean;
+  health_status: string;
+  execution_status: string;
+  last_started_at: string | null;
+  last_completed_at: string | null;
+  last_error: string | null;
+  last_result: string | null;
+  execution_count: number;
+  success_count: number;
+  failure_count: number;
+  dependencies: string[];
+}
+
+interface AgentExecutionItem {
+  id: string;
+  cycle_id: string;
+  agent_id: string;
+  task_name: string;
+  status: string;
+  attempt: number;
+  duration_ms: number | null;
+  result_summary: string | null;
+  error_summary: string | null;
+  started_at: string;
+}
+
+interface MonitoringNotificationItem {
+  id: string;
+  notification_type: string;
+  severity: string;
+  chat_id: string;
+  status: string;
+  telegram_message_id: string | null;
+  error_summary: string | null;
+  created_at: string;
+}
+
+interface OrchestratorState {
+  lifecycle_state: string;
+  active_cycle_id: string | null;
+  last_cycle_started_at: string | null;
+  last_cycle_completed_at: string | null;
+  last_cycle_outcome: string | null;
+}
 
 interface SourceItem {
   id: string;
@@ -100,22 +151,24 @@ const OFFLINE_FIXTURE_SOURCES: SourceItem[] = [
 const OFFLINE_FIXTURE_SUBSYSTEMS: SubsystemStatus[] = [
   { subsystem: 'core_runtime', status: 'not_configured', mandatory: true },
   { subsystem: 'telegram_exam_alert', status: 'not_configured', mandatory: true },
+  { subsystem: 'telegram_monitoring', status: 'not_configured', mandatory: true },
   { subsystem: 'ai_gemini', status: 'not_configured', mandatory: false },
   { subsystem: 'newspaper_epaper', status: 'blocked', mandatory: false },
 ];
 
 const TABS: Array<{ id: ConsoleTab; label: string }> = [
   { id: 'overview', label: 'Overview' },
+  { id: 'agents', label: '14 Agents & Orchestrator' },
   { id: 'source_health', label: 'Source Health' },
   { id: 'registry', label: 'Institution Registry' },
   { id: 'discovered', label: 'Discovered Notices' },
   { id: 'pending_approval', label: 'Pending Approval' },
   { id: 'published', label: 'Published Updates' },
-  { id: 'failed_deliveries', label: 'Failed Deliveries' },
+  { id: 'failed_deliveries', label: 'Telegram Deliveries' },
   { id: 'job_queue', label: 'Job Queue' },
   { id: 'scheduler', label: 'Scheduler Health' },
   { id: 'integrations', label: 'Integration Status' },
-  { id: 'audit', label: 'Audit History' },
+  { id: 'audit', label: 'Audit & Errors' },
   { id: 'configuration', label: 'Configuration Status' },
 ];
 
@@ -126,6 +179,11 @@ export function OperationsConsole() {
   const [mode, setMode] = useState<'unauthenticated' | 'connected' | 'offline_fixture'>('unauthenticated');
   const [loading, setLoading] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [agents, setAgents] = useState<AgentItem[]>([]);
+  const [selectedAgent, setSelectedAgent] = useState<AgentItem | null>(null);
+  const [executions, setExecutions] = useState<AgentExecutionItem[]>([]);
+  const [monitoringLogs, setMonitoringLogs] = useState<MonitoringNotificationItem[]>([]);
+  const [orchestratorState, setOrchestratorState] = useState<OrchestratorState | null>(null);
   const [sources, setSources] = useState<SourceItem[]>([]);
   const [updates, setUpdates] = useState<UpdateItem[]>([]);
   const [jobs, setJobs] = useState<JobItem[]>([]);
@@ -163,7 +221,8 @@ export function OperationsConsole() {
     }
     setLoading(true);
     try {
-      const [srcRes, updRes, jobRes, delRes, audRes, intRes] = await Promise.all([
+      const [agtRes, srcRes, updRes, jobRes, delRes, audRes, intRes] = await Promise.all([
+        apiFetch('/api/admin/agents'),
         apiFetch('/api/admin/sources'),
         apiFetch('/api/admin/updates'),
         apiFetch('/api/admin/jobs'),
@@ -171,6 +230,10 @@ export function OperationsConsole() {
         apiFetch('/api/admin/audit'),
         apiFetch('/api/admin/integrations'),
       ]);
+      setOrchestratorState(agtRes.orchestratorState ?? null);
+      setAgents(agtRes.agents ?? []);
+      setExecutions(agtRes.executions ?? []);
+      setMonitoringLogs(agtRes.monitoringNotifications ?? []);
       setSources(srcRes.sources ?? []);
       setUpdates(updRes.updates ?? []);
       setJobs(jobRes.jobs ?? []);
@@ -180,6 +243,10 @@ export function OperationsConsole() {
       setMode('connected');
     } catch (err) {
       setMode('unauthenticated');
+      setAgents([]);
+      setExecutions([]);
+      setMonitoringLogs([]);
+      setOrchestratorState(null);
       setSources([]);
       setUpdates([]);
       setJobs([]);
@@ -194,6 +261,10 @@ export function OperationsConsole() {
 
   function loadOfflineFixturePreview() {
     setErrorMsg(null);
+    setAgents([]);
+    setExecutions([]);
+    setMonitoringLogs([]);
+    setOrchestratorState({ lifecycle_state: 'STOPPED', active_cycle_id: null, last_cycle_started_at: null, last_cycle_completed_at: null, last_cycle_outcome: 'OFFLINE_PREVIEW' });
     setSources(OFFLINE_FIXTURE_SOURCES);
     setUpdates([]);
     setJobs([]);
@@ -232,16 +303,17 @@ export function OperationsConsole() {
   const publishedCount = updates.filter(u => u.verification_status === 'PUBLISHED').length;
   const failedJobsCount = jobs.filter(j => j.status === 'failed' || j.status === 'dead_letter').length;
   const failedDelivCount = deliveries.filter(d => d.delivery_status === 'failed' || d.delivery_status === 'unknown').length;
+  const healthyAgents = agents.filter(a => a.health_status === 'HEALTHY').length;
 
   return (
     <section className="console-section">
       <div className="shell">
         <div className="console-top">
           <div>
-            <span className="kicker">OPERATIONS &amp; ADMIN CONSOLE <i /></span>
-            <h2>Central Backend &amp; Source Intelligence</h2>
+            <span className="kicker">OPERATIONS &amp; MULTI-AGENT CONSOLE <i /></span>
+            <h2>Exam Update Hub — Staging &amp; Orchestration</h2>
             <p className="console-sub">
-              State: <strong>{mode === 'connected' ? 'Live Authenticated Backend' : mode === 'offline_fixture' ? 'Offline Sample Fixture (Not Live)' : 'Unauthenticated — Connect Admin API'}</strong> · Target Channel: <code>@examupdatehub1</code>
+              State: <strong>{mode === 'connected' ? 'Live Authenticated Backend' : mode === 'offline_fixture' ? 'Offline Sample Fixture (Not Live)' : 'Unauthenticated — Connect Admin API'}</strong> · Public Target: <code>@examupdatehub1</code>
             </p>
           </div>
           <div className="console-auth-box">
@@ -293,18 +365,78 @@ export function OperationsConsole() {
           {mode === 'unauthenticated' && !loading ? (
             <div className="empty-state">
               <Lock size={20} />
-              <p>Connect with a valid Admin Bearer token to load live D1 sources, approvals, jobs, deliveries, and integration statuses. No secrets are stored in the browser.</p>
+              <p>Connect with a valid Admin Bearer token to monitor the 14 agents, orchestrator state, approvals, jobs, and Telegram monitoring logs. No secrets are stored in the browser.</p>
             </div>
           ) : (
             <>
               {tab === 'overview' && (
                 <div className="metric-grid">
+                  <div className="metric-card"><Bot size={18} /><b>{healthyAgents} / {agents.length}</b><span>Healthy / Registered Agents</span></div>
+                  <div className="metric-card"><Activity size={18} /><b>{orchestratorState?.lifecycle_state ?? 'STOPPED'}</b><span>Orchestrator Lifecycle</span></div>
                   <div className="metric-card"><Database size={18} /><b>{activeCount} / {disabledCount}</b><span>Active / Disabled Sources</span></div>
                   <div className="metric-card"><Clock size={18} /><b>{pendingCount}</b><span>Pending Approvals</span></div>
                   <div className="metric-card"><Send size={18} /><b>{publishedCount}</b><span>Published Updates</span></div>
                   <div className="metric-card"><AlertTriangle size={18} /><b>{failedJobsCount} / {failedDelivCount}</b><span>Failed Jobs / Deliveries</span></div>
-                  <div className="metric-card"><Shield size={18} /><b>@examupdatehub1</b><span>Telegram Target Channel</span></div>
-                  <div className="metric-card"><Activity size={18} /><b>{subsystems.find(s => s.subsystem === 'ai_gemini')?.status ?? 'not_configured'}</b><span>Primary AI Provider</span></div>
+                </div>
+              )}
+
+              {tab === 'agents' && (
+                <div>
+                  <div className="row-actions" style={{ marginBottom: '14px', flexWrap: 'wrap' }}>
+                    <button type="button" className="nav-console-btn" onClick={() => triggerAction('/api/admin/orchestrator/start')}>Start Staging Orchestrator</button>
+                    <button type="button" className="nav-console-btn" onClick={() => triggerAction('/api/admin/orchestrator/pause')}>Pause Orchestrator</button>
+                    <button type="button" className="nav-console-btn" onClick={() => triggerAction('/api/admin/orchestrator/resume')}>Resume Orchestrator</button>
+                    <button type="button" className="button primary console-btn" onClick={() => triggerAction('/api/admin/orchestrator/synthetic-cycle')}>Run Synthetic Test Cycle</button>
+                  </div>
+
+                  {selectedAgent && (
+                    <div className="console-alert" style={{ justifyContent: 'space-between' }}>
+                      <div>
+                        <strong>{selectedAgent.agent_name}</strong> (<code>{selectedAgent.agent_id}</code>): {selectedAgent.role} · Deps: {selectedAgent.dependencies.join(', ') || 'None'} · Last Result: {selectedAgent.last_result ?? 'None'} · Last Error: {selectedAgent.last_error ?? 'None'}
+                      </div>
+                      <button type="button" className="nav-console-btn" onClick={() => setSelectedAgent(null)}>Close</button>
+                    </div>
+                  )}
+
+                  <div className="table-wrap">
+                    <table className="console-table">
+                      <thead><tr><th>Agent ID</th><th>Name</th><th>Health</th><th>Exec Status</th><th>Runs (OK/Fail)</th><th>Last Result</th><th>Actions</th></tr></thead>
+                      <tbody>
+                        {agents.length === 0 ? (
+                          <tr><td colSpan={7}>No agent rows loaded. Connect live backend to register and inspect all 14 agents.</td></tr>
+                        ) : agents.map(a => (
+                          <tr key={a.agent_id}>
+                            <td><code>{a.agent_id}</code></td>
+                            <td>{a.agent_name}</td>
+                            <td><span className="pill">{a.health_status}</span></td>
+                            <td>{a.execution_status}</td>
+                            <td>{a.execution_count} ({a.success_count}/{a.failure_count})</td>
+                            <td>{a.last_error ?? a.last_result ?? '-'}</td>
+                            <td className="row-actions">
+                              <button type="button" onClick={() => setSelectedAgent(a)} title="View Details">Details</button>
+                              <button type="button" onClick={() => triggerAction(`/api/admin/agents/${a.agent_id}/retry`)} title="Retry"><RefreshCw size={14} /></button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  <h3 style={{ marginTop: '20px', fontSize: '14px' }}>Recent Agent Execution History</h3>
+                  <div className="table-wrap">
+                    <table className="console-table">
+                      <thead><tr><th>Agent</th><th>Task</th><th>Status</th><th>Attempt</th><th>Duration</th><th>Summary / Error</th><th>Started</th></tr></thead>
+                      <tbody>
+                        {executions.length === 0 ? (
+                          <tr><td colSpan={7}>No agent executions recorded yet.</td></tr>
+                        ) : executions.map(ex => (
+                          <tr key={ex.id}>
+                            <td><code>{ex.agent_id}</code></td><td>{ex.task_name}</td><td>{ex.status}</td><td>{ex.attempt}</td><td>{ex.duration_ms ?? '-'}ms</td><td>{ex.error_summary ?? ex.result_summary ?? '-'}</td><td>{ex.started_at}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
               )}
 
@@ -365,17 +497,33 @@ export function OperationsConsole() {
               )}
 
               {tab === 'failed_deliveries' && (
-                <div className="table-wrap">
-                  <table className="console-table">
-                    <thead><tr><th>Delivery ID</th><th>Destination</th><th>Status</th><th>Error</th><th>Created</th></tr></thead>
-                    <tbody>
-                      {deliveries.length === 0 ? (
-                        <tr><td colSpan={5}>No deliveries recorded.</td></tr>
-                      ) : deliveries.map(d => (
-                        <tr key={d.id}><td><code>{d.id}</code></td><td>{d.destination_identifier}</td><td>{d.delivery_status}</td><td>{d.error_message ?? '-'}</td><td>{d.created_at}</td></tr>
-                      ))}
-                    </tbody>
-                  </table>
+                <div>
+                  <h3 style={{ fontSize: '14px' }}>Student Channel Deliveries</h3>
+                  <div className="table-wrap">
+                    <table className="console-table">
+                      <thead><tr><th>Delivery ID</th><th>Destination</th><th>Status</th><th>Error</th><th>Created</th></tr></thead>
+                      <tbody>
+                        {deliveries.length === 0 ? (
+                          <tr><td colSpan={5}>No deliveries recorded.</td></tr>
+                        ) : deliveries.map(d => (
+                          <tr key={d.id}><td><code>{d.id}</code></td><td>{d.destination_identifier}</td><td>{d.delivery_status}</td><td>{d.error_message ?? '-'}</td><td>{d.created_at}</td></tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <h3 style={{ marginTop: '20px', fontSize: '14px' }}>Private Monitoring Notifications Log</h3>
+                  <div className="table-wrap">
+                    <table className="console-table">
+                      <thead><tr><th>Type</th><th>Severity</th><th>Destination</th><th>Status</th><th>Msg ID</th><th>Timestamp</th></tr></thead>
+                      <tbody>
+                        {monitoringLogs.length === 0 ? (
+                          <tr><td colSpan={6}>No monitoring notifications recorded.</td></tr>
+                        ) : monitoringLogs.map(m => (
+                          <tr key={m.id}><td>{m.notification_type}</td><td>{m.severity}</td><td>{m.chat_id}</td><td>{m.status}</td><td>{m.telegram_message_id ?? '-'}</td><td>{m.created_at}</td></tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
               )}
 

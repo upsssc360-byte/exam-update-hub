@@ -4,11 +4,14 @@
  * bounded rate limiting, and sanitized audit logging. Zero secrets ever returned.
  */
 
+import { getOrchestratorState, retryAgentExecution, runMasterOrchestrationCycle, setOrchestratorLifecycle } from '../agents/master_orchestrator';
+import { ensureAll14AgentsRegistered, listRegisteredAgents, type AgentId } from '../agents/registry';
 import { assessCentralEnvironment } from '../config/environment';
 import type { AtomicDatabase } from '../outbox/create';
 import { enqueueSourceIntelligenceJob, writeSanitizedAuditLog } from '../outbox/source_jobs';
 import type { DbStatement } from '../repositories/jobs';
 import { handleScheduledTick } from '../scheduler/orchestrator';
+import { ALL_SOURCE_SECTIONS, type SectionMapping, type SourceProfile, type SourceSectionKey } from '../sources/registry';
 import { DEFAULT_EXAM_ALERT_CHANNEL } from '../telegram/publisher';
 
 export interface WorkerRuntimeEnv extends Record<string, unknown> {
@@ -19,6 +22,7 @@ export interface WorkerRuntimeEnv extends Record<string, unknown> {
   ALLOWED_ADMIN_ORIGIN?: string;
   TELEGRAM_EXAM_ALERT_BOT_TOKEN?: string;
   TELEGRAM_EXAM_CHAT_ID?: string;
+  TELEGRAM_MONITOR_CHAT_ID?: string;
   GEMINI_API_KEY?: string;
   GROQ_API_KEY?: string;
 }
@@ -234,7 +238,7 @@ export async function handleAdminRequest(
     const envReport = assessCentralEnvironment({
       runtimeTarget: 'cloudflare_runtime',
       bindings: env,
-      enabledSubsystems: ['core_runtime', 'admin_api', 'telegram_exam_alert', 'ai_gemini', 'ai_groq', 'google_drive', 'x_social', 'news_api', 'gnews', 'newspaper_epaper'],
+      enabledSubsystems: ['core_runtime', 'admin_api', 'telegram_exam_alert', 'telegram_monitoring', 'ai_gemini', 'ai_groq', 'google_drive', 'x_social', 'news_api', 'gnews', 'newspaper_epaper'],
     });
     return Response.json({
       runtimeTarget: envReport.runtimeTarget,
@@ -243,6 +247,70 @@ export async function handleAdminRequest(
       subsystems: envReport.subsystems,
       entries: envReport.entries, // status & names only, never raw values
     });
+  }
+
+  // 6. 14-Agent Registry, Master Orchestrator Controls & Synthetic Test Cycle
+  if (request.method === 'GET' && path === '/api/admin/agents') {
+    await ensureAll14AgentsRegistered(db, timeIso);
+    const [orchState, agents, executions, monitoring] = await Promise.all([
+      getOrchestratorState(db, timeIso),
+      listRegisteredAgents(db),
+      listQuery(db, 'SELECT id, cycle_id, agent_id, task_name, status, attempt, duration_ms, result_summary, error_summary, started_at, completed_at FROM agent_executions ORDER BY started_at DESC LIMIT 60'),
+      listQuery(db, 'SELECT id, notification_type, severity, chat_id, status, telegram_message_id, error_summary, created_at FROM monitoring_notifications ORDER BY created_at DESC LIMIT 40'),
+    ]);
+    return Response.json({ orchestratorState: orchState, agents, executions, monitoringNotifications: monitoring });
+  }
+
+  const orchAction = path.match(/^\/api\/admin\/orchestrator\/(start|pause|resume)$/);
+  if (request.method === 'POST' && orchAction) {
+    const modeMap = { start: 'RUNNING', pause: 'PAUSED', resume: 'RUNNING' } as const;
+    const next = modeMap[orchAction[1] as keyof typeof modeMap];
+    const monitorChatId = typeof env.TELEGRAM_MONITOR_CHAT_ID === 'string' ? env.TELEGRAM_MONITOR_CHAT_ID : null;
+    const updated = await setOrchestratorLifecycle(db, next, now, { monitorChatId, dryRun: true });
+    await writeSanitizedAuditLog(db, {
+      actorType: 'admin', actorId, action: `orchestrator_${orchAction[1]}`, resourceType: 'orchestrator', resourceId: 'singleton', result: 'success', now,
+    });
+    return Response.json({ ok: true, orchestratorState: updated });
+  }
+
+  if (request.method === 'POST' && path === '/api/admin/orchestrator/synthetic-cycle') {
+    const sections = {} as Record<SourceSectionKey, SectionMapping>;
+    for (const key of ALL_SOURCE_SECTIONS) {
+      sections[key] = {
+        section: key,
+        url: key === 'recruitment' ? 'https://upsssc.gov.in/News.aspx?id=9' : null,
+        status: key === 'recruitment' ? 'VERIFIED' : 'UNKNOWN',
+        extractionMethod: key === 'recruitment' ? 'html' : 'unselected',
+        selectorOrPattern: null, pageTitle: null, evidence: key === 'recruitment' ? 'Synthetic staging fixture' : null,
+      };
+    }
+    const syntheticProfile: SourceProfile = {
+      id: 'upsssc', organization: 'UPSSSC (Synthetic Fixture)', category: 'state_commission', jurisdiction: 'uttar_pradesh',
+      officialDomain: 'upsssc.gov.in', allowedSubdomains: [], officialHomepage: 'https://upsssc.gov.in/', pageRenderMode: 'dynamic_server',
+      sections, pdfLocations: [], navigationMappings: [], extractionMethod: 'html', updateFrequencyMinutes: 60,
+      lastVerifiedAt: timeIso, lastSuccessfulVerificationAt: timeIso, verificationStatus: 'PARTIAL',
+      knownRestrictions: [], failurePolicy: 'disable_and_reverify', degradedReason: null, testCaseIds: ['synthetic-cycle'], enabled: false,
+    };
+    const cycleRes = await runMasterOrchestrationCycle({
+      db,
+      queue: env.JOBS_QUEUE ?? { async send() {} },
+      envBindings: env,
+      profile: syntheticProfile,
+      section: 'recruitment',
+      html: `<div class="synthetic-board"><a href="https://upsssc.gov.in/files/synthetic-notice.pdf">Synthetic Test Notice dated ${timeIso.slice(0, 10)}</a></div>`,
+      expectedMarker: 'class="synthetic-board"',
+      monitorChatId: typeof env.TELEGRAM_MONITOR_CHAT_ID === 'string' ? env.TELEGRAM_MONITOR_CHAT_ID : null,
+      dryRun: true,
+      humanApprovedBy: actorId,
+      now,
+    });
+    return Response.json(cycleRes);
+  }
+
+  const agentRetryMatch = path.match(/^\/api\/admin\/agents\/(agent_[0-9]{2}_[a-z_]+)\/retry$/);
+  if (request.method === 'POST' && agentRetryMatch) {
+    const res = await retryAgentExecution(db, agentRetryMatch[1] as AgentId, now);
+    return Response.json(res);
   }
 
   if (request.method === 'POST' && path === '/api/admin/scheduler/tick') {

@@ -15,6 +15,7 @@ export type SubsystemId =
   | 'cloudflare_ci'
   | 'telegram_newspaper'
   | 'telegram_exam_alert'
+  | 'telegram_monitoring'
   | 'telegram_study'
   | 'telegram_admin'
   | 'google_drive'
@@ -84,6 +85,7 @@ export const CENTRAL_ENV_SPECS: readonly EnvVariableSpec[] = [
   { name: 'TELEGRAM_NEWSPAPER_CHAT_ID', kind: 'variable', runtimeTarget: 'cloudflare_runtime', subsystem: 'telegram_newspaper', mandatoryWhenEnabled: true, formatCheck: 'telegram_chat_id' },
   { name: 'TELEGRAM_EXAM_ALERT_BOT_TOKEN', kind: 'secret', runtimeTarget: 'cloudflare_runtime', subsystem: 'telegram_exam_alert', mandatoryWhenEnabled: true, formatCheck: 'telegram_token' },
   { name: 'TELEGRAM_EXAM_CHAT_ID', kind: 'variable', runtimeTarget: 'cloudflare_runtime', subsystem: 'telegram_exam_alert', mandatoryWhenEnabled: true, formatCheck: 'telegram_chat_id' },
+  { name: 'TELEGRAM_MONITOR_CHAT_ID', kind: 'variable', runtimeTarget: 'cloudflare_runtime', subsystem: 'telegram_monitoring', mandatoryWhenEnabled: true, formatCheck: 'telegram_chat_id' },
   { name: 'TELEGRAM_STUDY_BOT_TOKEN', kind: 'secret', runtimeTarget: 'cloudflare_runtime', subsystem: 'telegram_study', mandatoryWhenEnabled: true, formatCheck: 'telegram_token' },
   { name: 'TELEGRAM_STUDY_CHAT_ID', kind: 'variable', runtimeTarget: 'cloudflare_runtime', subsystem: 'telegram_study', mandatoryWhenEnabled: true, formatCheck: 'telegram_chat_id' },
   { name: 'TELEGRAM_ADMIN_BOT_TOKEN', kind: 'secret', runtimeTarget: 'cloudflare_runtime', subsystem: 'telegram_admin', mandatoryWhenEnabled: true, formatCheck: 'telegram_token' },
