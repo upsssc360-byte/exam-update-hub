@@ -83,6 +83,8 @@ describe('Phase 2B Source Registry schema, domain & degradation validation', () 
     expect(isOfficialDomainUrl('https://example.invalid/test', 'ssc.gov.in')).toBe(false);
     expect(isOfficialDomainUrl('javascript:alert(1)', 'ssc.gov.in')).toBe(false);
     expect(isOfficialDomainUrl('http://127.0.0.1/admin', 'ssc.gov.in')).toBe(false);
+    expect(isOfficialDomainUrl('http://[::1]/admin', 'ssc.gov.in')).toBe(false);
+    expect(isOfficialDomainUrl('https://ssc.gov.in@evil.test/notice', 'ssc.gov.in')).toBe(false);
     expect(() => assertOfficialUrl('https://evil.test/ssc.pdf', 'ssc.gov.in')).toThrow();
   });
 

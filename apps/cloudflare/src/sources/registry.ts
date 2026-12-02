@@ -106,11 +106,15 @@ export function isOfficialDomainUrl(
     return false;
   }
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+  if (parsed.username || parsed.password) return false;
   const host = parsed.hostname.toLowerCase();
-  if (!host || PLACEHOLDER_HOST_RE.test(host) || /^\d{1,3}(\.\d{1,3}){3}$/.test(host)) {
+  if (!host || host.includes(':') || PLACEHOLDER_HOST_RE.test(host) || /^\d{1,3}(\.\d{1,3}){3}$/.test(host)) {
     return false;
   }
   const base = normalizeDomain(officialDomain);
+  if (!base || base.includes(':') || PLACEHOLDER_HOST_RE.test(base) || /^\d{1,3}(\.\d{1,3}){3}$/.test(base)) {
+    return false;
+  }
   if (host === base || host === `www.${base}` || host.endsWith(`.${base}`)) {
     return true;
   }
