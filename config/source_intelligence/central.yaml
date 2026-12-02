@@ -1,0 +1,473 @@
+# Phase 2B Source Intelligence Registry — Central Government & National Recruitment
+# Every URL and section below reflects read-only verification on 2026-12-02T04:58Z.
+# Unverified or inaccessible sections are explicitly marked UNKNOWN / UNVERIFIED / PENDING_ACCESS.
+version: 1
+jurisdiction: central
+verified_audit_timestamp: "2026-12-02T04:58:00Z"
+sources:
+  - id: ssc
+    organization: Staff Selection Commission
+    category: central_commission
+    official_domain: ssc.gov.in
+    official_homepage: https://ssc.gov.in/
+    page_render_mode: js_spa
+    extraction_method: browser
+    verification_status: PARTIAL
+    last_verified_at: "2026-12-02T04:58:00Z"
+    known_restrictions:
+      - "Homepage renders as JavaScript SPA (0 server-side anchor links in initial HTML); requires bounded browser or authorized internal API inspection."
+    failure_policy: disable_and_reverify
+    sections:
+      recruitment: { status: UNKNOWN, url: null }
+      latest_notices: { status: UNKNOWN, url: null }
+      admit_card: { status: UNKNOWN, url: null }
+      exam_city: { status: UNKNOWN, url: null }
+      exam_calendar: { status: UNKNOWN, url: null }
+      answer_key: { status: UNKNOWN, url: null }
+      result: { status: UNKNOWN, url: null }
+      merit_list: { status: UNKNOWN, url: null }
+      document_verification: { status: UNKNOWN, url: null }
+      corrigendum: { status: UNKNOWN, url: null }
+    evidence:
+      - "GET https://ssc.gov.in/ -> HTTP 200, title='Home | Staff Selection Commission | GoI', spa=true, server_links=0."
+
+  - id: upsc
+    organization: Union Public Service Commission
+    category: central_commission
+    official_domain: upsc.gov.in
+    allowed_subdomains:
+      - upsconline.nic.in
+      - upsconline.gov.in
+    official_homepage: https://www.upsc.gov.in/
+    page_render_mode: dynamic_server
+    extraction_method: html
+    verification_status: PARTIAL
+    last_verified_at: "2026-12-02T05:02:00Z"
+    known_restrictions:
+      - "https://www.upsc.gov.in/admit-cards/ returned 'Page Not Found | UPSC'; admit card route remains UNKNOWN."
+    failure_policy: disable_and_reverify
+    sections:
+      recruitment:
+        status: VERIFIED
+        url: https://www.upsc.gov.in/active-examinations/
+        page_title: "Active Examinations | UPSC"
+      latest_notices:
+        status: VERIFIED
+        url: https://www.upsc.gov.in/advertisements/
+      admit_card: { status: UNKNOWN, url: null }
+      exam_city: { status: UNKNOWN, url: null }
+      exam_calendar:
+        status: VERIFIED
+        url: https://www.upsc.gov.in/examination-calendar/
+        page_title: "Examination Calendar | UPSC"
+      answer_key:
+        status: VERIFIED
+        url: https://www.upsc.gov.in/recruitment-tests/answer-keys/
+      result:
+        status: VERIFIED
+        url: https://www.upsc.gov.in/recruitment-tests/results/
+      merit_list: { status: UNKNOWN, url: null }
+      document_verification: { status: UNKNOWN, url: null }
+      corrigendum:
+        status: VERIFIED
+        url: https://www.upsc.gov.in/status-of-recruitment-cases-advertisement-wise/corrigendum/
+    evidence:
+      - "GET https://www.upsc.gov.in/ -> HTTP 200, 93 links; calendar & active examinations verified HTTP 200."
+
+  - id: rrb
+    organization: Railway Recruitment Boards (Ministry of Railways)
+    category: central_railway
+    official_domain: indianrailways.gov.in
+    allowed_subdomains:
+      - rrb.indianrailways.gov.in
+    official_homepage: https://indianrailways.gov.in/
+    page_render_mode: dynamic_server
+    extraction_method: html
+    verification_status: PARTIAL
+    last_verified_at: "2026-12-02T05:02:00Z"
+    known_restrictions:
+      - "Regional RRB portals operate on separate zone domains; only central rrb.indianrailways.gov.in verified in Phase 2B."
+    failure_policy: disable_and_reverify
+    sections:
+      recruitment:
+        status: VERIFIED
+        url: https://rrb.indianrailways.gov.in/
+        page_title: "RRB"
+      latest_notices:
+        status: VERIFIED
+        url: https://indianrailways.gov.in/whatsnew/whatsnewviewmore
+      admit_card: { status: UNKNOWN, url: null }
+      exam_city: { status: UNKNOWN, url: null }
+      exam_calendar: { status: UNKNOWN, url: null }
+      answer_key: { status: UNKNOWN, url: null }
+      result: { status: UNKNOWN, url: null }
+      merit_list: { status: UNKNOWN, url: null }
+      document_verification: { status: UNKNOWN, url: null }
+      corrigendum: { status: UNKNOWN, url: null }
+    evidence:
+      - "GET https://indianrailways.gov.in/ -> HTTP 200; GET https://rrb.indianrailways.gov.in/ -> HTTP 200, title='RRB', 100 links."
+
+  - id: ibps
+    organization: Institute of Banking Personnel Selection
+    category: banking_recruitment
+    official_domain: ibps.in
+    official_homepage: https://www.ibps.in/
+    page_render_mode: unknown
+    extraction_method: unselected
+    verification_status: PENDING_ACCESS
+    last_verified_at: null
+    known_restrictions:
+      - "TLS handshake failure observed during read-only check: curl (35) schannel failed to receive handshake."
+    failure_policy: disable_and_reverify
+    sections:
+      recruitment: { status: UNVERIFIED, url: null }
+      latest_notices: { status: UNVERIFIED, url: null }
+      admit_card: { status: UNVERIFIED, url: null }
+      exam_city: { status: UNVERIFIED, url: null }
+      exam_calendar: { status: UNVERIFIED, url: null }
+      answer_key: { status: UNVERIFIED, url: null }
+      result: { status: UNVERIFIED, url: null }
+      merit_list: { status: UNVERIFIED, url: null }
+      document_verification: { status: UNVERIFIED, url: null }
+      corrigendum: { status: UNVERIFIED, url: null }
+    evidence:
+      - "2026-12-02T04:58Z TLS handshake failed; marked PENDING_ACCESS without fabricating section URLs."
+
+  - id: sbi_careers
+    organization: State Bank of India Careers
+    category: banking_recruitment
+    official_domain: sbi.bank.in
+    allowed_subdomains:
+      - sbi.co.in
+    official_homepage: https://sbi.bank.in/web/careers
+    page_render_mode: js_spa
+    extraction_method: browser
+    verification_status: PARTIAL
+    last_verified_at: "2026-12-02T04:58:00Z"
+    known_restrictions:
+      - "sbi.co.in/web/careers redirected to sbi.bank.in/web/careers with HTTP 200 and 0 static anchor links."
+    failure_policy: disable_and_reverify
+    sections:
+      recruitment: { status: UNKNOWN, url: null }
+      latest_notices: { status: UNKNOWN, url: null }
+      admit_card: { status: UNKNOWN, url: null }
+      exam_city: { status: UNKNOWN, url: null }
+      exam_calendar: { status: UNKNOWN, url: null }
+      answer_key: { status: UNKNOWN, url: null }
+      result: { status: UNKNOWN, url: null }
+      merit_list: { status: UNKNOWN, url: null }
+      document_verification: { status: UNKNOWN, url: null }
+      corrigendum: { status: UNKNOWN, url: null }
+    evidence:
+      - "GET https://sbi.co.in/web/careers -> redirected to https://sbi.bank.in/web/careers (HTTP 200, 0 static links)."
+
+  - id: nabard
+    organization: National Bank for Agriculture and Rural Development
+    category: banking_agriculture
+    official_domain: nabard.org
+    official_homepage: https://www.nabard.org/
+    page_render_mode: dynamic_server
+    extraction_method: html
+    verification_status: PARTIAL
+    last_verified_at: "2026-12-02T04:58:00Z"
+    known_restrictions:
+      - "Default homepage redirected to /Hindi/Default.aspx; careers sub-section requires separate English navigation audit."
+    failure_policy: disable_and_reverify
+    sections:
+      recruitment: { status: UNKNOWN, url: null }
+      latest_notices:
+        status: VERIFIED
+        url: https://www.nabard.org/Hindi/circulars.aspx?cid=504&id=24
+      admit_card: { status: UNKNOWN, url: null }
+      exam_city: { status: UNKNOWN, url: null }
+      exam_calendar: { status: UNKNOWN, url: null }
+      answer_key: { status: UNKNOWN, url: null }
+      result: { status: UNKNOWN, url: null }
+      merit_list: { status: UNKNOWN, url: null }
+      document_verification: { status: UNKNOWN, url: null }
+      corrigendum: { status: UNKNOWN, url: null }
+    pdf_locations:
+      - https://www.nabard.org/auth/writereaddata/WhatsNew/
+    evidence:
+      - "GET https://www.nabard.org/ -> redirected to https://www.nabard.org/Hindi/Default.aspx (HTTP 200, 114 links)."
+
+  - id: fci
+    organization: Food Corporation of India
+    category: central_psu
+    official_domain: fci.gov.in
+    official_homepage: https://fci.gov.in/
+    page_render_mode: dynamic_server
+    extraction_method: html
+    verification_status: PARTIAL
+    last_verified_at: "2026-12-02T04:58:00Z"
+    known_restrictions:
+      - "Homepage exposed 13 links; dedicated recruitment sub-portal not yet verified."
+    failure_policy: disable_and_reverify
+    sections:
+      recruitment: { status: UNKNOWN, url: null }
+      latest_notices:
+        status: VERIFIED
+        url: https://fci.gov.in/whatsnewdetails
+      admit_card: { status: UNKNOWN, url: null }
+      exam_city: { status: UNKNOWN, url: null }
+      exam_calendar: { status: UNKNOWN, url: null }
+      answer_key: { status: UNKNOWN, url: null }
+      result: { status: UNKNOWN, url: null }
+      merit_list: { status: UNKNOWN, url: null }
+      document_verification: { status: UNKNOWN, url: null }
+      corrigendum: { status: UNKNOWN, url: null }
+    evidence:
+      - "GET https://fci.gov.in/ -> HTTP 200, title='Food Corporation of India', WhatsNews link verified."
+
+  - id: icar
+    organization: Indian Council of Agricultural Research
+    category: agriculture_research
+    official_domain: icar.org.in
+    official_homepage: https://icar.org.in/
+    page_render_mode: dynamic_server
+    extraction_method: html
+    verification_status: PARTIAL
+    last_verified_at: "2026-12-02T05:02:00Z"
+    known_restrictions: []
+    failure_policy: disable_and_reverify
+    sections:
+      recruitment:
+        status: VERIFIED
+        url: https://icar.org.in/en/vacancies
+      latest_notices:
+        status: VERIFIED
+        url: https://icar.org.in/en/latest-update
+      admit_card: { status: UNKNOWN, url: null }
+      exam_city: { status: UNKNOWN, url: null }
+      exam_calendar: { status: UNKNOWN, url: null }
+      answer_key: { status: UNKNOWN, url: null }
+      result: { status: UNKNOWN, url: null }
+      merit_list: { status: UNKNOWN, url: null }
+      document_verification: { status: UNKNOWN, url: null }
+      corrigendum: { status: UNKNOWN, url: null }
+    pdf_locations:
+      - https://icar.org.in/sites/default/files/
+    evidence:
+      - "GET https://icar.org.in/ -> HTTP 200, 172 links; /en/vacancies verified HTTP 200 with 102 links and PDFs."
+
+  - id: asrb
+    organization: Agricultural Scientists Recruitment Board
+    category: agriculture_recruitment
+    official_domain: asrb.org.in
+    allowed_subdomains:
+      - asrb.gov.in
+    official_homepage: https://asrb.org.in/
+    page_render_mode: unknown
+    extraction_method: unselected
+    verification_status: PENDING_ACCESS
+    last_verified_at: null
+    known_restrictions:
+      - "Connection timed out after 20004ms on https://asrb.org.in/; ICAR homepage also links https://asrb.gov.in/."
+    failure_policy: disable_and_reverify
+    sections:
+      recruitment: { status: UNVERIFIED, url: null }
+      latest_notices: { status: UNVERIFIED, url: null }
+      admit_card: { status: UNVERIFIED, url: null }
+      exam_city: { status: UNVERIFIED, url: null }
+      exam_calendar: { status: UNVERIFIED, url: null }
+      answer_key: { status: UNVERIFIED, url: null }
+      result: { status: UNVERIFIED, url: null }
+      merit_list: { status: UNVERIFIED, url: null }
+      document_verification: { status: UNVERIFIED, url: null }
+      corrigendum: { status: UNVERIFIED, url: null }
+    evidence:
+      - "2026-12-02T04:58Z connection timeout; marked PENDING_ACCESS."
+
+  - id: iari
+    organization: ICAR-Indian Agricultural Research Institute
+    category: agriculture_research
+    official_domain: iari.res.in
+    official_homepage: https://iari.res.in/en/index.php
+    page_render_mode: dynamic_server
+    extraction_method: html
+    verification_status: PARTIAL
+    last_verified_at: "2026-12-02T04:58:00Z"
+    known_restrictions: []
+    failure_policy: disable_and_reverify
+    sections:
+      recruitment:
+        status: VERIFIED
+        url: https://iari.res.in/bms/latest-news/index.php?category=Notice
+      latest_notices:
+        status: VERIFIED
+        url: https://iari.res.in/en/news.php
+      admit_card: { status: UNKNOWN, url: null }
+      exam_city: { status: UNKNOWN, url: null }
+      exam_calendar: { status: UNKNOWN, url: null }
+      answer_key: { status: UNKNOWN, url: null }
+      result:
+        status: VERIFIED
+        url: https://iari.res.in/bms/announcements/view-results.php
+      merit_list: { status: UNKNOWN, url: null }
+      document_verification: { status: UNKNOWN, url: null }
+      corrigendum: { status: UNKNOWN, url: null }
+    pdf_locations:
+      - https://iari.res.in/files/Latest-News/
+      - https://iari.res.in/files/jobs/
+    evidence:
+      - "GET https://iari.res.in/ -> redirected to /en/index.php (HTTP 200, 240 links, direct job & result PDFs)."
+
+  - id: nta
+    organization: National Testing Agency
+    category: national_testing
+    official_domain: nta.ac.in
+    allowed_subdomains:
+      - exams.nta.nic.in
+      - jeemain.nta.nic.in
+    official_homepage: https://nta.ac.in/
+    page_render_mode: dynamic_server
+    extraction_method: html
+    verification_status: PARTIAL
+    last_verified_at: "2026-12-02T04:58:00Z"
+    known_restrictions:
+      - "Individual exam portals reside on exam-specific subdomains (exams.nta.nic.in/*)."
+    failure_policy: disable_and_reverify
+    sections:
+      recruitment: { status: UNKNOWN, url: null }
+      latest_notices:
+        status: VERIFIED
+        url: https://nta.ac.in/
+      admit_card: { status: UNKNOWN, url: null }
+      exam_city: { status: UNKNOWN, url: null }
+      exam_calendar:
+        status: VERIFIED
+        url: https://nta.ac.in/Download/Notice/ExamcalendarRevised.pdf
+      answer_key: { status: UNKNOWN, url: null }
+      result: { status: UNKNOWN, url: null }
+      merit_list: { status: UNKNOWN, url: null }
+      document_verification: { status: UNKNOWN, url: null }
+      corrigendum:
+        status: VERIFIED
+        url: https://nta.ac.in/Download/Notice/NTA_Corrigendum_Duplicate_Scorecard.pdf
+    pdf_locations:
+      - https://nta.ac.in/Download/Notice/
+    evidence:
+      - "GET https://nta.ac.in/ -> HTTP 200, 785 links, timestamped notice PDFs under /Download/Notice/."
+
+  - id: epfo
+    organization: Employees' Provident Fund Organisation
+    category: central_social_security
+    official_domain: epfo.gov.in
+    allowed_subdomains:
+      - epfindia.gov.in
+      - pmvbry-cdn.epfindia.gov.in
+    official_homepage: https://www.epfo.gov.in:443/
+    page_render_mode: dynamic_server
+    extraction_method: html
+    verification_status: PARTIAL
+    last_verified_at: "2026-12-02T05:02:00Z"
+    known_restrictions: []
+    failure_policy: disable_and_reverify
+    sections:
+      recruitment:
+        status: VERIFIED
+        url: https://www.epfo.gov.in/recruitments/
+        page_title: "Employees' Provident Fund OrganisationRecruitments – EPFO"
+      latest_notices:
+        status: VERIFIED
+        url: https://www.epfo.gov.in:443/circulars/
+      admit_card: { status: UNKNOWN, url: null }
+      exam_city: { status: UNKNOWN, url: null }
+      exam_calendar: { status: UNKNOWN, url: null }
+      answer_key: { status: UNKNOWN, url: null }
+      result: { status: UNKNOWN, url: null }
+      merit_list: { status: UNKNOWN, url: null }
+      document_verification: { status: UNKNOWN, url: null }
+      corrigendum: { status: UNKNOWN, url: null }
+    evidence:
+      - "GET https://www.epfindia.gov.in/ -> redirected to https://www.epfo.gov.in:443/ (HTTP 200); /recruitments/ HTTP 200."
+
+  - id: esic
+    organization: Employees' State Insurance Corporation
+    category: central_social_security
+    official_domain: esic.gov.in
+    official_homepage: https://esic.gov.in/
+    page_render_mode: dynamic_server
+    extraction_method: html
+    verification_status: PARTIAL
+    last_verified_at: "2026-12-02T05:02:00Z"
+    known_restrictions: []
+    failure_policy: disable_and_reverify
+    sections:
+      recruitment:
+        status: VERIFIED
+        url: https://esic.gov.in/recruitments
+        page_title: "ESIC Recruitments | Employees' State Insurance Corporation"
+      latest_notices:
+        status: VERIFIED
+        url: https://esic.gov.in/circulars
+      admit_card: { status: UNKNOWN, url: null }
+      exam_city: { status: UNKNOWN, url: null }
+      exam_calendar: { status: UNKNOWN, url: null }
+      answer_key: { status: UNKNOWN, url: null }
+      result: { status: UNKNOWN, url: null }
+      merit_list: { status: UNKNOWN, url: null }
+      document_verification: { status: UNKNOWN, url: null }
+      corrigendum: { status: UNKNOWN, url: null }
+    pdf_locations:
+      - https://esic.gov.in/attachments/recruitmentfile/
+      - https://esic.gov.in/attachments/newshighlightfile/
+    evidence:
+      - "GET https://esic.gov.in/recruitments -> HTTP 200, 139 links, recruitment & result PDFs verified."
+
+  - id: india_post
+    organization: India Post (Department of Posts)
+    category: central_department
+    official_domain: indiapost.gov.in
+    official_homepage: https://www.indiapost.gov.in/
+    page_render_mode: dynamic_server
+    extraction_method: html
+    verification_status: PARTIAL
+    last_verified_at: "2026-12-02T05:02:00Z"
+    known_restrictions:
+      - "GDS online engagement operates on a separate domain (not verified in this milestone)."
+    failure_policy: disable_and_reverify
+    sections:
+      recruitment:
+        status: VERIFIED
+        url: https://www.indiapost.gov.in/vacancies
+        page_title: "Vacancies | India Post"
+      latest_notices:
+        status: VERIFIED
+        url: https://www.indiapost.gov.in/documents/ordersandnotices
+      admit_card: { status: UNKNOWN, url: null }
+      exam_city: { status: UNKNOWN, url: null }
+      exam_calendar: { status: UNKNOWN, url: null }
+      answer_key: { status: UNKNOWN, url: null }
+      result: { status: UNKNOWN, url: null }
+      merit_list: { status: UNKNOWN, url: null }
+      document_verification: { status: UNKNOWN, url: null }
+      corrigendum: { status: UNKNOWN, url: null }
+    evidence:
+      - "GET https://www.indiapost.gov.in/vacancies -> HTTP 200, 105 links."
+
+  - id: employment_news
+    organization: Employment News
+    category: central_publication
+    official_domain: employmentnews.gov.in
+    official_homepage: https://employmentnews.gov.in/
+    page_render_mode: unknown
+    extraction_method: unselected
+    verification_status: PENDING_ACCESS
+    last_verified_at: null
+    known_restrictions:
+      - "Connection timed out after 20007ms during read-only audit."
+    failure_policy: disable_and_reverify
+    sections:
+      recruitment: { status: UNVERIFIED, url: null }
+      latest_notices: { status: UNVERIFIED, url: null }
+      admit_card: { status: UNVERIFIED, url: null }
+      exam_city: { status: UNVERIFIED, url: null }
+      exam_calendar: { status: UNVERIFIED, url: null }
+      answer_key: { status: UNVERIFIED, url: null }
+      result: { status: UNVERIFIED, url: null }
+      merit_list: { status: UNVERIFIED, url: null }
+      document_verification: { status: UNVERIFIED, url: null }
+      corrigendum: { status: UNVERIFIED, url: null }
+    evidence:
+      - "2026-12-02T04:58Z connection timeout; marked PENDING_ACCESS."

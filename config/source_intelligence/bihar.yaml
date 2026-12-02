@@ -1,0 +1,170 @@
+# Phase 2B Source Intelligence Registry — Bihar
+version: 1
+jurisdiction: bihar
+verified_audit_timestamp: "2026-12-02T05:02:00Z"
+sources:
+  - id: bpsc
+    organization: Bihar Public Service Commission
+    category: state_commission
+    official_domain: bpsc.bihar.gov.in
+    allowed_subdomains:
+      - bpsconline.bihar.gov.in
+    official_homepage: https://bpsc.bihar.gov.in/
+    page_render_mode: dynamic_server
+    extraction_method: html
+    verification_status: PARTIAL
+    last_verified_at: "2026-12-02T05:02:00Z"
+    known_restrictions: []
+    failure_policy: disable_and_reverify
+    sections:
+      recruitment:
+        status: VERIFIED
+        url: https://bpsc.bihar.gov.in/advertisement/
+        page_title: "Advertisement - Bihar Public Service Commission"
+      latest_notices:
+        status: VERIFIED
+        url: https://bpsc.bihar.gov.in/
+      admit_card: { status: UNKNOWN, url: null }
+      exam_city: { status: UNKNOWN, url: null }
+      exam_calendar:
+        status: VERIFIED
+        url: https://bpsc.bihar.gov.in/exam-calendar/
+      answer_key: { status: UNKNOWN, url: null }
+      result: { status: UNKNOWN, url: null }
+      merit_list: { status: UNKNOWN, url: null }
+      document_verification: { status: UNKNOWN, url: null }
+      corrigendum: { status: UNKNOWN, url: null }
+    pdf_locations:
+      - https://bpsc.bihar.gov.in/wp-content/uploads/BPSC_content/Notices/
+    evidence:
+      - "GET https://bpsc.bihar.gov.in/ -> HTTP 200, 106 links; /advertisement/ HTTP 200, 86 links."
+
+  - id: bpssc
+    organization: Bihar Police Subordinate Services Commission
+    category: state_police_board
+    official_domain: bpssc.bihar.gov.in
+    official_homepage: https://bpssc.bihar.gov.in/
+    page_render_mode: static_html
+    extraction_method: html
+    verification_status: PARTIAL
+    last_verified_at: "2026-12-02T05:02:00Z"
+    known_restrictions:
+      - "External application/admit-card links reference apply-bpssc.com; kept unverified pending domain-ownership confirmation."
+    failure_policy: disable_and_reverify
+    sections:
+      recruitment: { status: UNKNOWN, url: null }
+      latest_notices:
+        status: VERIFIED
+        url: https://bpssc.bihar.gov.in/Notices.htm
+        page_title: "BPSSC :: Notices"
+      admit_card: { status: UNKNOWN, url: null }
+      exam_city: { status: UNKNOWN, url: null }
+      exam_calendar: { status: UNKNOWN, url: null }
+      answer_key: { status: UNKNOWN, url: null }
+      result: { status: UNKNOWN, url: null }
+      merit_list: { status: UNKNOWN, url: null }
+      document_verification: { status: UNKNOWN, url: null }
+      corrigendum: { status: UNKNOWN, url: null }
+    pdf_locations:
+      - https://bpssc.bihar.gov.in/Notices/
+      - https://bpssc.bihar.gov.in/Orders/
+    evidence:
+      - "GET https://bpssc.bihar.gov.in/ -> HTTP 200, 248 links; /Notices.htm HTTP 200, 14 links & PDFs."
+
+  - id: csbc
+    organization: Central Selection Board of Constable (Bihar)
+    category: state_police_board
+    official_domain: csbc.bihar.gov.in
+    official_homepage: https://csbc.bihar.gov.in/
+    page_render_mode: static_html
+    extraction_method: html
+    verification_status: PARTIAL
+    last_verified_at: "2026-12-02T05:02:00Z"
+    known_restrictions:
+      - "External admit-card links reference apply-csbc.com; kept unverified pending domain-ownership confirmation."
+    failure_policy: disable_and_reverify
+    sections:
+      recruitment: { status: UNKNOWN, url: null }
+      latest_notices:
+        status: VERIFIED
+        url: https://csbc.bihar.gov.in/Notices.htm
+        page_title: "CSBC Website :: Notices"
+      admit_card: { status: UNKNOWN, url: null }
+      exam_city: { status: UNKNOWN, url: null }
+      exam_calendar: { status: UNKNOWN, url: null }
+      answer_key: { status: UNKNOWN, url: null }
+      result: { status: UNKNOWN, url: null }
+      merit_list: { status: UNKNOWN, url: null }
+      document_verification: { status: UNKNOWN, url: null }
+      corrigendum: { status: UNKNOWN, url: null }
+    pdf_locations:
+      - https://csbc.bihar.gov.in/Advt/
+      - https://csbc.bihar.gov.in/Orders/
+    evidence:
+      - "GET https://csbc.bihar.gov.in/ -> HTTP 200, 222 links; /Notices.htm HTTP 200, 23 links & PDFs."
+
+  - id: bssc
+    organization: Bihar Staff Selection Commission
+    category: state_commission
+    official_domain: bssc.bihar.gov.in
+    official_homepage: https://bssc.bihar.gov.in/
+    page_render_mode: static_html
+    extraction_method: html
+    verification_status: PARTIAL
+    last_verified_at: "2026-12-02T05:02:00Z"
+    known_restrictions: []
+    failure_policy: disable_and_reverify
+    sections:
+      recruitment: { status: UNKNOWN, url: null }
+      latest_notices:
+        status: VERIFIED
+        url: https://bssc.bihar.gov.in/NoticeBoard.htm
+        page_title: "Notice Board"
+      admit_card: { status: UNKNOWN, url: null }
+      exam_city: { status: UNKNOWN, url: null }
+      exam_calendar: { status: UNKNOWN, url: null }
+      answer_key: { status: UNKNOWN, url: null }
+      result: { status: UNKNOWN, url: null }
+      merit_list: { status: UNKNOWN, url: null }
+      document_verification: { status: UNKNOWN, url: null }
+      corrigendum: { status: UNKNOWN, url: null }
+    pdf_locations:
+      - https://bssc.bihar.gov.in/Advertisement/
+    evidence:
+      - "GET https://bssc.bihar.gov.in/NoticeBoard.htm -> HTTP 200, title='Notice Board', 788 links & Advertisement PDFs."
+
+  - id: btsc
+    organization: Bihar Technical Service Commission
+    category: state_commission
+    official_domain: btsc.bihar.gov.in
+    official_homepage: https://btsc.bihar.gov.in/
+    page_render_mode: dynamic_server
+    extraction_method: html
+    verification_status: PARTIAL
+    last_verified_at: "2026-12-02T05:02:00Z"
+    known_restrictions: []
+    failure_policy: disable_and_reverify
+    sections:
+      recruitment:
+        status: VERIFIED
+        url: https://btsc.bihar.gov.in/recruitment
+        page_title: "Recruitment | Bihar Technical Service Commission"
+      latest_notices:
+        status: VERIFIED
+        url: https://btsc.bihar.gov.in/important-notices
+      admit_card:
+        status: VERIFIED
+        url: https://btsc.bihar.gov.in/admit-card
+      exam_city: { status: UNKNOWN, url: null }
+      exam_calendar: { status: UNKNOWN, url: null }
+      answer_key: { status: UNKNOWN, url: null }
+      result:
+        status: VERIFIED
+        url: https://btsc.bihar.gov.in/result
+      merit_list: { status: UNKNOWN, url: null }
+      document_verification: { status: UNKNOWN, url: null }
+      corrigendum: { status: UNKNOWN, url: null }
+    pdf_locations:
+      - https://btsc.bihar.gov.in/sites/default/files/Advertisement/
+    evidence:
+      - "GET https://btsc.bihar.gov.in/ -> HTTP 200; /recruitment HTTP 200, 47 links & PDFs."

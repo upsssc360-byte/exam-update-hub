@@ -1,0 +1,18 @@
+# Phase 2B Future-Ready State PSC Inventory (UNVERIFIED — no live inspection performed yet)
+version: 1
+jurisdiction: other_state
+sources:
+  - { id: mppsc, organization: Madhya Pradesh Public Service Commission, verification_status: UNVERIFIED, official_domain: null, enabled: false }
+  - { id: rpsc, organization: Rajasthan Public Service Commission, verification_status: UNVERIFIED, official_domain: null, enabled: false }
+  - { id: ukpsc, organization: Uttarakhand Public Service Commission, verification_status: UNVERIFIED, official_domain: null, enabled: false }
+  - { id: hpsc, organization: Haryana Public Service Commission, verification_status: UNVERIFIED, official_domain: null, enabled: false }
+  - { id: jpsc, organization: Jharkhand Public Service Commission, verification_status: UNVERIFIED, official_domain: null, enabled: false }
+  - { id: cgpsc, organization: Chhattisgarh Public Service Commission, verification_status: UNVERIFIED, official_domain: null, enabled: false }
+  - { id: opsc, organization: Odisha Public Service Commission, verification_status: UNVERIFIED, official_domain: null, enabled: false }
+  - { id: gpsc, organization: Gujarat Public Service Commission, verification_status: UNVERIFIED, official_domain: null, enabled: false }
+  - { id: mpsc, organization: Maharashtra Public Service Commission, verification_status: UNVERIFIED, official_domain: null, enabled: false }
+  - { id: wbpsc, organization: West Bengal Public Service Commission, verification_status: UNVERIFIED, official_domain: null, enabled: false }
+  - { id: tnpsc, organization: Tamil Nadu Public Service Commission, verification_status: UNVERIFIED, official_domain: null, enabled: false }
+  - { id: kerala_psc, organization: Kerala Public Service Commission, verification_status: UNVERIFIED, official_domain: null, enabled: false }
+  - { id: appsc, organization: Andhra Pradesh Public Service Commission, verification_status: UNVERIFIED, official_domain: null, enabled: false }
+  - { id: tspsc, organization: Telangana State Public Service Commission, verification_status: UNVERIFIED, official_domain: null, enabled: false }
