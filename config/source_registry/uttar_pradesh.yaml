@@ -1,0 +1,118 @@
+# Planning inventory only; every profile is disabled and unverified.
+version: 1
+sources:
+- id: uppsc
+  organization: Uttar Pradesh Public Service Commission
+  jurisdiction: uttar_pradesh
+  enabled: false
+  official_domain: null
+  homepage_url: null
+  section_urls:
+    recruitment: null
+    notification: null
+    admit_card: null
+    exam_city: null
+    answer_key: null
+    result: null
+    calendar: null
+    corrigendum: null
+  official_pdf_patterns: []
+  extraction_method: unselected
+  verified_at: null
+  verification_evidence: []
+  monitoring_frequency: null
+  failure_policy: disable_and_reverify
+  official_x_accounts: []
+  notes: Unverified planning entry; no monitoring or publication.
+- id: upsssc
+  organization: Uttar Pradesh Subordinate Services Selection Commission
+  jurisdiction: uttar_pradesh
+  enabled: false
+  official_domain: null
+  homepage_url: null
+  section_urls:
+    recruitment: null
+    notification: null
+    admit_card: null
+    exam_city: null
+    answer_key: null
+    result: null
+    calendar: null
+    corrigendum: null
+  official_pdf_patterns: []
+  extraction_method: unselected
+  verified_at: null
+  verification_evidence: []
+  monitoring_frequency: null
+  failure_policy: disable_and_reverify
+  official_x_accounts: []
+  notes: Unverified planning entry; no monitoring or publication.
+- id: upprpb
+  organization: Uttar Pradesh Police Recruitment and Promotion Board
+  jurisdiction: uttar_pradesh
+  enabled: false
+  official_domain: null
+  homepage_url: null
+  section_urls:
+    recruitment: null
+    notification: null
+    admit_card: null
+    exam_city: null
+    answer_key: null
+    result: null
+    calendar: null
+    corrigendum: null
+  official_pdf_patterns: []
+  extraction_method: unselected
+  verified_at: null
+  verification_evidence: []
+  monitoring_frequency: null
+  failure_policy: disable_and_reverify
+  official_x_accounts: []
+  notes: Unverified planning entry; no monitoring or publication.
+- id: up_police
+  organization: Uttar Pradesh Police
+  jurisdiction: uttar_pradesh
+  enabled: false
+  official_domain: null
+  homepage_url: null
+  section_urls:
+    recruitment: null
+    notification: null
+    admit_card: null
+    exam_city: null
+    answer_key: null
+    result: null
+    calendar: null
+    corrigendum: null
+  official_pdf_patterns: []
+  extraction_method: unselected
+  verified_at: null
+  verification_evidence: []
+  monitoring_frequency: null
+  failure_policy: disable_and_reverify
+  official_x_accounts: []
+  notes: Unverified planning entry; no monitoring or publication.
+- id: up_hesc
+  organization: Uttar Pradesh Higher Education Services Commission
+  jurisdiction: uttar_pradesh
+  enabled: false
+  official_domain: null
+  homepage_url: null
+  section_urls:
+    recruitment: null
+    notification: null
+    admit_card: null
+    exam_city: null
+    answer_key: null
+    result: null
+    calendar: null
+    corrigendum: null
+  official_pdf_patterns: []
+  extraction_method: unselected
+  verified_at: null
+  verification_evidence: []
+  monitoring_frequency: null
+  failure_policy: disable_and_reverify
+  official_x_accounts: []
+  notes: Unverified planning entry; no monitoring or publication.

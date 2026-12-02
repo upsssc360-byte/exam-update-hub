@@ -117,4 +117,4 @@ Discuss substantial work first and follow [CONTRIBUTING.md](CONTRIBUTING.md) and
 ## Disclaimer
 This is an independent project and is not affiliated with any examination body, government agency, newspaper, Telegram, Google or Cloudflare. Future summaries do not replace official notices. Verify eligibility, deadlines, application links and exam details on the official source before acting. No exam coverage, timeliness or uninterrupted service is guaranteed.
 
-Infrastructure planning, boundaries and limitations are documented in [infrastructure plan](docs/INFRASTRUCTURE_PLAN.md).
+Infrastructure planning, boundaries and limitations are documented in [infrastructure plan](docs/INFRASTRUCTURE_PLAN.md). The [global configuration and source-intelligence policy](docs/GLOBAL_PROJECT_CONFIGURATION_POLICY.md) and [disabled candidate source inventory](config/source_registry/README.md) apply to future work.

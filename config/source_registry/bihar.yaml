@@ -1,0 +1,118 @@
+# Planning inventory only; every profile is disabled and unverified.
+version: 1
+sources:
+- id: bpsc
+  organization: Bihar Public Service Commission
+  jurisdiction: bihar
+  enabled: false
+  official_domain: null
+  homepage_url: null
+  section_urls:
+    recruitment: null
+    notification: null
+    admit_card: null
+    exam_city: null
+    answer_key: null
+    result: null
+    calendar: null
+    corrigendum: null
+  official_pdf_patterns: []
+  extraction_method: unselected
+  verified_at: null
+  verification_evidence: []
+  monitoring_frequency: null
+  failure_policy: disable_and_reverify
+  official_x_accounts: []
+  notes: Unverified planning entry; no monitoring or publication.
+- id: bpssc
+  organization: Bihar Police Subordinate Services Commission
+  jurisdiction: bihar
+  enabled: false
+  official_domain: null
+  homepage_url: null
+  section_urls:
+    recruitment: null
+    notification: null
+    admit_card: null
+    exam_city: null
+    answer_key: null
+    result: null
+    calendar: null
+    corrigendum: null
+  official_pdf_patterns: []
+  extraction_method: unselected
+  verified_at: null
+  verification_evidence: []
+  monitoring_frequency: null
+  failure_policy: disable_and_reverify
+  official_x_accounts: []
+  notes: Unverified planning entry; no monitoring or publication.
+- id: csbc
+  organization: Central Selection Board of Constables Bihar
+  jurisdiction: bihar
+  enabled: false
+  official_domain: null
+  homepage_url: null
+  section_urls:
+    recruitment: null
+    notification: null
+    admit_card: null
+    exam_city: null
+    answer_key: null
+    result: null
+    calendar: null
+    corrigendum: null
+  official_pdf_patterns: []
+  extraction_method: unselected
+  verified_at: null
+  verification_evidence: []
+  monitoring_frequency: null
+  failure_policy: disable_and_reverify
+  official_x_accounts: []
+  notes: Unverified planning entry; no monitoring or publication.
+- id: bssc
+  organization: Bihar Staff Selection Commission
+  jurisdiction: bihar
+  enabled: false
+  official_domain: null
+  homepage_url: null
+  section_urls:
+    recruitment: null
+    notification: null
+    admit_card: null
+    exam_city: null
+    answer_key: null
+    result: null
+    calendar: null
+    corrigendum: null
+  official_pdf_patterns: []
+  extraction_method: unselected
+  verified_at: null
+  verification_evidence: []
+  monitoring_frequency: null
+  failure_policy: disable_and_reverify
+  official_x_accounts: []
+  notes: Unverified planning entry; no monitoring or publication.
+- id: btsc
+  organization: Bihar Technical Service Commission
+  jurisdiction: bihar
+  enabled: false
+  official_domain: null
+  homepage_url: null
+  section_urls:
+    recruitment: null
+    notification: null
+    admit_card: null
+    exam_city: null
+    answer_key: null
+    result: null
+    calendar: null
+    corrigendum: null
+  official_pdf_patterns: []
+  extraction_method: unselected
+  verified_at: null
+  verification_evidence: []
+  monitoring_frequency: null
+  failure_policy: disable_and_reverify
+  official_x_accounts: []
+  notes: Unverified planning entry; no monitoring or publication.

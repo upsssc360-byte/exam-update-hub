@@ -1,0 +1,325 @@
+# Planning inventory only; every profile is disabled and unverified.
+version: 1
+sources:
+- id: mppsc
+  organization: Madhya Pradesh Public Service Commission
+  jurisdiction: future_states
+  enabled: false
+  official_domain: null
+  homepage_url: null
+  section_urls:
+    recruitment: null
+    notification: null
+    admit_card: null
+    exam_city: null
+    answer_key: null
+    result: null
+    calendar: null
+    corrigendum: null
+  official_pdf_patterns: []
+  extraction_method: unselected
+  verified_at: null
+  verification_evidence: []
+  monitoring_frequency: null
+  failure_policy: disable_and_reverify
+  official_x_accounts: []
+  notes: Unverified planning entry; no monitoring or publication.
+- id: rpsc
+  organization: Rajasthan Public Service Commission
+  jurisdiction: future_states
+  enabled: false
+  official_domain: null
+  homepage_url: null
+  section_urls:
+    recruitment: null
+    notification: null
+    admit_card: null
+    exam_city: null
+    answer_key: null
+    result: null
+    calendar: null
+    corrigendum: null
+  official_pdf_patterns: []
+  extraction_method: unselected
+  verified_at: null
+  verification_evidence: []
+  monitoring_frequency: null
+  failure_policy: disable_and_reverify
+  official_x_accounts: []
+  notes: Unverified planning entry; no monitoring or publication.
+- id: ukpsc
+  organization: Uttarakhand Public Service Commission
+  jurisdiction: future_states
+  enabled: false
+  official_domain: null
+  homepage_url: null
+  section_urls:
+    recruitment: null
+    notification: null
+    admit_card: null
+    exam_city: null
+    answer_key: null
+    result: null
+    calendar: null
+    corrigendum: null
+  official_pdf_patterns: []
+  extraction_method: unselected
+  verified_at: null
+  verification_evidence: []
+  monitoring_frequency: null
+  failure_policy: disable_and_reverify
+  official_x_accounts: []
+  notes: Unverified planning entry; no monitoring or publication.
+- id: hpsc
+  organization: Haryana Public Service Commission
+  jurisdiction: future_states
+  enabled: false
+  official_domain: null
+  homepage_url: null
+  section_urls:
+    recruitment: null
+    notification: null
+    admit_card: null
+    exam_city: null
+    answer_key: null
+    result: null
+    calendar: null
+    corrigendum: null
+  official_pdf_patterns: []
+  extraction_method: unselected
+  verified_at: null
+  verification_evidence: []
+  monitoring_frequency: null
+  failure_policy: disable_and_reverify
+  official_x_accounts: []
+  notes: Unverified planning entry; no monitoring or publication.
+- id: jpsc
+  organization: Jharkhand Public Service Commission
+  jurisdiction: future_states
+  enabled: false
+  official_domain: null
+  homepage_url: null
+  section_urls:
+    recruitment: null
+    notification: null
+    admit_card: null
+    exam_city: null
+    answer_key: null
+    result: null
+    calendar: null
+    corrigendum: null
+  official_pdf_patterns: []
+  extraction_method: unselected
+  verified_at: null
+  verification_evidence: []
+  monitoring_frequency: null
+  failure_policy: disable_and_reverify
+  official_x_accounts: []
+  notes: Unverified planning entry; no monitoring or publication.
+- id: cgpsc
+  organization: Chhattisgarh Public Service Commission
+  jurisdiction: future_states
+  enabled: false
+  official_domain: null
+  homepage_url: null
+  section_urls:
+    recruitment: null
+    notification: null
+    admit_card: null
+    exam_city: null
+    answer_key: null
+    result: null
+    calendar: null
+    corrigendum: null
+  official_pdf_patterns: []
+  extraction_method: unselected
+  verified_at: null
+  verification_evidence: []
+  monitoring_frequency: null
+  failure_policy: disable_and_reverify
+  official_x_accounts: []
+  notes: Unverified planning entry; no monitoring or publication.
+- id: opsc
+  organization: Odisha Public Service Commission
+  jurisdiction: future_states
+  enabled: false
+  official_domain: null
+  homepage_url: null
+  section_urls:
+    recruitment: null
+    notification: null
+    admit_card: null
+    exam_city: null
+    answer_key: null
+    result: null
+    calendar: null
+    corrigendum: null
+  official_pdf_patterns: []
+  extraction_method: unselected
+  verified_at: null
+  verification_evidence: []
+  monitoring_frequency: null
+  failure_policy: disable_and_reverify
+  official_x_accounts: []
+  notes: Unverified planning entry; no monitoring or publication.
+- id: gpsc
+  organization: Gujarat Public Service Commission
+  jurisdiction: future_states
+  enabled: false
+  official_domain: null
+  homepage_url: null
+  section_urls:
+    recruitment: null
+    notification: null
+    admit_card: null
+    exam_city: null
+    answer_key: null
+    result: null
+    calendar: null
+    corrigendum: null
+  official_pdf_patterns: []
+  extraction_method: unselected
+  verified_at: null
+  verification_evidence: []
+  monitoring_frequency: null
+  failure_policy: disable_and_reverify
+  official_x_accounts: []
+  notes: Unverified planning entry; no monitoring or publication.
+- id: mpsc
+  organization: Maharashtra Public Service Commission
+  jurisdiction: future_states
+  enabled: false
+  official_domain: null
+  homepage_url: null
+  section_urls:
+    recruitment: null
+    notification: null
+    admit_card: null
+    exam_city: null
+    answer_key: null
+    result: null
+    calendar: null
+    corrigendum: null
+  official_pdf_patterns: []
+  extraction_method: unselected
+  verified_at: null
+  verification_evidence: []
+  monitoring_frequency: null
+  failure_policy: disable_and_reverify
+  official_x_accounts: []
+  notes: Unverified planning entry; no monitoring or publication.
+- id: wbpsc
+  organization: West Bengal Public Service Commission
+  jurisdiction: future_states
+  enabled: false
+  official_domain: null
+  homepage_url: null
+  section_urls:
+    recruitment: null
+    notification: null
+    admit_card: null
+    exam_city: null
+    answer_key: null
+    result: null
+    calendar: null
+    corrigendum: null
+  official_pdf_patterns: []
+  extraction_method: unselected
+  verified_at: null
+  verification_evidence: []
+  monitoring_frequency: null
+  failure_policy: disable_and_reverify
+  official_x_accounts: []
+  notes: Unverified planning entry; no monitoring or publication.
+- id: tnpsc
+  organization: Tamil Nadu Public Service Commission
+  jurisdiction: future_states
+  enabled: false
+  official_domain: null
+  homepage_url: null
+  section_urls:
+    recruitment: null
+    notification: null
+    admit_card: null
+    exam_city: null
+    answer_key: null
+    result: null
+    calendar: null
+    corrigendum: null
+  official_pdf_patterns: []
+  extraction_method: unselected
+  verified_at: null
+  verification_evidence: []
+  monitoring_frequency: null
+  failure_policy: disable_and_reverify
+  official_x_accounts: []
+  notes: Unverified planning entry; no monitoring or publication.
+- id: kerala_psc
+  organization: Kerala Public Service Commission
+  jurisdiction: future_states
+  enabled: false
+  official_domain: null
+  homepage_url: null
+  section_urls:
+    recruitment: null
+    notification: null
+    admit_card: null
+    exam_city: null
+    answer_key: null
+    result: null
+    calendar: null
+    corrigendum: null
+  official_pdf_patterns: []
+  extraction_method: unselected
+  verified_at: null
+  verification_evidence: []
+  monitoring_frequency: null
+  failure_policy: disable_and_reverify
+  official_x_accounts: []
+  notes: Unverified planning entry; no monitoring or publication.
+- id: appsc
+  organization: Andhra Pradesh Public Service Commission
+  jurisdiction: future_states
+  enabled: false
+  official_domain: null
+  homepage_url: null
+  section_urls:
+    recruitment: null
+    notification: null
+    admit_card: null
+    exam_city: null
+    answer_key: null
+    result: null
+    calendar: null
+    corrigendum: null
+  official_pdf_patterns: []
+  extraction_method: unselected
+  verified_at: null
+  verification_evidence: []
+  monitoring_frequency: null
+  failure_policy: disable_and_reverify
+  official_x_accounts: []
+  notes: Unverified planning entry; no monitoring or publication.
+- id: tspsc
+  organization: Telangana State Public Service Commission
+  jurisdiction: future_states
+  enabled: false
+  official_domain: null
+  homepage_url: null
+  section_urls:
+    recruitment: null
+    notification: null
+    admit_card: null
+    exam_city: null
+    answer_key: null
+    result: null
+    calendar: null
+    corrigendum: null
+  official_pdf_patterns: []
+  extraction_method: unselected
+  verified_at: null
+  verification_evidence: []
+  monitoring_frequency: null
+  failure_policy: disable_and_reverify
+  official_x_accounts: []
+  notes: Unverified planning entry; no monitoring or publication.

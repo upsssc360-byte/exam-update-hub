@@ -15,3 +15,5 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run check
+      - name: Apply D1 migrations to local emulator only
+        run: npx wrangler d1 migrations apply phase2a-local-only --local --config tests/fixtures/wrangler.phase2a.local.jsonc --persist-to "$RUNNER_TEMP/phase2a-d1"
