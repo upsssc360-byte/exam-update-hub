@@ -284,6 +284,7 @@ def main() -> int:
                 print(f'Notice sent ({notice.source_id}, pdf={pdf_path is not None}): ok={res.get("ok")}')
                 if res.get('ok'):
                     seen.add(notice.content_hash)
+                time.sleep(0.8)
 
     if args.mode in {'morning', 'all'}:
         pib_hi = fetch_pib_rss('hi', limit=6)
