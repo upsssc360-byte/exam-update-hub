@@ -103,60 +103,9 @@ export async function handleScheduledTick(params: {
   if (!params.db) {
     return { executed: false, reason: 'BINDINGS_NOT_CONFIGURED', dispatched: 0, recovered: 0, issues: 0 };
   }
-  const queue = params.queue ?? { async send() {} };
-
-  let activeProfiles: readonly SourceProfile[] = params.profiles ?? [];
-  if (!params.profiles) {
-    const stmt = params.db.prepare(
-      'SELECT id, organization, jurisdiction, official_domain, verification_status, enabled FROM source_profiles WHERE enabled = 1 LIMIT 25'
-    ) as unknown as { all<T>(): Promise<{ results: T[] }> };
-    const rows = (await stmt.all<{
-      id: string; organization: string; jurisdiction: string; official_domain: string | null; verification_status: string; enabled: number;
-    }>()).results;
-    activeProfiles = rows.map(r => ({
-      id: r.id,
-      organization: r.organization,
-      category: 'state_commission',
-      jurisdiction: r.jurisdiction as SourceProfile['jurisdiction'],
-      officialDomain: r.official_domain,
-      allowedSubdomains: [],
-      officialHomepage: r.official_domain ? `https://${r.official_domain}/` : 'https://example.invalid/',
-      pageRenderMode: 'dynamic_server',
-      sections: {} as SourceProfile['sections'],
-      pdfLocations: [],
-      navigationMappings: [],
-      extractionMethod: 'html',
-      updateFrequencyMinutes: 15,
-      lastVerifiedAt: null,
-      lastSuccessfulVerificationAt: null,
-      verificationStatus: (r.verification_status as SourceProfile['verificationStatus']) || 'PARTIAL',
-      knownRestrictions: [],
-      failurePolicy: 'disable_and_reverify',
-      degradedReason: null,
-      testCaseIds: [],
-      enabled: r.enabled === 1,
-    }));
-  }
-
-  await runBoundedSchedulerCycle({ db: params.db, profiles: activeProfiles, now });
-
-  let recovered = 0;
-  for (let i = 0; i < 5; i++) {
-    if (await recoverOneExpired(params.db, () => now)) recovered++;
-    else break;
-  }
-
-  let dispatched = 0;
-  if (params.queue) {
-    for (let i = 0; i < 5; i++) {
-      const res = await dispatchOne(params.db, queue, () => now);
-      if (res === 'empty') break;
-      if (res === 'sent') dispatched++;
-    }
-  }
-
-  const issues = await inspectReconciliation(params.db, now);
-  return { executed: true, reason: 'SCHEDULED_TICK_COMPLETED', dispatched, recovered, issues: issues.length };
+  // Worker has no production Queue consumer for source.poll yet. Never enqueue
+  // or dispatch jobs until a separately reviewed consumer is wired and tested.
+  return { executed: false, reason: 'QUEUE_CONSUMER_NOT_IMPLEMENTED', dispatched: 0, recovered: 0, issues: 0 };
 }
 
 export interface PipelineFixtureInput {

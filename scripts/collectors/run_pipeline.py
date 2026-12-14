@@ -28,13 +28,11 @@ from scripts.collectors.court_and_news import (
 )
 from scripts.collectors.official_sites import CollectedNotice, collect_official_portals
 from scripts.collectors.pdf_renderer import (
-    fetch_drive_epaper_cuttings,
     render_pdf_first_page,
 )
 from scripts.collectors.telegram_sender import (
     is_chat_writable,
     send_telegram_document,
-    send_telegram_media_group,
     send_telegram_message,
     send_telegram_photo,
 )
@@ -206,6 +204,8 @@ def sync_notices_to_worker(
     auto_approve: bool = False,
 ) -> set[str] | None:
     """Persist collected notices into Cloudflare Worker D1 (/api/admin/ingest) with dedup."""
+    if auto_approve:
+        raise ValueError('collector auto-approval is not permitted')
     base = worker_url.strip().rstrip('/')
     tok = admin_token.strip()
     if not base or not tok or not notices:
@@ -282,13 +282,22 @@ def main() -> int:
     parser.add_argument('--out-dir', type=Path, default=Path('data/generated_cards'))
     args = parser.parse_args()
 
+    # A monitor/admin destination can itself identify a public channel. Until
+    # identity and delivery guards are shared, do not permit any direct sends.
+    if args.force_initial:
+        print('BLOCKED: force-initial bypasses durable deduplication.')
+        return 2
+    if args.target != 'dry-run':
+        print('BLOCKED: direct publishing requires the reviewed durable approval path.')
+        return 2
+
     today = datetime.now(UTC).strftime('%Y-%m-%d')
     seen = load_seen_hashes(args.state_file)
     token = os.environ.get('TELEGRAM_EXAM_ALERT_BOT_TOKEN', '').strip()
     admin_token = os.environ.get('ADMIN_API_TOKEN', '').strip()
 
     worker_url = (args.worker_url or '').strip()
-    if not worker_url:
+    if not worker_url and args.target != 'dry-run':
         worker_url = resolve_worker_url_from_cloudflare(
             os.environ.get('CLOUDFLARE_ACCOUNT_ID', ''),
             os.environ.get('CLOUDFLARE_API_TOKEN', ''),
@@ -331,12 +340,8 @@ def main() -> int:
             if is_approved_source_url(n.source_url)
         ]
 
-        worker_inserted = sync_notices_to_worker(
-            worker_url,
-            admin_token,
-            combined,
-            auto_approve=(effective_target == 'public'),
-        )
+        worker_inserted = (sync_notices_to_worker(worker_url, admin_token, combined)
+                           if effective_target != 'dry-run' else None)
         if args.force_initial:
             new_notices = combined
         elif worker_inserted is not None:
@@ -352,7 +357,8 @@ def main() -> int:
             f'errors={site_errors}, court={len(court_items)}, geo={len(geo_items)}, x={len(x_items)}, sr={len(sr_items)}'
         )
         for idx, notice in enumerate(new_notices[: max(1, args.limit)], start=1):
-            pdf_path = _try_download_official_pdf(notice.source_url, args.out_dir / f'notice_{idx:02d}.pdf')
+            pdf_path = (_try_download_official_pdf(notice.source_url, args.out_dir / f'notice_{idx:02d}.pdf')
+                        if effective_target != 'dry-run' else None)
             front_png = render_pdf_first_page(pdf_path, args.out_dir / f'notice_{idx:02d}_p1.png') if pdf_path else None
             if effective_target != 'dry-run':
                 if pdf_path and front_png:
@@ -368,7 +374,8 @@ def main() -> int:
                 time.sleep(0.8)
 
     if args.mode in {'morning', 'all'}:
-        drive_cuttings = fetch_drive_epaper_cuttings(args.out_dir / 'morning')
+        # Newspaper image redistribution remains disabled until a rights gate is
+        # integrated into this Python path; use original attributed text only.
         pib_hi = fetch_pib_rss('hi', limit=5)
         pib_en = fetch_pib_rss('en', limit=5)
         jj_news = fetch_jagranjosh_student_news(limit=5)
@@ -377,25 +384,13 @@ def main() -> int:
         hi_pack = _pad_items(pib_hi, gnews_hi, 6)
         en_pack = _pad_items(jj_news + pib_en, gnews_en, 6)
         all_items = hi_pack + en_pack
-        morning_inserted = sync_notices_to_worker(
-            worker_url,
-            admin_token,
+        morning_inserted = (sync_notices_to_worker(
+            worker_url, admin_token,
             _news_items_to_notices(all_items, 'morning_digest', 'official_clarification'),
-            auto_approve=(effective_target == 'public'),
-        )
-        print(f'Morning summary: drive_cuttings={len(drive_cuttings)}, hi={len(hi_pack)}, en={len(en_pack)}')
+        ) if effective_target != 'dry-run' else None)
+        print(f'Morning summary: licensed page distribution disabled, hi={len(hi_pack)}, en={len(en_pack)}')
         if effective_target != 'dry-run':
-            if drive_cuttings:
-                cutting_paths = [p for p, _ in drive_cuttings[:10]]
-                if args.morning_style == 'album':
-                    res = send_telegram_media_group(token, target_chat, cutting_paths, format_digest_caption(today, len(cutting_paths)))
-                    print(f'Drive e-paper album sent ({len(cutting_paths)} pages): ok={res.get("ok")}')
-                else:
-                    for page_path, label in drive_cuttings[:10]:
-                        res = send_telegram_photo(token, target_chat, page_path, f'🗞️ <b>{html.escape(label)}</b>\n\n📢 https://t.me/examupdatehub1 | @examupdatehub1'[:1024])
-                        print(f'Drive e-paper page sent ({page_path.name}): ok={res.get("ok")}')
-                        time.sleep(0.9)
-            elif morning_inserted is None and effective_target == 'public' and not seen and not args.force_initial:
+            if morning_inserted is None and effective_target == 'public' and not seen and not args.force_initial:
                 print('WARN: Skipping public morning text digest because Worker D1 dedup is unavailable and local state is empty.')
             elif morning_inserted is not None and not morning_inserted and not args.force_initial:
                 print('INFO: Morning text digest already synced in D1; skipping duplicate send.')

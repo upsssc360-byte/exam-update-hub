@@ -127,7 +127,8 @@ export async function handleAdminRequest(
   }
 
   const path = url.pathname.replace(/\/+$/, '');
-  const actorId = request.headers.get('X-Admin-Actor')?.trim().slice(0, 64) || 'admin-operator';
+  // A shared bearer token does not authenticate a caller-supplied individual identity.
+  const actorId = 'shared-admin';
   const timeIso = now.toISOString();
 
   // 1. Overview
@@ -189,14 +190,30 @@ export async function handleAdminRequest(
   if (request.method === 'POST' && updAction) {
     const [, updateId, action] = updAction;
     if (action === 'approve' || action === 'reject') {
+      const current = await db.prepare('SELECT verification_status, conflict_flags_json FROM exam_updates WHERE id = ?')
+        .bind(updateId).first<{ verification_status: string; conflict_flags_json: string }>();
+      if (!current) return Response.json({ error: 'UPDATE_NOT_FOUND' }, { status: 404 });
+      if (current.verification_status !== 'VERIFICATION_PENDING') {
+        return Response.json({ error: 'INVALID_APPROVAL_STATE' }, { status: 409 });
+      }
+      let conflictFlags: unknown;
+      try { conflictFlags = JSON.parse(current.conflict_flags_json); } catch { conflictFlags = null; }
+      if (action === 'approve' && (!Array.isArray(conflictFlags) || conflictFlags.length > 0)) {
+        return Response.json({ error: 'UNRESOLVED_CONFLICT' }, { status: 409 });
+      }
       const nextStatus = action === 'approve' ? 'VERIFIED' : 'REJECTED';
       const apprStatus = action === 'approve' ? 'approved' : 'rejected';
-      await db.batch([
-        db.prepare('UPDATE exam_updates SET verification_status = ?, approved_by = ?, approved_at = ?, updated_at = ? WHERE id = ?')
-          .bind(nextStatus, actorId, timeIso, timeIso, updateId),
-        db.prepare(`UPDATE approvals SET approval_status = ?, approved_by = ?, reviewed_at = ? WHERE resource_type = 'exam_update' AND resource_id = ?`)
-          .bind(apprStatus, actorId, timeIso, updateId),
+      const results = await db.batch([
+        db.prepare(`UPDATE exam_updates SET verification_status = ?, approved_by = ?, approved_at = ?, updated_at = ?
+          WHERE id = ? AND verification_status = 'VERIFICATION_PENDING'
+            AND (? != 'approve' OR json_array_length(conflict_flags_json) = 0)`)
+          .bind(nextStatus, actorId, timeIso, timeIso, updateId, action),
+        db.prepare(`UPDATE approvals SET approval_status = ?, approved_by = ?, reviewed_at = ?
+          WHERE resource_type = 'exam_update' AND resource_id = ? AND approval_status = 'pending'
+            AND EXISTS (SELECT 1 FROM exam_updates WHERE id = ? AND verification_status = ? AND approved_by = ? AND approved_at = ?)`)
+          .bind(apprStatus, actorId, timeIso, updateId, updateId, nextStatus, actorId, timeIso),
       ]);
+      if (results[0].meta.changes === 0) return Response.json({ error: 'APPROVAL_STATE_CHANGED' }, { status: 409 });
     } else {
       let body: { hindiSummary?: unknown } = {};
       try { body = await request.json() as { hindiSummary?: unknown }; } catch { return Response.json({ error: 'INVALID_JSON' }, { status: 400 }); }
@@ -285,7 +302,10 @@ export async function handleAdminRequest(
       const txt = await request.text();
       if (txt.trim()) reqOpts = JSON.parse(txt) as { liveMonitoring?: boolean };
     } catch { /* ignore empty/non-json body */ }
-    const canLiveMonitor = reqOpts.liveMonitoring === true && Boolean(botToken) && Boolean(monitorChatId);
+    if (reqOpts.liveMonitoring === true) {
+      return Response.json({ error: 'LIVE_MONITORING_NOT_READY' }, { status: 503 });
+    }
+    const canLiveMonitor = false;
     const updated = await setOrchestratorLifecycle(db, next, now, {
       monitorChatId,
       dryRun: !canLiveMonitor,
@@ -302,6 +322,10 @@ export async function handleAdminRequest(
     let payload: { items?: unknown[] } = {};
     try { payload = await request.json() as { items?: unknown[] }; } catch { return Response.json({ error: 'INVALID_JSON' }, { status: 400 }); }
     const items = Array.isArray(payload.items) ? payload.items.slice(0, 50) : [];
+    if (items.some(item => item !== null && typeof item === 'object' &&
+      (item as Record<string, unknown>).autoApprove === true)) {
+      return Response.json({ error: 'COLLECTOR_AUTO_APPROVAL_FORBIDDEN' }, { status: 400 });
+    }
     const inserted: Array<{ id: string; contentHash: string }> = [];
     let deduplicatedCount = 0;
 
@@ -316,16 +340,30 @@ export async function handleAdminRequest(
       const rawHash = typeof item.contentHash === 'string' ? item.contentHash.trim() : '';
       if (!sourceId || !organization || !title || !rawHash || !sourceUrl) continue;
 
-      let parsedHost = '';
-      try { parsedHost = new URL(sourceUrl).hostname; } catch { continue; }
-      if (!isOfficialDomainUrl(sourceUrl, parsedHost)) continue;
+      // Trust only a pre-existing, enabled, independently reviewed source profile.
+      // A URL cannot establish its own authority by providing its own hostname.
+      const profile = await db.prepare(`SELECT organization, official_domain, sections_json, verification_status, enabled, last_verified_at
+        FROM source_profiles WHERE id = ?`).bind(sourceId).first<{
+          organization: string; official_domain: string | null; sections_json: string;
+          verification_status: string; enabled: number; last_verified_at: string | null;
+        }>();
+      if (!profile || profile.enabled !== 1 || !profile.official_domain || !profile.last_verified_at ||
+          !['VERIFIED', 'PARTIAL'].includes(profile.verification_status)) continue;
+      if (!isOfficialDomainUrl(sourceUrl, profile.official_domain) || new URL(sourceUrl).protocol !== 'https:') continue;
+      let sections: unknown;
+      try { sections = JSON.parse(profile.sections_json); } catch { continue; }
+      if (!sections || typeof sections !== 'object' || Array.isArray(sections)) continue;
+      const hasReviewedSection = Object.values(sections as Record<string, unknown>).some(value => {
+        if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+        const section = value as Record<string, unknown>;
+        return section.status === 'VERIFIED' && typeof section.url === 'string' &&
+          typeof section.evidence === 'string' && Boolean(section.evidence.trim()) &&
+          isOfficialDomainUrl(section.url, profile.official_domain!);
+      });
+      if (!hasReviewedSection) continue;
 
       const docUrl = typeof item.documentUrl === 'string' && item.documentUrl.trim() ? item.documentUrl.trim() : null;
-      if (docUrl) {
-        try {
-          if (!isOfficialDomainUrl(docUrl, new URL(docUrl).hostname)) continue;
-        } catch { continue; }
-      }
+      if (docUrl && (!isOfficialDomainUrl(docUrl, profile.official_domain) || new URL(docUrl).protocol !== 'https:')) continue;
 
       const pubAt = normalizeIsoTimestamp(item.officialPublishedAt);
       const deadline = normalizeIsoTimestamp(item.deadline);
@@ -348,37 +386,28 @@ export async function handleAdminRequest(
         continue;
       }
 
-      const rawJurisdiction = typeof item.jurisdiction === 'string' ? item.jurisdiction.trim() : '';
-      const jurisdiction = ['central', 'uttar_pradesh', 'bihar', 'other_state'].includes(rawJurisdiction)
-        ? rawJurisdiction : 'central';
-      await db.prepare(
-        `INSERT INTO source_profiles (id, organization, jurisdiction, official_domain, verification_status, last_verified_at, enabled, created_at, updated_at)
-         VALUES (?, ?, ?, ?, 'PARTIAL', ?, 0, ?, ?) ON CONFLICT(id) DO NOTHING`
-      ).bind(sourceId, organization, jurisdiction, parsedHost, timeIso, timeIso, timeIso).run();
-
       const updateId = crypto.randomUUID();
-      const autoApprove = item.autoApprove === true;
-      const status: ExamUpdateLifecycleState = autoApprove ? 'VERIFIED' : 'VERIFICATION_PENDING';
-      const approvedBy = autoApprove ? actorId : null;
-      const approvedAt = autoApprove ? timeIso : null;
+      const status: ExamUpdateLifecycleState = 'VERIFICATION_PENDING';
+      const approvedBy = null;
+      const approvedAt = null;
 
       await db.batch([
         db.prepare(
           `INSERT INTO exam_updates
            (id, source_id, organization, exam_name, category, title, official_source_url, document_url, official_published_at, first_detected_at, last_checked_at, application_deadline, verification_status, confidence_score, content_hash, deduplication_key, source_adapter_id, approved_by, approved_at, created_at, updated_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0.85, ?, ?, 'live_collector_v1', ?, ?, ?, ?)`
-        ).bind(updateId, sourceId, organization, title.slice(0, 140), category, title, sourceUrl, docUrl, pubAt, timeIso, timeIso, deadline, status, contentHash, dedupKey, approvedBy, approvedAt, timeIso, timeIso),
+        ).bind(updateId, sourceId, profile.organization, title.slice(0, 140), category, title, sourceUrl, docUrl, pubAt, timeIso, timeIso, deadline, status, contentHash, dedupKey, approvedBy, approvedAt, timeIso, timeIso),
         db.prepare(
           `INSERT INTO approvals (id, resource_type, resource_id, approval_status, approved_by, created_at, reviewed_at)
            VALUES (?, 'exam_update', ?, ?, ?, ?, ?)`
-        ).bind(crypto.randomUUID(), updateId, autoApprove ? 'approved' : 'pending', approvedBy, timeIso, approvedAt),
+        ).bind(crypto.randomUUID(), updateId, 'pending', approvedBy, timeIso, approvedAt),
       ]);
 
       if (typeof item.hindiSummary === 'string' && item.hindiSummary.trim()) {
         await db.prepare(
           `INSERT INTO ai_verification_assessments (id, exam_update_id, provider, hindi_summary, confidence_score, requires_manual_review, created_at)
            VALUES (?, ?, 'deterministic', ?, 0.85, ?, ?)`
-        ).bind(crypto.randomUUID(), updateId, item.hindiSummary.trim().slice(0, 1800), autoApprove ? 0 : 1, timeIso).run();
+        ).bind(crypto.randomUUID(), updateId, item.hindiSummary.trim().slice(0, 1800), 1, timeIso).run();
       }
       inserted.push({ id: updateId, contentHash });
     }
@@ -402,14 +431,14 @@ export async function handleAdminRequest(
     const row = await db.prepare(
       `SELECT id, source_id, organization, exam_name, category, title, official_source_url, document_url, official_published_at,
               first_detected_at, last_checked_at, application_deadline, verification_status, confidence_score, content_hash,
-              deduplication_key, source_adapter_id, approved_by, approved_at
+              deduplication_key, source_adapter_id, approved_by, approved_at, conflict_flags_json
        FROM exam_updates WHERE id = ?`
     ).bind(updateId).first<{
       id: string; source_id: string; organization: string; exam_name: string; category: ExamUpdateCategory; title: string;
       official_source_url: string; document_url: string | null; official_published_at: string | null;
       first_detected_at: string; last_checked_at: string; application_deadline: string | null;
       verification_status: ExamUpdateLifecycleState; confidence_score: number; content_hash: string;
-      deduplication_key: string; source_adapter_id: string; approved_by: string | null; approved_at: string | null;
+      deduplication_key: string; source_adapter_id: string; approved_by: string | null; approved_at: string | null; conflict_flags_json: string;
     }>();
     if (!row) return Response.json({ error: 'UPDATE_NOT_FOUND' }, { status: 404 });
 
@@ -419,6 +448,11 @@ export async function handleAdminRequest(
 
     const target = body.target === 'monitor' ? 'monitor' : 'public';
     const dryRun = body.dryRun !== false;
+    // A monitor destination may resolve to the public channel; block all live
+    // delivery until destination isolation and recovery are verified.
+    if (!dryRun) {
+      return Response.json({ error: 'LIVE_DELIVERY_NOT_READY' }, { status: 503 });
+    }
     const chatId = target === 'monitor'
       ? (typeof env.TELEGRAM_MONITOR_CHAT_ID === 'string' ? env.TELEGRAM_MONITOR_CHAT_ID.trim() : '')
       : (typeof env.TELEGRAM_EXAM_CHAT_ID === 'string' && env.TELEGRAM_EXAM_CHAT_ID.trim() ? env.TELEGRAM_EXAM_CHAT_ID.trim() : DEFAULT_EXAM_ALERT_CHANNEL);
@@ -427,6 +461,11 @@ export async function handleAdminRequest(
     const botToken = typeof env.TELEGRAM_EXAM_ALERT_BOT_TOKEN === 'string' ? env.TELEGRAM_EXAM_ALERT_BOT_TOKEN.trim() : '';
     if (!dryRun && !botToken) return Response.json({ error: 'TELEGRAM_BOT_TOKEN_NOT_CONFIGURED' }, { status: 503 });
 
+    let conflicts: unknown;
+    try { conflicts = JSON.parse(row.conflict_flags_json); } catch { conflicts = null; }
+    if (!Array.isArray(conflicts) || conflicts.some(flag => typeof flag !== 'string')) {
+      return Response.json({ error: 'INVALID_CONFLICT_METADATA' }, { status: 409 });
+    }
     const record: ExamUpdateRecord = {
       id: row.id,
       sourceId: row.source_id,
@@ -450,7 +489,7 @@ export async function handleAdminRequest(
         createdBy: 'admin_ingest',
         approvedBy: row.approved_by,
         approvedAt: row.approved_at,
-        conflictFlags: [],
+        conflictFlags: conflicts as string[],
         version: 1,
         supersedesId: null,
         supersededById: null,

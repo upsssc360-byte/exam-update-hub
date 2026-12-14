@@ -137,14 +137,15 @@ def fetch_drive_epaper_cuttings(
     max_total_pages: int = 10,
 ) -> list[tuple[Path, str]]:
     """Fetch owner-dropped newspaper PDFs from Google Drive and extract student page PNGs."""
+    # Missing or malformed folder ID must never broaden this query to all accessible files.
+    fid = (folder_id if folder_id is not None else os.environ.get('GOOGLE_DRIVE_FOLDER_ID', '')).strip()
+    if not fid or not all(c.isascii() and (c.isalnum() or c in '_-') for c in fid):
+        return []
     raw = (sa_json if sa_json is not None else os.environ.get('GOOGLE_SERVICE_ACCOUNT_JSON', '')).strip()
     token = _load_drive_access_token(raw)
     if not token:
         return []
-    fid = (folder_id if folder_id is not None else os.environ.get('GOOGLE_DRIVE_FOLDER_ID', '')).strip()
-    clauses = ["mimeType='application/pdf'", 'trashed=false']
-    if fid:
-        clauses.append(f"'{fid}' in parents")
+    clauses = ["mimeType='application/pdf'", 'trashed=false', f"'{fid}' in parents"]
     query = urllib.parse.quote(' and '.join(clauses))
     url = (
         f'https://www.googleapis.com/drive/v3/files?q={query}'

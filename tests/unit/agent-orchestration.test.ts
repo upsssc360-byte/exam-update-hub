@@ -161,6 +161,8 @@ describe('Phase 4: 14-Agent Registry, Master Orchestrator & Telegram Private-Gro
       async sendMessage(p) { sentTargets.push(p.chatId); return { ok: true, messageId: 800 + sentTargets.length }; },
     };
 
+    // A cycle requires an explicit RUNNING lifecycle.
+    await setOrchestratorLifecycle(db, 'RUNNING', now);
     // Unapproved synthetic cycle triggers APPROVAL_REQUIRED without publishing to @examupdatehub1
     const unapprovedCycle = await runMasterOrchestrationCycle({
       db,
@@ -176,7 +178,7 @@ describe('Phase 4: 14-Agent Registry, Master Orchestrator & Telegram Private-Gro
       now,
     });
     expect(unapprovedCycle.executed).toBe(true);
-    expect(unapprovedCycle.overallStatus).toBe('SUCCEEDED');
+    expect(unapprovedCycle.overallStatus).toBe('DEGRADED');
     expect(unapprovedCycle.publicChannelSent).toBe(false);
     expect(sentTargets).toEqual([]); // dryRun=true never invokes sendMessage
     expect(unapprovedCycle.monitoringNotifications.some(n => n.status === 'dry_run_ok')).toBe(true);

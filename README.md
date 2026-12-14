@@ -1,5 +1,7 @@
 # EXAM UPDATE HUB
 
+> **Safety hold:** unattended public publishing is not production-ready. See [production safety hold](docs/PRODUCTION_SAFETY_HOLD.md) for blocked paths and reactivation requirements. Merging this branch alone does not deploy the Worker.
+
 ### Automated All-India Government Exam Intelligence, D1 Outbox & Telegram Platform
 
 **Right Information. Right Time. Every Student.**
