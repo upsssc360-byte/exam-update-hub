@@ -4,6 +4,7 @@
  * bounded rate limiting, and sanitized audit logging. Zero secrets ever returned.
  */
 
+import { handleReviewApproval } from '../security/review_api';
 import { getOrchestratorState, retryAgentExecution, runMasterOrchestrationCycle, setOrchestratorLifecycle } from '../agents/master_orchestrator';
 import { ensureAll14AgentsRegistered, listRegisteredAgents, type AgentId } from '../agents/registry';
 import { assessCentralEnvironment } from '../config/environment';
@@ -22,6 +23,10 @@ export interface WorkerRuntimeEnv extends Record<string, unknown> {
   SOURCE_POLL_CONSUMER_ENABLED?: string;
   SOURCE_POLL_SCHEDULER_ENABLED?: string;
   SOURCE_POLL_DEPLOYMENT_VERIFIED?: string;
+  REVIEW_APPROVAL_ENABLED?: string;
+  REVIEW_ACCESS_ISSUER?: string;
+  REVIEW_ACCESS_AUDIENCE?: string;
+  REVIEW_ACCESS_SUBJECTS?: string;
   ADMIN_API_TOKEN?: string;
   EXAM_HUB_ENV?: string;
   ALLOWED_ADMIN_ORIGIN?: string;
@@ -186,27 +191,26 @@ export async function handleAdminRequest(
 
   // 3. Updates list & approve / reject / edit-summary
   if (request.method === 'GET' && path === '/api/admin/updates') {
-    const rows = await listQuery(db, 'SELECT id, source_id, organization, exam_name, category, title, official_source_url, document_url, official_published_at, first_detected_at, verification_status, confidence_score, approved_by FROM exam_updates ORDER BY first_detected_at DESC LIMIT 100');
+    const rows = await listQuery(db, 'SELECT id, source_id, organization, exam_name, category, title, official_source_url, content_hash, document_url, official_published_at, first_detected_at, verification_status, confidence_score, approved_by FROM exam_updates ORDER BY first_detected_at DESC LIMIT 100');
     return Response.json({ updates: rows });
   }
+
+  const signedReview=path.match(/^\/api\/admin\/updates\/([A-Za-z0-9_-]+)\/review$/);
+  if(request.method==='POST' && signedReview) return handleReviewApproval(request,db,env,signedReview[1],now);
 
   const updAction = path.match(/^\/api\/admin\/updates\/([A-Za-z0-9_-]+)\/(approve|reject|edit-summary)$/);
   if (request.method === 'POST' && updAction) {
     const [, updateId, action] = updAction;
-    if (action === 'approve' || action === 'reject') {
+    if (action === 'approve') return Response.json({error:'INDIVIDUAL_REVIEW_REQUIRED'},{status:403});
+    if (action === 'reject') {
       const current = await db.prepare('SELECT verification_status, conflict_flags_json FROM exam_updates WHERE id = ?')
         .bind(updateId).first<{ verification_status: string; conflict_flags_json: string }>();
       if (!current) return Response.json({ error: 'UPDATE_NOT_FOUND' }, { status: 404 });
       if (current.verification_status !== 'VERIFICATION_PENDING') {
         return Response.json({ error: 'INVALID_APPROVAL_STATE' }, { status: 409 });
       }
-      let conflictFlags: unknown;
-      try { conflictFlags = JSON.parse(current.conflict_flags_json); } catch { conflictFlags = null; }
-      if (action === 'approve' && (!Array.isArray(conflictFlags) || conflictFlags.length > 0)) {
-        return Response.json({ error: 'UNRESOLVED_CONFLICT' }, { status: 409 });
-      }
-      const nextStatus = action === 'approve' ? 'VERIFIED' : 'REJECTED';
-      const apprStatus = action === 'approve' ? 'approved' : 'rejected';
+      const nextStatus = 'REJECTED';
+      const apprStatus = 'rejected';
       const results = await db.batch([
         db.prepare(`UPDATE exam_updates SET verification_status = ?, approved_by = ?, approved_at = ?, updated_at = ?
           WHERE id = ? AND verification_status = 'VERIFICATION_PENDING'

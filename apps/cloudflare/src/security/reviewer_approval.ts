@@ -1,6 +1,7 @@
-/** Local-only approval service, not exposed through a Worker endpoint. */
+/** Approval service for the default-off reviewer endpoint; no network delivery. */
 import type { AtomicDatabase } from '../outbox/create';
 import type { ReviewerVerifier } from './reviewer_identity';
+import { PUBLIC_DESTINATION, matchesOfficialDomain, hasReviewedSection } from '../telegram/durable_journal';
 
 export type ApprovalResult = {kind:'approved'; reviewId:string} | {kind:'unauthorized' | 'invalid' | 'not_eligible'};
 
@@ -19,6 +20,12 @@ export async function approveReviewedText(input: {
   const identity=await input.verifyReviewer(input.assertion,input.now);
   if (!identity || !/^cf-access:[A-Za-z0-9:_-]{1,110}$/.test(identity.actorId)) return {kind:'unauthorized'};
   const {db}=input; const time=input.now.toISOString(); const reviewId=crypto.randomUUID();
+  const source=await db.prepare(`SELECT s.official_domain,s.sections_json,s.last_verified_at FROM source_profiles s
+    JOIN exam_updates u ON u.source_id=s.id WHERE u.id=? AND s.enabled=1 AND s.verification_status='VERIFIED'
+    AND s.official_domain IS NOT NULL AND s.last_verified_at IS NOT NULL`)
+    .bind(input.updateId).first<{official_domain:string;sections_json:string;last_verified_at:string}>();
+  if(!source || !matchesOfficialDomain(input.expectedSourceUrl,source.official_domain) ||
+    !hasReviewedSection(source.sections_json,source.official_domain)) return {kind:'not_eligible'};
   const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(input.reviewedText));
   const textHash=Array.from(new Uint8Array(bytes)).map(n=>n.toString(16).padStart(2,'0')).join('');
   const update=db.prepare(`UPDATE exam_updates SET verification_status='VERIFIED',approved_by=?,approved_at=?,updated_at=?
@@ -26,8 +33,8 @@ export async function approveReviewedText(input: {
       AND EXISTS(SELECT 1 FROM approvals WHERE resource_type='exam_update' AND resource_id=exam_updates.id AND approval_status='pending')
       AND NOT EXISTS(SELECT 1 FROM publication_reviews WHERE exam_update_id=exam_updates.id AND update_content_hash=exam_updates.content_hash)
       AND EXISTS(SELECT 1 FROM source_profiles s WHERE s.id=exam_updates.source_id AND s.enabled=1
-        AND s.verification_status='VERIFIED' AND s.official_domain IS NOT NULL AND s.last_verified_at IS NOT NULL)`)
-    .bind(identity.actorId,time,time,input.updateId,input.expectedContentHash,input.expectedSourceUrl);
+        AND s.verification_status='VERIFIED' AND s.official_domain=? AND s.sections_json=? AND s.last_verified_at=?)`)
+    .bind(identity.actorId,time,time,input.updateId,input.expectedContentHash,input.expectedSourceUrl,source.official_domain,source.sections_json,source.last_verified_at);
   const approval=db.prepare(`UPDATE approvals SET approval_status='approved',approved_by=?,reviewed_at=?
     WHERE resource_type='exam_update' AND resource_id=? AND approval_status='pending'
       AND EXISTS(SELECT 1 FROM exam_updates WHERE id=? AND verification_status='VERIFIED' AND approved_by=? AND approved_at=?)`)
@@ -40,8 +47,12 @@ export async function approveReviewedText(input: {
         AND a.approval_status='approved' AND a.approved_by=? AND a.reviewed_at=?)
     ON CONFLICT(exam_update_id,update_content_hash) DO NOTHING`)
     .bind(reviewId,identity.actorId,input.reviewedText,textHash,time,input.updateId,identity.actorId,time,identity.actorId,time);
-  const results=await db.batch([update,approval,review]);
+  const intent=db.prepare(`INSERT INTO publication_journal(id,exam_update_id,review_id,destination,state,created_at,updated_at)
+    SELECT ?,r.exam_update_id,r.id,?,'pending',?,? FROM publication_reviews r
+    WHERE r.id=? AND r.exam_update_id=? AND r.revoked_at IS NULL`)
+    .bind(crypto.randomUUID(),PUBLIC_DESTINATION,time,time,reviewId,input.updateId);
+  const results=await db.batch([update,approval,review,intent]);
   // The review insert trigger also writes an audit row; changes can be > 1.
-  if (results[0].meta.changes < 1 || results[1].meta.changes < 1 || results[2].meta.changes < 1) return {kind:'not_eligible'};
+  if (results[0].meta.changes < 1 || results[1].meta.changes < 1 || results[2].meta.changes < 1 || results[3].meta.changes < 1) return {kind:'not_eligible'};
   return {kind:'approved',reviewId};
 }

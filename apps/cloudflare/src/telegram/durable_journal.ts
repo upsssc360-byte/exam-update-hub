@@ -26,7 +26,7 @@ async function hashText(text: string): Promise<string> {
   return Array.from(new Uint8Array(hash)).map(n => n.toString(16).padStart(2,'0')).join('');
 }
 
-function matchesOfficialDomain(rawUrl: string, rawDomain: string): boolean {
+export function matchesOfficialDomain(rawUrl: string, rawDomain: string): boolean {
   try {
     const url = new URL(rawUrl);
     const domain = rawDomain.toLowerCase().replace(/\.$/, '');
@@ -36,7 +36,7 @@ function matchesOfficialDomain(rawUrl: string, rawDomain: string): boolean {
   } catch { return false; }
 }
 
-function hasReviewedSection(raw: string, domain: string): boolean {
+export function hasReviewedSection(raw: string, domain: string): boolean {
   try {
     const sections: unknown = JSON.parse(raw);
     if (!sections || typeof sections !== 'object' || Array.isArray(sections)) return false;

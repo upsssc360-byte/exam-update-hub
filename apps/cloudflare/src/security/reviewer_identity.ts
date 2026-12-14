@@ -1,5 +1,5 @@
 /**
- * Cloudflare Access reviewer assertion validation, NOT connected to an endpoint.
+ * Cloudflare Access reviewer assertion validation for the default-off review endpoint.
  * Operators must configure an Access application and allowlist individual human subjects.
  */
 import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from 'jose';

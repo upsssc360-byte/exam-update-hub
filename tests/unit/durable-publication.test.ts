@@ -85,7 +85,7 @@ describe('durable publication journal (local D1 and mock transport only)',()=>{
     await seedPending();const auth=await verifiedToken();
     const result=await approveReviewedText({db,updateId:'pending',expectedContentHash,expectedSourceUrl,reviewedText:text,...auth,now:clock});
     expect(result.kind).toBe('approved');if(result.kind!=='approved') throw Error('unexpected result');
-    expect(await enqueueReviewedPublication(db,result.reviewId,clock)).toBe(true);
+    expect(await enqueueReviewedPublication(db,result.reviewId,clock)).toBe(false);
     const journal=await db.prepare('SELECT id FROM publication_journal WHERE review_id=?').bind(result.reviewId).first<{id:string}>();
     expect(await deliverReviewedPublication(db,journal!.id,sender,clock)).toBe('sent');
     const audit=await db.prepare("SELECT actor_id FROM audit_logs WHERE action='publication_review_approved'").first<{actor_id:string}>();
@@ -97,7 +97,7 @@ describe('durable publication journal (local D1 and mock transport only)',()=>{
     expect((await approveReviewedText({...args,expectedSourceUrl:'https://agency.gov.in/old'})).kind).toBe('not_eligible');
     expect((await approveReviewedText({...args,expectedContentHash:'b'.repeat(64)})).kind).toBe('not_eligible');
     const result=await approveReviewedText(args);if(result.kind!=='approved') throw Error('unexpected approval');
-    expect(await enqueueReviewedPublication(db,result.reviewId,clock)).toBe(true);
+    expect(await enqueueReviewedPublication(db,result.reviewId,clock)).toBe(false);
     const journal=await db.prepare('SELECT id FROM publication_journal WHERE review_id=?').bind(result.reviewId).first<{id:string}>();
     await db.prepare("UPDATE exam_updates SET official_source_url='https://agency.gov.in/changed' WHERE id='pending'").run();
     expect(await deliverReviewedPublication(db,journal!.id,sender,clock)).toBe('not_claimed');
@@ -118,6 +118,14 @@ describe('durable publication journal (local D1 and mock transport only)',()=>{
     expect(state).toEqual({verification_status:'VERIFICATION_PENDING',approved_by:null});
     const pending=await db.prepare("SELECT approval_status FROM approvals WHERE id='pending-approval'").first();
     expect(pending).toEqual({approval_status:'pending'});
+  });
+  it('rolls back the approval and review if publication intent insertion fails',async()=>{
+    await seedPending();const auth=await verifiedToken();
+    await db.prepare("CREATE TRIGGER break_intent BEFORE INSERT ON publication_journal BEGIN SELECT RAISE(ABORT,'fixture'); END;").run();
+    await expect(approveReviewedText({db,updateId:'pending',expectedContentHash,expectedSourceUrl,reviewedText:text,...auth,now:clock})).rejects.toThrow();
+    const state=await db.prepare("SELECT verification_status,approved_by FROM exam_updates WHERE id='pending'").first();
+    expect(state).toEqual({verification_status:'VERIFICATION_PENDING',approved_by:null});
+    const count=await db.prepare('SELECT count(*) AS n FROM publication_reviews').first<{n:number}>();expect(count?.n).toBe(0);
   });
   it('claims once under concurrency and never resends the same update',async()=>{
     await seed(); const id=await intent(); let calls=0; let release!:()=>void; let entered!:()=>void;

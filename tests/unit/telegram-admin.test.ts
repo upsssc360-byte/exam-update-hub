@@ -268,16 +268,16 @@ describe('Agents 7, 8 & 9: Telegram templates, permission checks, delivery guard
     }), env);
     expect(((await unapprovedPub.json()) as { ok: boolean; outcome: { status: string } }).outcome.status).toBe('unapproved_blocked');
 
-    // An unresolved contradiction cannot be approved.
-    await db.prepare('UPDATE exam_updates SET conflict_flags_json = ? WHERE id = ?')
-      .bind(JSON.stringify(['DEADLINE_MISMATCH']), updateId).run();
-    const conflictApproval = await worker.fetch(new Request(`https://staging.test/api/admin/updates/${updateId}/approve`,
+    // A shared admin bearer token alone must never approve content.
+    const legacyApproval = await worker.fetch(new Request(`https://staging.test/api/admin/updates/${updateId}/approve`,
       {method:'POST',headers:authHdr}),env);
-    expect(conflictApproval.status).toBe(409);
-    await db.prepare('UPDATE exam_updates SET conflict_flags_json = ? WHERE id = ?').bind('[]', updateId).run();
-
-    // Approve then dry-run publish succeeds
-    await worker.fetch(new Request(`https://staging.test/api/admin/updates/${updateId}/approve`, { method: 'POST', headers: authHdr }), env);
+    expect(legacyApproval.status).toBe(403);
+    const disabledReview = await worker.fetch(new Request(`https://staging.test/api/admin/updates/${updateId}/review`,
+      {method:'POST',headers:authHdr,body:'{}'}),env);
+    expect(disabledReview.status).toBe(503);
+    // Seed an already-verified row only to exercise the legacy dry-run route.
+    await db.prepare("UPDATE exam_updates SET verification_status='VERIFIED',approved_by='fixture',approved_at=? WHERE id=?")
+      .bind(new Date().toISOString(),updateId).run();
     const approvedPub = await worker.fetch(new Request(`https://staging.test/api/admin/updates/${updateId}/publish`, {
       method: 'POST',
       headers: authHdr,

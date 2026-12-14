@@ -99,6 +99,7 @@ interface UpdateItem {
   category: string;
   title: string;
   official_source_url: string;
+  content_hash: string;
   verification_status: string;
   first_detected_at: string;
   approved_by: string | null;
@@ -174,10 +175,8 @@ const TABS: Array<{ id: ConsoleTab; label: string }> = [
 
 export function OperationsConsole() {
   const [tab, setTab] = useState<ConsoleTab>('overview');
-  const [apiBase, setApiBase] = useState<string>('');
   const [adminToken, setAdminToken] = useState<string>('');
   const [mode, setMode] = useState<'unauthenticated' | 'connected' | 'offline_fixture'>('unauthenticated');
-  const [dryRunPublish, setDryRunPublish] = useState<boolean>(true);
   const [loading, setLoading] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [agents, setAgents] = useState<AgentItem[]>([]);
@@ -193,8 +192,7 @@ export function OperationsConsole() {
   const [subsystems, setSubsystems] = useState<SubsystemStatus[]>([]);
 
   async function apiFetch(path: string, method = 'GET', body?: unknown) {
-    const base = apiBase.trim().replace(/\/$/, '');
-    const res = await fetch(`${base}${path}`, {
+    const res = await fetch(path, {
       method,
       headers: {
         Authorization: `Bearer ${adminToken.trim()}`,
@@ -291,6 +289,17 @@ export function OperationsConsole() {
     }
   }
 
+  function handleSignedReview(update: UpdateItem) {
+    if (mode !== 'connected') { setErrorMsg('Review requires an authenticated connection.'); return; }
+    const initial = `${update.title}\n\nआधिकारिक सूचना: ${update.official_source_url}`;
+    const reviewedText=window.prompt('Review and edit the exact text to approve. Check the official source first:',initial);
+    if (!reviewedText || !reviewedText.trim()) return;
+    if (!window.confirm(`Approve this exact text for the pending delivery journal? It will not be sent yet.\n\n${reviewedText}`)) return;
+    void triggerAction(`/api/admin/updates/${update.id}/review`, {
+      expectedContentHash:update.content_hash, expectedSourceUrl:update.official_source_url, reviewedText,
+    });
+  }
+
   function handleEditSummary(updateId: string) {
     const summary = window.prompt('Enter updated Hindi summary for verification review:');
     if (summary && summary.trim()) {
@@ -318,13 +327,6 @@ export function OperationsConsole() {
             </p>
           </div>
           <div className="console-auth-box">
-            <input
-              type="text"
-              placeholder="Worker URL (e.g. http://127.0.0.1:8787)"
-              value={apiBase}
-              onChange={e => setApiBase(e.target.value)}
-              aria-label="Worker API Base URL"
-            />
             <input
               type="password"
               placeholder="Session Admin Bearer Token"
@@ -470,12 +472,9 @@ export function OperationsConsole() {
 
               {(tab === 'discovered' || tab === 'pending_approval' || tab === 'published') && (
                 <div>
-                  <div style={{ marginBottom: '12px', display: 'flex', alignItems: 'center', gap: '12px' }}>
-                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '13px' }}>
-                      <input type="checkbox" checked={dryRunPublish} onChange={e => setDryRunPublish(e.target.checked)} />
-                      Dry-Run Telegram Mode (uncheck for live delivery after approval)
-                    </label>
-                  </div>
+                  <p style={{ marginBottom: '12px', fontSize: '13px' }}>
+                    Signed human review requires Cloudflare Access. Approval records a pending delivery; live sending remains disabled.
+                  </p>
                   <div className="table-wrap">
                     <table className="console-table">
                       <thead><tr><th>ID</th><th>Institution</th><th>Category</th><th>Title</th><th>Status</th><th>Detected</th><th>Actions</th></tr></thead>
@@ -493,10 +492,10 @@ export function OperationsConsole() {
                               <td><span className="pill">{u.verification_status}</span></td>
                               <td>{u.first_detected_at}</td>
                               <td className="row-actions">
-                                <button type="button" onClick={() => triggerAction(`/api/admin/updates/${u.id}/approve`)} title="Approve"><CheckCircle2 size={14} /></button>
+                                <button type="button" disabled={mode !== 'connected' || u.verification_status !== 'VERIFICATION_PENDING'} onClick={() => handleSignedReview(u)} title="Review exact text and approve"><CheckCircle2 size={14} /></button>
                                 <button type="button" onClick={() => triggerAction(`/api/admin/updates/${u.id}/reject`)} title="Reject"><AlertTriangle size={14} /></button>
                                 <button type="button" onClick={() => handleEditSummary(u.id)} title="Edit Summary"><Edit3 size={14} /></button>
-                                <button type="button" onClick={() => triggerAction(`/api/admin/updates/${u.id}/publish`, { target: 'public', dryRun: dryRunPublish })} title={dryRunPublish ? 'Publish Dry-Run' : 'Publish Live to @examupdatehub1'}><Send size={14} /></button>
+                                <button type="button" disabled={mode !== 'connected' || u.verification_status !== 'VERIFIED'} onClick={() => triggerAction(`/api/admin/updates/${u.id}/publish`, { target: 'public', dryRun: true })} title="Preview only; no live message"><Send size={14} /></button>
                               </td>
                             </tr>
                           ))}
