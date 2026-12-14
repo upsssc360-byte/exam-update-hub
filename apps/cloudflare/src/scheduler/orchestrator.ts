@@ -11,6 +11,7 @@ import { buildDeduplicationKey, computeContentHash, type ExamUpdateRecord } from
 import type { AtomicDatabase } from '../outbox/create';
 import { dispatchOne, recoverOneExpired, type QueueProducer } from '../outbox/dispatcher';
 import { inspectReconciliation } from '../outbox/reconcile';
+import { inspectSourcePollHealth } from './source_poll_health';
 import { enqueueSourceIntelligenceJob, writeSanitizedAuditLog } from '../outbox/source_jobs';
 import { parseHtmlSectionFixture } from '../sources/adapters';
 import type { SourceProfile, SourceSectionKey } from '../sources/registry';
@@ -116,11 +117,21 @@ export async function handleScheduledTick(params: {
     VALUES(?,?,?,0,0,'running')`).bind(runId,crypto.randomUUID(),timestamp).run();
   try {
     const result=await scheduleReviewedSourcePolls(params.db,params.queue,now);
-    const failed=result.degraded || result.eligible===0;
-    await params.db.prepare(`UPDATE scheduler_runs SET completed_at=?,sources_scanned=?,jobs_enqueued=?,status=? WHERE id=? AND status='running'`)
-      .bind(new Date().toISOString(),result.eligible,result.enqueued,failed?'failed':'completed',runId).run();
-    return {executed:!failed,reason:result.eligible===0?'NO_REVIEWED_SOURCES':result.degraded?'QUEUE_DISPATCH_DEGRADED':'SOURCE_POLL_TICK_COMPLETE',
-      dispatched:result.dispatched,recovered:result.recovered,issues:failed?1:0};
+    const health=await inspectSourcePollHealth(params.db,now);
+    const issueCount=Number(result.eligible===0)+Number(result.degraded)+Number(health.jobIssue)+Number(health.outboxIssue);
+    const failed=issueCount>0;
+    const reason=result.eligible===0?'NO_REVIEWED_SOURCES':result.degraded?'QUEUE_DISPATCH_DEGRADED':
+      health.jobIssue || health.outboxIssue?'SOURCE_POLL_UNRESOLVED_FAILURES':'SOURCE_POLL_TICK_COMPLETE';
+    const completedAt=new Date().toISOString();
+    const update=params.db.prepare(`UPDATE scheduler_runs SET completed_at=?,sources_scanned=?,jobs_enqueued=?,status=? WHERE id=? AND status='running'`)
+      .bind(completedAt,result.eligible,result.enqueued,failed?'failed':'completed',runId);
+    if(failed) {
+      const audit=params.db.prepare(`INSERT INTO audit_logs(id,actor_type,actor_id,action,resource_type,resource_id,result,metadata_json,created_at)
+        VALUES(?,'system','source_scheduler','scheduler_degraded','scheduler_run',?,'failed',?,?)`)
+        .bind(crypto.randomUUID(),runId,JSON.stringify({reason,jobIssue:health.jobIssue,outboxIssue:health.outboxIssue}),completedAt);
+      await params.db.batch([update,audit]);
+    } else await update.run();
+    return {executed:!failed,reason,dispatched:result.dispatched,recovered:result.recovered,issues:issueCount};
   } catch(error) {
     await params.db.prepare("UPDATE scheduler_runs SET completed_at=?,status='failed' WHERE id=? AND status='running'")
       .bind(new Date().toISOString(),runId).run();

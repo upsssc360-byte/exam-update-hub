@@ -43,6 +43,50 @@ describe('source.poll local D1 and mock HTTP transport',()=>{
     expect(result).toMatchObject({executed:false,reason:'NO_REVIEWED_SOURCES',issues:1});
     expect(await db.prepare('SELECT status FROM scheduler_runs').first()).toEqual({status:'failed'});
   });
+  it('fails a tick and audits when an earlier source job is dead-lettered',async()=>{
+    const old=await enqueueSourceIntelligenceJob(db,{jobType:'source.poll',payload:{sourceId:'agency',targetId:'latest_notices'},idempotencyKey:'old-dead'},now);
+    await db.prepare("UPDATE jobs SET status='processing' WHERE id=?").bind(old.job.id).run();
+    await db.prepare("UPDATE jobs SET status='dead_letter' WHERE id=?").bind(old.job.id).run();
+    const result=await handleScheduledTick({db,queue:{async send(){}},now,reviewedSourcePollingEnabled:true,consumerEnabled:true,deploymentVerified:true});
+    expect(result).toMatchObject({executed:false,reason:'SOURCE_POLL_UNRESOLVED_FAILURES',issues:1});
+    expect(await db.prepare('SELECT status FROM scheduler_runs').first()).toEqual({status:'failed'});
+    const log=await db.prepare("SELECT result,metadata_json FROM audit_logs WHERE action='scheduler_degraded'").first<{result:string;metadata_json:string}>();
+    expect(log?.result).toBe('failed');expect(JSON.parse(log!.metadata_json)).toEqual({reason:'SOURCE_POLL_UNRESOLVED_FAILURES',jobIssue:true,outboxIssue:false});
+    expect((await db.prepare('SELECT status FROM jobs WHERE id=?').bind(old.job.id).first<{status:string}>())?.status).toBe('dead_letter');
+  });
+  it('reports a long-dispatched source job without treating unrelated jobs as source failures',async()=>{
+    const old=new Date(now.getTime()-600_000);
+    const source=await enqueueSourceIntelligenceJob(db,{jobType:'source.poll',payload:{sourceId:'agency',targetId:'latest_notices'},idempotencyKey:'old-dispatched'},old);
+    await dispatchOne(db,{async send(){}},()=>old,undefined,'source.poll');
+    const result=await handleScheduledTick({db,queue:{async send(){}},now,reviewedSourcePollingEnabled:true,consumerEnabled:true,deploymentVerified:true});
+    expect(result).toMatchObject({executed:false,reason:'SOURCE_POLL_UNRESOLVED_FAILURES',issues:1});
+    expect((await db.prepare('SELECT status FROM jobs WHERE id=?').bind(source.job.id).first<{status:string}>())?.status).toBe('pending');
+    const log=await db.prepare("SELECT metadata_json FROM audit_logs WHERE action='scheduler_degraded'").first<{metadata_json:string}>();
+    expect(JSON.parse(log!.metadata_json)).toEqual({reason:'SOURCE_POLL_UNRESOLVED_FAILURES',jobIssue:false,outboxIssue:true});
+  });
+  it('detects a dead-lettered source outbox event without mutating it',async()=>{
+    const old=await enqueueSourceIntelligenceJob(db,{jobType:'source.poll',payload:{sourceId:'agency',targetId:'latest_notices'},idempotencyKey:'old-outbox-dead'},now);
+    await db.prepare("UPDATE outbox_events SET status='dead_letter' WHERE job_id=?").bind(old.job.id).run();
+    const result=await handleScheduledTick({db,queue:{async send(){}},now,reviewedSourcePollingEnabled:true,consumerEnabled:true,deploymentVerified:true});
+    expect(result).toMatchObject({executed:false,reason:'SOURCE_POLL_UNRESOLVED_FAILURES',issues:1});
+    expect((await db.prepare('SELECT status FROM outbox_events WHERE job_id=?').bind(old.job.id).first<{status:string}>())?.status).toBe('dead_letter');
+  });
+  it('detects a stale processing source job without a lease',async()=>{
+    const old=new Date(now.getTime()-600_000);
+    const job=await enqueueSourceIntelligenceJob(db,{jobType:'source.poll',payload:{sourceId:'agency',targetId:'latest_notices'},idempotencyKey:'stuck-processing'},old);
+    await db.prepare("UPDATE jobs SET status='processing',started_at=? WHERE id=?").bind(old.toISOString(),job.job.id).run();
+    await db.prepare("UPDATE outbox_events SET status='dead_letter' WHERE job_id=?").bind(job.job.id).run();
+    const result=await handleScheduledTick({db,queue:{async send(){}},now,reviewedSourcePollingEnabled:true,consumerEnabled:true,deploymentVerified:true});
+    expect(result).toMatchObject({executed:false,reason:'SOURCE_POLL_UNRESOLVED_FAILURES',issues:2});
+    expect((await db.prepare('SELECT status FROM jobs WHERE id=?').bind(job.job.id).first<{status:string}>())?.status).toBe('processing');
+  });
+  it('does not report unrelated dead-lettered jobs as source failures',async()=>{
+    const unrelated=await createJobWithOutbox(db,{jobType:'foundation.noop',payload:{},idempotencyKey:'unrelated-dead'},now);
+    await db.prepare("UPDATE jobs SET status='processing' WHERE id=?").bind(unrelated.job.id).run();
+    await db.prepare("UPDATE jobs SET status='dead_letter' WHERE id=?").bind(unrelated.job.id).run();
+    const result=await handleScheduledTick({db,queue:{async send(){}},now,reviewedSourcePollingEnabled:true,consumerEnabled:true,deploymentVerified:true});
+    expect(result).toMatchObject({executed:true,reason:'SOURCE_POLL_TICK_COMPLETE',issues:0});
+  });
   it('does not schedule while any runtime safety gate is missing',async()=>{
     const result=await handleScheduledTick({db,queue:{async send(){}},now,reviewedSourcePollingEnabled:true,consumerEnabled:true});
     expect(result).toMatchObject({executed:false,reason:'SOURCE_POLL_SAFETY_HOLD'});expect(await count('jobs')).toBe(0);
