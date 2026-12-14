@@ -147,36 +147,41 @@ def sync_notices_to_worker(
     tok = admin_token.strip()
     if not base or not tok or not notices:
         return None
-    payload = {
-        'items': [
-            {
-                'sourceId': n.source_id,
-                'organization': n.organization,
-                'category': n.category,
-                'title': n.title,
-                'sourceUrl': n.source_url,
-                'deadline': n.deadline,
-                'contentHash': n.content_hash,
-                'autoApprove': auto_approve,
-            }
-            for n in notices[:50]
-        ]
-    }
-    req = urllib.request.Request(
-        f'{base}/api/admin/ingest',
-        data=json.dumps(payload).encode('utf-8'),
-        headers={
-            'Authorization': f'Bearer {tok}',
-            'Content-Type': 'application/json',
-            'User-Agent': 'ExamUpdateHubCollector/1.0',
-        },
-        method='POST',
-    )
+    inserted_hashes: set[str] = set()
+    total_dedup = 0
     try:
-        with urllib.request.urlopen(req, timeout=25) as resp:
-            body = json.loads(resp.read().decode('utf-8'))
-        inserted_hashes = {item['contentHash'] for item in body.get('inserted', []) if 'contentHash' in item}
-        print(f'Worker D1 ingest synced: inserted={len(inserted_hashes)}, deduplicated={body.get("deduplicatedCount", 0)}')
+        for offset in range(0, len(notices), 50):
+            batch = notices[offset : offset + 50]
+            payload = {
+                'items': [
+                    {
+                        'sourceId': n.source_id,
+                        'organization': n.organization,
+                        'category': n.category,
+                        'title': n.title,
+                        'sourceUrl': n.source_url,
+                        'deadline': n.deadline,
+                        'contentHash': n.content_hash,
+                        'autoApprove': auto_approve,
+                    }
+                    for n in batch
+                ]
+            }
+            req = urllib.request.Request(
+                f'{base}/api/admin/ingest',
+                data=json.dumps(payload).encode('utf-8'),
+                headers={
+                    'Authorization': f'Bearer {tok}',
+                    'Content-Type': 'application/json',
+                    'User-Agent': 'ExamUpdateHubCollector/1.0',
+                },
+                method='POST',
+            )
+            with urllib.request.urlopen(req, timeout=25) as resp:
+                body = json.loads(resp.read().decode('utf-8'))
+            inserted_hashes.update(item['contentHash'] for item in body.get('inserted', []) if 'contentHash' in item)
+            total_dedup += int(body.get('deduplicatedCount', 0))
+        print(f'Worker D1 ingest synced: inserted={len(inserted_hashes)}, deduplicated={total_dedup}')
         return inserted_hashes
     except (OSError, urllib.error.URLError, http.client.HTTPException, json.JSONDecodeError, ValueError) as exc:
         print(f'WARN: Worker D1 ingest skipped ({type(exc).__name__}); continuing with local dedup.')
@@ -191,7 +196,7 @@ def resolve_worker_url_from_cloudflare(account_id: str, api_token: str, worker_n
         return ''
     req = urllib.request.Request(
         f'https://api.cloudflare.com/client/v4/accounts/{acc}/workers/subdomain',
-        headers={'Authorization': f'Bearer {tok}', 'Content-Type': 'application/json'},
+        headers={'Authorization': f'Bearer {tok}', 'Content-Type': 'application/json', 'User-Agent': 'ExamUpdateHubCollector/1.0'},
     )
     try:
         with urllib.request.urlopen(req, timeout=15) as resp:
@@ -260,6 +265,9 @@ def main() -> int:
         )
         if worker_inserted is not None:
             new_notices = [n for n in combined if n.content_hash in worker_inserted]
+        elif effective_target == 'public' and not seen:
+            print('WARN: Skipping public site dispatch because Worker D1 dedup is unavailable and local state is empty.')
+            new_notices = []
         else:
             new_notices = [n for n in combined if n.content_hash not in seen]
 
@@ -285,21 +293,25 @@ def main() -> int:
         hi_pack = _pad_items(gnews_hi, pib_hi, 6)
         en_pack = _pad_items(gnews_en, pib_en, 4)
         all_items = hi_pack + en_pack
-        sync_notices_to_worker(
+        morning_inserted = sync_notices_to_worker(
             worker_url,
             admin_token,
             _news_items_to_notices(all_items, 'morning_digest', 'official_clarification'),
-            auto_approve=False,
+            auto_approve=(effective_target == 'public'),
         )
         cards = render_morning_digest_pack(hi_pack, en_pack, args.out_dir / 'morning', today)
         print(f'Rendered {len(cards)} morning digest PNG cards in {args.out_dir / "morning"}')
         if effective_target != 'dry-run' and cards:
-            if args.morning_style == 'album':
+            if morning_inserted is None and effective_target == 'public' and not seen:
+                print('WARN: Skipping public morning dispatch because Worker D1 dedup is unavailable and local state is empty.')
+            elif args.morning_style == 'album':
                 caption = format_digest_caption(today, len(hi_pack), len(en_pack))
                 res = send_telegram_media_group(token, target_chat, cards, caption)
                 print(f'Morning digest album sent: ok={res.get("ok")}')
             else:
                 for card_path, item in zip(cards, all_items):
+                    if morning_inserted is not None and item.content_hash not in morning_inserted:
+                        continue
                     if item.content_hash in seen:
                         continue
                     res = send_telegram_photo(token, target_chat, card_path, format_morning_card_caption(item))

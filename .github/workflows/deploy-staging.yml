@@ -366,7 +366,12 @@ jobs:
               console.error("Telegram private monitoring group getChat verification failed.");
               process.exit(1);
             }
-            console.log(`PASS: Private monitoring group reachable (type=${mon.result.type}).`);
+            const monMemberRes = await fetch(
+              `${base}/getChatMember?chat_id=${encodeURIComponent(process.env.TELEGRAM_MONITOR_CHAT_ID.trim())}&user_id=${me.result.id}`
+            );
+            const monMember = await monMemberRes.json();
+            const monStatus = monMember?.result?.status || "unknown";
+            console.log(`PASS: Private monitoring group reachable (type=${mon.result.type}, bot_status=${monStatus}).`);
 
             const chMemberRes = await fetch(
               `${base}/getChatMember?chat_id=${encodeURIComponent(process.env.TELEGRAM_EXAM_CHAT_ID.trim())}&user_id=${me.result.id}`
