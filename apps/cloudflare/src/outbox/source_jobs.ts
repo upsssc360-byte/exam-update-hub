@@ -16,7 +16,8 @@ export type SourceIntelligenceJobType =
   | 'update.verify'
   | 'update.deduplicate'
   | 'update.approve'
-  | 'update.publish_dryrun';
+  | 'update.publish_dryrun'
+  | 'update.publish_live';
 
 const ALLOWED_JOB_TYPES: ReadonlySet<SourceIntelligenceJobType> = new Set([
   'source.discover',
@@ -26,6 +27,7 @@ const ALLOWED_JOB_TYPES: ReadonlySet<SourceIntelligenceJobType> = new Set([
   'update.deduplicate',
   'update.approve',
   'update.publish_dryrun',
+  'update.publish_live',
 ]);
 
 export interface SourceJobRequest {
@@ -43,7 +45,7 @@ export interface SourceJobRequest {
 
 export interface ValidatedSourceJobRequest {
   readonly jobType: SourceIntelligenceJobType;
-  readonly payload: { sourceId: string; targetId?: string; dryRun: true };
+  readonly payload: { sourceId: string; targetId?: string; dryRun: boolean };
   readonly idempotencyKey: string;
   readonly scheduledAt: string | null;
   readonly priority: number;
@@ -67,8 +69,8 @@ export function validateSourceJobRequest(input: unknown): ValidatedSourceJobRequ
   if (input.payload.targetId !== undefined && (typeof input.payload.targetId !== 'string' || !/^[A-Za-z0-9._:-]{1,128}$/.test(input.payload.targetId))) {
     throw new JobValidationError();
   }
-  // Live publishing is disabled in Phase 2B; publish_dryrun must stay dryRun=true.
-  if (input.payload.dryRun === false) {
+  // Live publishing requires explicit update.publish_live jobType; dryrun types forbid dryRun=false.
+  if (input.jobType !== 'update.publish_live' && input.payload.dryRun === false) {
     throw new JobValidationError();
   }
   if (typeof input.idempotencyKey !== 'string' || !/^[A-Za-z0-9._:-]{1,128}$/.test(input.idempotencyKey)) {
@@ -92,7 +94,7 @@ export function validateSourceJobRequest(input: unknown): ValidatedSourceJobRequ
     payload: {
       sourceId: input.payload.sourceId,
       ...(input.payload.targetId ? { targetId: input.payload.targetId } : {}),
-      dryRun: true,
+      dryRun: input.jobType === 'update.publish_live' ? false : true,
     },
     idempotencyKey: input.idempotencyKey,
     scheduledAt,

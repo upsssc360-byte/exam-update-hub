@@ -2,6 +2,7 @@
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import MagicMock, patch
 
 from scripts.collectors.card_renderer import render_morning_digest_pack, render_notice_card
 from scripts.collectors.court_and_news import NewsDigestItem, classify_student_section, is_exam_relevant_news
@@ -11,6 +12,7 @@ from scripts.collectors.run_pipeline import (
     format_digest_caption,
     format_morning_card_caption,
     format_notice_caption,
+    sync_notices_to_worker,
 )
 
 
@@ -87,3 +89,14 @@ class CollectorsAndCardTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             self.assertIsNone(_try_download_official_pdf('https://evil.example.com/notice.pdf', Path(tmp) / 'x.pdf'))
             self.assertIsNone(_try_download_official_pdf('https://upsc.gov.in/page.html', Path(tmp) / 'y.pdf'))
+
+    def test_sync_notices_to_worker_parses_inserted_hashes(self):
+        notice = CollectedNotice('uppsc', 'UPPSC', 'recruitment_announcement', 'Exam 2026', 'https://uppsc.up.nic.in/', None, None, 'h-sync-1')
+        mock_resp = MagicMock()
+        mock_resp.read.return_value = b'{"ok":true,"inserted":[{"id":"u1","contentHash":"h-sync-1"}],"deduplicatedCount":0}'
+        mock_resp.__enter__.return_value = mock_resp
+        with patch('urllib.request.urlopen', return_value=mock_resp) as mock_open:
+            inserted = sync_notices_to_worker('https://staging.example.workers.dev', 'admin-tok', [notice])
+            self.assertEqual(inserted, {'h-sync-1'})
+            req = mock_open.call_args[0][0]
+            self.assertEqual(req.full_url, 'https://staging.example.workers.dev/api/admin/ingest')

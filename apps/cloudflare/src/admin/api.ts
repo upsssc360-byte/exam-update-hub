@@ -7,12 +7,13 @@
 import { getOrchestratorState, retryAgentExecution, runMasterOrchestrationCycle, setOrchestratorLifecycle } from '../agents/master_orchestrator';
 import { ensureAll14AgentsRegistered, listRegisteredAgents, type AgentId } from '../agents/registry';
 import { assessCentralEnvironment } from '../config/environment';
+import { computeContentHash, type ExamUpdateCategory, type ExamUpdateLifecycleState, type ExamUpdateRecord } from '../models/exam_update';
 import type { AtomicDatabase } from '../outbox/create';
 import { enqueueSourceIntelligenceJob, writeSanitizedAuditLog } from '../outbox/source_jobs';
 import type { DbStatement } from '../repositories/jobs';
 import { handleScheduledTick } from '../scheduler/orchestrator';
-import { ALL_SOURCE_SECTIONS, type SectionMapping, type SourceProfile, type SourceSectionKey } from '../sources/registry';
-import { DEFAULT_EXAM_ALERT_CHANNEL } from '../telegram/publisher';
+import { ALL_SOURCE_SECTIONS, isOfficialDomainUrl, type SectionMapping, type SourceProfile, type SourceSectionKey } from '../sources/registry';
+import { createHttpTelegramTransport, DEFAULT_EXAM_ALERT_CHANNEL, publishUpdateToTelegram } from '../telegram/publisher';
 
 export interface WorkerRuntimeEnv extends Record<string, unknown> {
   DB?: AtomicDatabase;
@@ -72,6 +73,18 @@ function checkCsrfOrigin(request: Request, env: WorkerRuntimeEnv): boolean {
   const allowed = typeof env.ALLOWED_ADMIN_ORIGIN === 'string' && env.ALLOWED_ADMIN_ORIGIN.trim()
     ? env.ALLOWED_ADMIN_ORIGIN.trim() : reqOrigin;
   return origin === reqOrigin || origin === allowed;
+}
+
+function normalizeIsoTimestamp(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const s = raw.trim();
+  if (!s) return null;
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/.test(s)) return s;
+  const isoDate = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (isoDate) return `${isoDate[1]}-${isoDate[2]}-${isoDate[3]}T00:00:00.000Z`;
+  const dmy = s.match(/^(\d{2})[./-](\d{2})[./-](\d{4})$/);
+  if (dmy) return `${dmy[3]}-${dmy[2]}-${dmy[1]}T00:00:00.000Z`;
+  return null;
 }
 
 async function listQuery<T>(db: AtomicDatabase, sql: string, ...binds: (string | number | null)[]): Promise<T[]> {
@@ -266,11 +279,211 @@ export async function handleAdminRequest(
     const modeMap = { start: 'RUNNING', pause: 'PAUSED', resume: 'RUNNING' } as const;
     const next = modeMap[orchAction[1] as keyof typeof modeMap];
     const monitorChatId = typeof env.TELEGRAM_MONITOR_CHAT_ID === 'string' ? env.TELEGRAM_MONITOR_CHAT_ID : null;
-    const updated = await setOrchestratorLifecycle(db, next, now, { monitorChatId, dryRun: true });
+    const botToken = typeof env.TELEGRAM_EXAM_ALERT_BOT_TOKEN === 'string' ? env.TELEGRAM_EXAM_ALERT_BOT_TOKEN.trim() : '';
+    let reqOpts: { liveMonitoring?: boolean } = {};
+    try {
+      const txt = await request.text();
+      if (txt.trim()) reqOpts = JSON.parse(txt) as { liveMonitoring?: boolean };
+    } catch { /* ignore empty/non-json body */ }
+    const canLiveMonitor = reqOpts.liveMonitoring === true && Boolean(botToken) && Boolean(monitorChatId);
+    const updated = await setOrchestratorLifecycle(db, next, now, {
+      monitorChatId,
+      dryRun: !canLiveMonitor,
+      telegramTransport: canLiveMonitor ? createHttpTelegramTransport(botToken) : undefined,
+    });
     await writeSanitizedAuditLog(db, {
       actorType: 'admin', actorId, action: `orchestrator_${orchAction[1]}`, resourceType: 'orchestrator', resourceId: 'singleton', result: 'success', now,
     });
     return Response.json({ ok: true, orchestratorState: updated });
+  }
+
+  // 7. Live collector ingestion endpoint -> persists discovered notices/news into D1 with deduplication
+  if (request.method === 'POST' && path === '/api/admin/ingest') {
+    let payload: { items?: unknown[] } = {};
+    try { payload = await request.json() as { items?: unknown[] }; } catch { return Response.json({ error: 'INVALID_JSON' }, { status: 400 }); }
+    const items = Array.isArray(payload.items) ? payload.items.slice(0, 50) : [];
+    const inserted: Array<{ id: string; contentHash: string }> = [];
+    let deduplicatedCount = 0;
+
+    for (const rawItem of items) {
+      if (!rawItem || typeof rawItem !== 'object') continue;
+      const item = rawItem as Record<string, unknown>;
+      const sourceId = typeof item.sourceId === 'string' ? item.sourceId.trim().toLowerCase().replace(/[^a-z0-9_]/g, '_') : '';
+      const organization = typeof item.organization === 'string' ? item.organization.trim().slice(0, 120) : '';
+      const title = typeof item.title === 'string' ? item.title.trim().slice(0, 300) : '';
+      const sourceUrl = typeof item.sourceUrl === 'string' ? item.sourceUrl.trim() : '';
+      const category = (typeof item.category === 'string' && item.category.trim() ? item.category.trim() : 'recruitment_announcement') as ExamUpdateCategory;
+      const rawHash = typeof item.contentHash === 'string' ? item.contentHash.trim() : '';
+      if (!sourceId || !organization || !title || !rawHash || !sourceUrl) continue;
+
+      let parsedHost = '';
+      try { parsedHost = new URL(sourceUrl).hostname; } catch { continue; }
+      if (!isOfficialDomainUrl(sourceUrl, parsedHost)) continue;
+
+      const docUrl = typeof item.documentUrl === 'string' && item.documentUrl.trim() ? item.documentUrl.trim() : null;
+      if (docUrl) {
+        try {
+          if (!isOfficialDomainUrl(docUrl, new URL(docUrl).hostname)) continue;
+        } catch { continue; }
+      }
+
+      const pubAt = normalizeIsoTimestamp(item.officialPublishedAt);
+      const deadline = normalizeIsoTimestamp(item.deadline);
+      const contentHash = /^[a-f0-9]{64}$/i.test(rawHash)
+        ? rawHash.toLowerCase()
+        : await computeContentHash({
+            sourceId,
+            title,
+            officialSourceUrl: sourceUrl,
+            documentUrl: docUrl,
+            officialPublishedAt: pubAt,
+            rawBody: rawHash,
+          });
+      const dedupKey = `${sourceId}|${contentHash}`;
+      const existing = await db.prepare('SELECT id FROM exam_updates WHERE content_hash = ? OR deduplication_key = ? LIMIT 1')
+        .bind(contentHash, dedupKey)
+        .first<{ id: string }>();
+      if (existing) {
+        deduplicatedCount++;
+        continue;
+      }
+
+      const rawJurisdiction = typeof item.jurisdiction === 'string' ? item.jurisdiction.trim() : '';
+      const jurisdiction = ['central', 'uttar_pradesh', 'bihar', 'other_state'].includes(rawJurisdiction)
+        ? rawJurisdiction : 'central';
+      await db.prepare(
+        `INSERT INTO source_profiles (id, organization, jurisdiction, official_domain, verification_status, last_verified_at, enabled, created_at, updated_at)
+         VALUES (?, ?, ?, ?, 'PARTIAL', ?, 0, ?, ?) ON CONFLICT(id) DO NOTHING`
+      ).bind(sourceId, organization, jurisdiction, parsedHost, timeIso, timeIso, timeIso).run();
+
+      const updateId = crypto.randomUUID();
+      const autoApprove = item.autoApprove === true;
+      const status: ExamUpdateLifecycleState = autoApprove ? 'VERIFIED' : 'VERIFICATION_PENDING';
+      const approvedBy = autoApprove ? actorId : null;
+      const approvedAt = autoApprove ? timeIso : null;
+
+      await db.batch([
+        db.prepare(
+          `INSERT INTO exam_updates
+           (id, source_id, organization, exam_name, category, title, official_source_url, document_url, official_published_at, first_detected_at, last_checked_at, application_deadline, verification_status, confidence_score, content_hash, deduplication_key, source_adapter_id, approved_by, approved_at, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0.85, ?, ?, 'live_collector_v1', ?, ?, ?, ?)`
+        ).bind(updateId, sourceId, organization, title.slice(0, 140), category, title, sourceUrl, docUrl, pubAt, timeIso, timeIso, deadline, status, contentHash, dedupKey, approvedBy, approvedAt, timeIso, timeIso),
+        db.prepare(
+          `INSERT INTO approvals (id, resource_type, resource_id, approval_status, approved_by, created_at, reviewed_at)
+           VALUES (?, 'exam_update', ?, ?, ?, ?, ?)`
+        ).bind(crypto.randomUUID(), updateId, autoApprove ? 'approved' : 'pending', approvedBy, timeIso, approvedAt),
+      ]);
+
+      if (typeof item.hindiSummary === 'string' && item.hindiSummary.trim()) {
+        await db.prepare(
+          `INSERT INTO ai_verification_assessments (id, exam_update_id, provider, hindi_summary, confidence_score, requires_manual_review, created_at)
+           VALUES (?, ?, 'deterministic', ?, 0.85, ?, ?)`
+        ).bind(crypto.randomUUID(), updateId, item.hindiSummary.trim().slice(0, 1800), autoApprove ? 0 : 1, timeIso).run();
+      }
+      inserted.push({ id: updateId, contentHash });
+    }
+
+    await writeSanitizedAuditLog(db, {
+      actorType: 'admin', actorId, action: 'collector_ingest', resourceType: 'exam_updates', resourceId: `${inserted.length}_inserted`, result: 'success', now,
+    });
+    return Response.json({ ok: true, totalReceived: items.length, inserted, deduplicatedCount });
+  }
+
+  // 8. Publish a verified/approved update to Telegram (@examupdatehub1 or private monitor group)
+  const publishMatch = path.match(/^\/api\/admin\/updates\/([A-Za-z0-9_-]+)\/publish$/);
+  if (request.method === 'POST' && publishMatch) {
+    const [, updateId] = publishMatch;
+    let body: { target?: 'public' | 'monitor'; dryRun?: boolean } = {};
+    try {
+      const raw = await request.text();
+      if (raw.trim()) body = JSON.parse(raw) as { target?: 'public' | 'monitor'; dryRun?: boolean };
+    } catch { return Response.json({ error: 'INVALID_JSON' }, { status: 400 }); }
+
+    const row = await db.prepare(
+      `SELECT id, source_id, organization, exam_name, category, title, official_source_url, document_url, official_published_at,
+              first_detected_at, last_checked_at, application_deadline, verification_status, confidence_score, content_hash,
+              deduplication_key, source_adapter_id, approved_by, approved_at
+       FROM exam_updates WHERE id = ?`
+    ).bind(updateId).first<{
+      id: string; source_id: string; organization: string; exam_name: string; category: ExamUpdateCategory; title: string;
+      official_source_url: string; document_url: string | null; official_published_at: string | null;
+      first_detected_at: string; last_checked_at: string; application_deadline: string | null;
+      verification_status: ExamUpdateLifecycleState; confidence_score: number; content_hash: string;
+      deduplication_key: string; source_adapter_id: string; approved_by: string | null; approved_at: string | null;
+    }>();
+    if (!row) return Response.json({ error: 'UPDATE_NOT_FOUND' }, { status: 404 });
+
+    const aiRow = await db.prepare('SELECT hindi_summary FROM ai_verification_assessments WHERE exam_update_id = ? LIMIT 1')
+      .bind(updateId)
+      .first<{ hindi_summary: string | null }>();
+
+    const target = body.target === 'monitor' ? 'monitor' : 'public';
+    const dryRun = body.dryRun !== false;
+    const chatId = target === 'monitor'
+      ? (typeof env.TELEGRAM_MONITOR_CHAT_ID === 'string' ? env.TELEGRAM_MONITOR_CHAT_ID.trim() : '')
+      : (typeof env.TELEGRAM_EXAM_CHAT_ID === 'string' && env.TELEGRAM_EXAM_CHAT_ID.trim() ? env.TELEGRAM_EXAM_CHAT_ID.trim() : DEFAULT_EXAM_ALERT_CHANNEL);
+
+    if (!chatId) return Response.json({ error: 'TARGET_CHAT_ID_NOT_CONFIGURED' }, { status: 400 });
+    const botToken = typeof env.TELEGRAM_EXAM_ALERT_BOT_TOKEN === 'string' ? env.TELEGRAM_EXAM_ALERT_BOT_TOKEN.trim() : '';
+    if (!dryRun && !botToken) return Response.json({ error: 'TELEGRAM_BOT_TOKEN_NOT_CONFIGURED' }, { status: 503 });
+
+    const record: ExamUpdateRecord = {
+      id: row.id,
+      sourceId: row.source_id,
+      organization: row.organization,
+      examName: row.exam_name,
+      category: row.category,
+      title: row.title,
+      officialSourceUrl: row.official_source_url,
+      officialPublishedAt: row.official_published_at,
+      firstDetectedAt: row.first_detected_at,
+      lastCheckedAt: row.last_checked_at,
+      lastModifiedAt: null,
+      applicationDeadline: row.application_deadline,
+      documentUrl: row.document_url,
+      verificationStatus: row.verification_status,
+      confidence: { score: row.confidence_score, basis: 'official_html', evidenceNotes: 'Persisted D1 update' },
+      contentHash: row.content_hash,
+      deduplicationKey: row.deduplication_key,
+      sourceAdapterId: row.source_adapter_id,
+      auditMetadata: {
+        createdBy: 'admin_ingest',
+        approvedBy: row.approved_by,
+        approvedAt: row.approved_at,
+        conflictFlags: [],
+        version: 1,
+        supersedesId: null,
+        supersededById: null,
+      },
+    };
+
+    const jobRes = await enqueueSourceIntelligenceJob(db, {
+      jobType: dryRun ? 'update.publish_dryrun' : 'update.publish_live',
+      payload: { sourceId: row.source_id, targetId: row.id, dryRun },
+      idempotencyKey: `pub:${row.id}:${target}:${dryRun ? 'dry' : 'live'}:${timeIso.slice(0, 16).replace(/:/g, '-')}`,
+    }, now);
+
+    const outcome = await publishUpdateToTelegram({
+      db,
+      jobId: jobRes.job.id,
+      templateInput: { record, hindiSummary: aiRow?.hindi_summary ?? null },
+      chatId,
+      dryRun,
+      now,
+      transport: dryRun ? undefined : createHttpTelegramTransport(botToken),
+      knownSecrets: botToken ? [botToken] : [],
+    });
+
+    if (outcome.status === 'delivered' && target === 'public') {
+      await db.prepare("UPDATE exam_updates SET verification_status = 'PUBLISHED', updated_at = ? WHERE id = ?")
+        .bind(timeIso, updateId)
+        .run();
+    }
+
+    await writeSanitizedAuditLog(db, {
+      actorType: 'admin', actorId, action: `update_publish_${target}_${dryRun ? 'dry' : 'live'}`, resourceType: 'exam_update', resourceId: updateId, result: outcome.status, now,
+    });
+    return Response.json({ ok: outcome.status === 'delivered' || outcome.status === 'dry_run_ok', outcome });
   }
 
   if (request.method === 'POST' && path === '/api/admin/orchestrator/synthetic-cycle') {

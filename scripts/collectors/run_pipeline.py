@@ -113,11 +113,77 @@ def _pad_items(primary: list[NewsDigestItem], fallback: list[NewsDigestItem], ta
     return out[:target]
 
 
+def _news_items_to_notices(items: list[NewsDigestItem], source_prefix: str, category: str) -> list[CollectedNotice]:
+    """Convert court or SPA search discoveries into unified CollectedNotice records."""
+    out: list[CollectedNotice] = []
+    for item in items:
+        out.append(CollectedNotice(
+            source_id=source_prefix,
+            organization=item.source_name[:40],
+            category=category,
+            title=item.headline,
+            source_url=item.source_url,
+            deadline=None,
+            advt_no=None,
+            content_hash=item.content_hash,
+        ))
+    return out
+
+
+def sync_notices_to_worker(
+    worker_url: str,
+    admin_token: str,
+    notices: list[CollectedNotice],
+    *,
+    auto_approve: bool = False,
+) -> set[str] | None:
+    """Persist collected notices into Cloudflare Worker D1 (/api/admin/ingest) with dedup."""
+    base = worker_url.strip().rstrip('/')
+    tok = admin_token.strip()
+    if not base or not tok or not notices:
+        return None
+    payload = {
+        'items': [
+            {
+                'sourceId': n.source_id,
+                'organization': n.organization,
+                'category': n.category,
+                'title': n.title,
+                'sourceUrl': n.source_url,
+                'deadline': n.deadline,
+                'contentHash': n.content_hash,
+                'autoApprove': auto_approve,
+            }
+            for n in notices[:50]
+        ]
+    }
+    req = urllib.request.Request(
+        f'{base}/api/admin/ingest',
+        data=json.dumps(payload).encode('utf-8'),
+        headers={
+            'Authorization': f'Bearer {tok}',
+            'Content-Type': 'application/json',
+            'User-Agent': 'ExamUpdateHubCollector/1.0',
+        },
+        method='POST',
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=25) as resp:
+            body = json.loads(resp.read().decode('utf-8'))
+        inserted_hashes = {item['contentHash'] for item in body.get('inserted', []) if 'contentHash' in item}
+        print(f'Worker D1 ingest synced: inserted={len(inserted_hashes)}, deduplicated={body.get("deduplicatedCount", 0)}')
+        return inserted_hashes
+    except Exception as exc:
+        print(f'WARN: Worker D1 ingest skipped ({type(exc).__name__}); continuing with local dedup.')
+        return None
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description='Exam Update Hub Live Collector & Digest Runner')
     parser.add_argument('--mode', choices=['sites', 'morning', 'all'], default='all')
     parser.add_argument('--morning-style', choices=['burst', 'album'], default='burst')
     parser.add_argument('--target', choices=['dry-run', 'admin', 'monitor', 'public'], default='dry-run')
+    parser.add_argument('--worker-url', default=os.environ.get('STAGING_WORKER_URL', ''))
     parser.add_argument('--state-file', type=Path, default=Path('data/collector_state.json'))
     parser.add_argument('--out-dir', type=Path, default=Path('data/generated_cards'))
     args = parser.parse_args()
@@ -125,6 +191,7 @@ def main() -> int:
     today = datetime.now(UTC).strftime('%Y-%m-%d')
     seen = load_seen_hashes(args.state_file)
     token = os.environ.get('TELEGRAM_EXAM_ALERT_BOT_TOKEN', '').strip()
+    admin_token = os.environ.get('ADMIN_API_TOKEN', '').strip()
 
     chat_map = {
         'admin': os.environ.get('TELEGRAM_ADMIN_CHAT_ID', '').strip(),
@@ -138,10 +205,22 @@ def main() -> int:
 
     if args.mode in {'sites', 'all'}:
         notices, site_errors = collect_official_portals()
-        court_items = fetch_serper_court_and_exam_updates(limit=4)
-        spa_items = fetch_spa_portal_updates_via_serper(limit=4)
-        new_notices = [n for n in notices if n.content_hash not in seen]
-        print(f'Collected {len(notices)} notices ({len(new_notices)} unseen), errors={site_errors}, court={len(court_items)}, spa={len(spa_items)}')
+        court_items = _news_items_to_notices(fetch_serper_court_and_exam_updates(limit=4), 'court_cases', 'official_clarification')
+        spa_items = _news_items_to_notices(fetch_spa_portal_updates_via_serper(limit=4), 'ssc_sbi_index', 'recruitment_announcement')
+        combined = notices + court_items + spa_items
+
+        worker_inserted = sync_notices_to_worker(
+            args.worker_url,
+            admin_token,
+            combined,
+            auto_approve=(args.target == 'public'),
+        )
+        if worker_inserted is not None:
+            new_notices = [n for n in combined if n.content_hash in worker_inserted]
+        else:
+            new_notices = [n for n in combined if n.content_hash not in seen]
+
+        print(f'Collected {len(combined)} items ({len(new_notices)} unseen), errors={site_errors}, court={len(court_items)}, spa={len(spa_items)}')
         for idx, notice in enumerate(new_notices[:8], start=1):
             caption = format_notice_caption(notice)
             pdf_path = _try_download_official_pdf(notice.source_url, args.out_dir / f'notice_{idx:02d}.pdf')
@@ -162,6 +241,13 @@ def main() -> int:
         gnews_en = fetch_gnews_student_items(lang='en', limit=6)
         hi_pack = _pad_items(gnews_hi, pib_hi, 6)
         en_pack = _pad_items(gnews_en, pib_en, 4)
+        all_items = hi_pack + en_pack
+        sync_notices_to_worker(
+            args.worker_url,
+            admin_token,
+            _news_items_to_notices(all_items, 'morning_digest', 'official_clarification'),
+            auto_approve=False,
+        )
         cards = render_morning_digest_pack(hi_pack, en_pack, args.out_dir / 'morning', today)
         print(f'Rendered {len(cards)} morning digest PNG cards in {args.out_dir / "morning"}')
         if args.target != 'dry-run' and cards:
@@ -170,7 +256,6 @@ def main() -> int:
                 res = send_telegram_media_group(token, target_chat, cards, caption)
                 print(f'Morning digest album sent: ok={res.get("ok")}')
             else:
-                all_items = hi_pack + en_pack
                 for card_path, item in zip(cards, all_items):
                     if item.content_hash in seen:
                         continue

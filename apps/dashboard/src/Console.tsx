@@ -177,6 +177,7 @@ export function OperationsConsole() {
   const [apiBase, setApiBase] = useState<string>('');
   const [adminToken, setAdminToken] = useState<string>('');
   const [mode, setMode] = useState<'unauthenticated' | 'connected' | 'offline_fixture'>('unauthenticated');
+  const [dryRunPublish, setDryRunPublish] = useState<boolean>(true);
   const [loading, setLoading] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [agents, setAgents] = useState<AgentItem[]>([]);
@@ -468,31 +469,40 @@ export function OperationsConsole() {
               )}
 
               {(tab === 'discovered' || tab === 'pending_approval' || tab === 'published') && (
-                <div className="table-wrap">
-                  <table className="console-table">
-                    <thead><tr><th>ID</th><th>Institution</th><th>Category</th><th>Title</th><th>Status</th><th>Detected</th><th>Actions</th></tr></thead>
-                    <tbody>
-                      {updates.filter(u => tab === 'discovered' ? true : tab === 'pending_approval' ? u.verification_status === 'VERIFICATION_PENDING' : u.verification_status === 'PUBLISHED').length === 0 ? (
-                        <tr><td colSpan={7}>No exam updates in this state.</td></tr>
-                      ) : updates
-                        .filter(u => tab === 'discovered' ? true : tab === 'pending_approval' ? u.verification_status === 'VERIFICATION_PENDING' : u.verification_status === 'PUBLISHED')
-                        .map(u => (
-                          <tr key={u.id}>
-                            <td><code>{u.id}</code></td>
-                            <td>{u.organization}</td>
-                            <td>{u.category}</td>
-                            <td><a href={u.official_source_url} target="_blank" rel="noreferrer">{u.title}</a></td>
-                            <td><span className="pill">{u.verification_status}</span></td>
-                            <td>{u.first_detected_at}</td>
-                            <td className="row-actions">
-                              <button type="button" onClick={() => triggerAction(`/api/admin/updates/${u.id}/approve`)} title="Approve"><CheckCircle2 size={14} /></button>
-                              <button type="button" onClick={() => triggerAction(`/api/admin/updates/${u.id}/reject`)} title="Reject"><AlertTriangle size={14} /></button>
-                              <button type="button" onClick={() => handleEditSummary(u.id)} title="Edit Summary"><Edit3 size={14} /></button>
-                            </td>
-                          </tr>
-                        ))}
-                    </tbody>
-                  </table>
+                <div>
+                  <div style={{ marginBottom: '12px', display: 'flex', alignItems: 'center', gap: '12px' }}>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '13px' }}>
+                      <input type="checkbox" checked={dryRunPublish} onChange={e => setDryRunPublish(e.target.checked)} />
+                      Dry-Run Telegram Mode (uncheck for live delivery after approval)
+                    </label>
+                  </div>
+                  <div className="table-wrap">
+                    <table className="console-table">
+                      <thead><tr><th>ID</th><th>Institution</th><th>Category</th><th>Title</th><th>Status</th><th>Detected</th><th>Actions</th></tr></thead>
+                      <tbody>
+                        {updates.filter(u => tab === 'discovered' ? true : tab === 'pending_approval' ? u.verification_status === 'VERIFICATION_PENDING' : u.verification_status === 'PUBLISHED').length === 0 ? (
+                          <tr><td colSpan={7}>No exam updates in this state.</td></tr>
+                        ) : updates
+                          .filter(u => tab === 'discovered' ? true : tab === 'pending_approval' ? u.verification_status === 'VERIFICATION_PENDING' : u.verification_status === 'PUBLISHED')
+                          .map(u => (
+                            <tr key={u.id}>
+                              <td><code>{u.id}</code></td>
+                              <td>{u.organization}</td>
+                              <td>{u.category}</td>
+                              <td><a href={u.official_source_url} target="_blank" rel="noreferrer">{u.title}</a></td>
+                              <td><span className="pill">{u.verification_status}</span></td>
+                              <td>{u.first_detected_at}</td>
+                              <td className="row-actions">
+                                <button type="button" onClick={() => triggerAction(`/api/admin/updates/${u.id}/approve`)} title="Approve"><CheckCircle2 size={14} /></button>
+                                <button type="button" onClick={() => triggerAction(`/api/admin/updates/${u.id}/reject`)} title="Reject"><AlertTriangle size={14} /></button>
+                                <button type="button" onClick={() => handleEditSummary(u.id)} title="Edit Summary"><Edit3 size={14} /></button>
+                                <button type="button" onClick={() => triggerAction(`/api/admin/updates/${u.id}/publish`, { target: 'public', dryRun: dryRunPublish })} title={dryRunPublish ? 'Publish Dry-Run' : 'Publish Live to @examupdatehub1'}><Send size={14} /></button>
+                              </td>
+                            </tr>
+                          ))}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
               )}
 

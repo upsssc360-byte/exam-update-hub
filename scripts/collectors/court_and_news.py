@@ -38,7 +38,7 @@ class NewsDigestItem:
 
 def _hash_item(source_name: str, headline: str) -> str:
     raw = re.sub(r'\s+', ' ', f'{source_name.lower()}|{headline.lower().strip()}')
-    return hashlib.sha256(raw.encode('utf-8')).hexdigest()[:24]
+    return hashlib.sha256(raw.encode('utf-8')).hexdigest()
 
 
 def classify_student_section(text: str) -> str:

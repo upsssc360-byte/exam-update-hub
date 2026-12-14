@@ -37,7 +37,7 @@ class CollectedNotice:
 
 def _make_hash(source_id: str, title: str, source_url: str) -> str:
     norm = re.sub(r'\s+', ' ', f'{source_id}|{title.lower().strip()}|{source_url.strip()}')
-    return hashlib.sha256(norm.encode('utf-8')).hexdigest()[:24]
+    return hashlib.sha256(norm.encode('utf-8')).hexdigest()
 
 
 def _ssl_context(legacy_tls: bool = False) -> ssl.SSLContext:

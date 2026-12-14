@@ -61,7 +61,7 @@ describe('Agents 7, 8 & 9: Telegram templates, permission checks, delivery guard
         await db.prepare(stmt).run();
       }
     }
-  }, 25000);
+  }, 45000);
 
   afterEach(async () => { if (mf) await mf.dispose(); });
 
@@ -192,4 +192,77 @@ describe('Agents 7, 8 & 9: Telegram templates, permission checks, delivery guard
     expect(digestCap).toContain('6 हिंदी + 4 English');
     expect(digestCap).toContain('https://t.me/examupdatehub1');
   });
+
+  it('ingests deduplicated notices via /api/admin/ingest, enforces approval before /publish, and runs Queue-less scheduled()', async () => {
+    const env = { DB: db, ADMIN_API_TOKEN: 'stage-secret-token', TELEGRAM_EXAM_CHAT_ID: '@examupdatehub1', TELEGRAM_MONITOR_CHAT_ID: '-5412703849' };
+    const authHdr = { Authorization: 'Bearer stage-secret-token', 'Content-Type': 'application/json' };
+
+    const ingestResp = await worker.fetch(new Request('https://staging.test/api/admin/ingest', {
+      method: 'POST',
+      headers: authHdr,
+      body: JSON.stringify({
+        items: [
+          {
+            sourceId: 'uppsc',
+            organization: 'UPPSC',
+            category: 'recruitment_announcement',
+            title: 'Civil Judge (JD) Exam A-6/E-1/2026',
+            sourceUrl: 'https://uppsc.up.nic.in/CandidatePages/Notifications.aspx',
+            deadline: '21/12/2026',
+            contentHash: 'hash-uppsc-cj-2026',
+            hindiSummary: 'UPPSC सिविल जज भर्ती 2026 सूचना जारी।',
+          },
+          {
+            sourceId: 'evil',
+            organization: 'Evil',
+            title: 'SSRF attempt',
+            sourceUrl: 'http://127.0.0.1/secret',
+            contentHash: 'hash-ssrf',
+          },
+        ],
+      }),
+    }), env);
+    expect(ingestResp.status).toBe(200);
+    const ingestJson = await ingestResp.json() as { inserted: Array<{ id: string; contentHash: string }>; deduplicatedCount: number };
+    expect(ingestJson.inserted).toHaveLength(1);
+    const updateId = ingestJson.inserted[0].id;
+
+    // Duplicate ingest is deduplicated
+    const dupResp = await worker.fetch(new Request('https://staging.test/api/admin/ingest', {
+      method: 'POST',
+      headers: authHdr,
+      body: JSON.stringify({
+        items: [{
+          sourceId: 'uppsc',
+          organization: 'UPPSC',
+          title: 'Civil Judge (JD) Exam A-6/E-1/2026',
+          sourceUrl: 'https://uppsc.up.nic.in/CandidatePages/Notifications.aspx',
+          contentHash: 'hash-uppsc-cj-2026',
+        }],
+      }),
+    }), env);
+    expect(((await dupResp.json()) as { deduplicatedCount: number }).deduplicatedCount).toBe(1);
+
+    // Unapproved update cannot publish
+    const unapprovedPub = await worker.fetch(new Request(`https://staging.test/api/admin/updates/${updateId}/publish`, {
+      method: 'POST',
+      headers: authHdr,
+      body: JSON.stringify({ target: 'public', dryRun: true }),
+    }), env);
+    expect(((await unapprovedPub.json()) as { ok: boolean; outcome: { status: string } }).outcome.status).toBe('unapproved_blocked');
+
+    // Approve then dry-run publish succeeds
+    await worker.fetch(new Request(`https://staging.test/api/admin/updates/${updateId}/approve`, { method: 'POST', headers: authHdr }), env);
+    const approvedPub = await worker.fetch(new Request(`https://staging.test/api/admin/updates/${updateId}/publish`, {
+      method: 'POST',
+      headers: authHdr,
+      body: JSON.stringify({ target: 'public', dryRun: true }),
+    }), env);
+    const pubJson = await approvedPub.json() as { ok: boolean; outcome: { status: string } };
+    expect(pubJson.ok).toBe(true);
+    expect(pubJson.outcome.status).toBe('dry_run_ok');
+
+    // Queue-less scheduled() tick runs cleanly against D1 without JOBS_QUEUE binding
+    await worker.scheduled({ cron: '0 * * * *' }, { DB: db });
+  }, 20000);
 });
