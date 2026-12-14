@@ -23,10 +23,10 @@ on:
           - monitor
           - public
   schedule:
-    # 06:30 IST daily morning student news digest (01:00 UTC)
-    - cron: '0 1 * * *'
-    # Every 15 minutes Tier-1 official exam websites + court/PIB checks
-    - cron: '*/15 * * * *'
+    # 08:30 IST daily morning student news burst (03:00 UTC)
+    - cron: '0 3 * * *'
+    # Every 10 minutes All-India official exam websites + court/PIB checks
+    - cron: '*/10 * * * *'
 
 permissions:
   contents: read
@@ -71,7 +71,7 @@ jobs:
           VAR_PUBLIC_ENABLE: ${{ vars.PUBLISH_PUBLIC_CHANNEL }}
         run: |
           MODE="${INPUT_MODE:-sites}"
-          if [ "${SCHEDULE_CRON}" = "0 1 * * *" ]; then
+          if [ "${SCHEDULE_CRON}" = "0 3 * * *" ]; then
             MODE="morning"
           fi
           TARGET="${INPUT_TARGET:-dry-run}"
@@ -82,4 +82,4 @@ jobs:
               TARGET="monitor"
             fi
           fi
-          python -m scripts.collectors.run_pipeline --mode "${MODE}" --target "${TARGET}"
+          python -m scripts.collectors.run_pipeline --mode "${MODE}" --morning-style burst --target "${TARGET}"

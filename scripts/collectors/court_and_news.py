@@ -156,3 +156,42 @@ def fetch_serper_court_and_exam_updates(api_key: str | None = None, limit: int =
             content_hash=_hash_item(src, title),
         ))
     return out
+
+
+def fetch_spa_portal_updates_via_serper(api_key: str | None = None, limit: int = 5) -> list[NewsDigestItem]:
+    """Fallback index check for JS-SPA exam portals (ssc.gov.in, sbi.bank.in) via Serper."""
+    key = (api_key or os.environ.get('SERPER_API_KEY') or '').strip()
+    if not key:
+        return []
+    payload = json.dumps({
+        'q': '(site:ssc.gov.in OR site:sbi.bank.in/web/careers) (notice OR result OR admit OR recruitment)',
+        'gl': 'in',
+        'num': limit,
+        'tbs': 'qdr:w',
+    }).encode('utf-8')
+    req = urllib.request.Request(
+        'https://google.serper.dev/search',
+        data=payload,
+        headers={'X-API-KEY': key, 'Content-Type': 'application/json', 'User-Agent': USER_AGENT},
+        method='POST',
+    )
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        data = json.loads(resp.read().decode('utf-8'))
+    out: list[NewsDigestItem] = []
+    for item in data.get('organic', []):
+        title = (item.get('title') or '').strip()
+        snippet = (item.get('snippet') or title).strip()
+        link = (item.get('link') or '').strip()
+        if not title or not link:
+            continue
+        out.append(NewsDigestItem(
+            section='CENTRAL EXAMS (SSC/SBI)',
+            language='en',
+            headline=title[:180],
+            summary=snippet[:260],
+            source_name='Official Portal Index',
+            source_url=link,
+            published_at='',
+            content_hash=_hash_item('SPA_INDEX', title),
+        ))
+    return out

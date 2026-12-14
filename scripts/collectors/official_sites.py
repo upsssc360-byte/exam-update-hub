@@ -127,12 +127,27 @@ def parse_anchor_notices(
 
 
 LIVE_PORTAL_SPECS = [
+    # Uttar Pradesh
     ('uppsc', 'UPPSC', 'https://uppsc.up.nic.in/CandidatePages/Notifications.aspx', True, 'uppsc_table'),
-    ('ibps', 'IBPS', 'https://www.ibps.in/', False, 'anchors'),
     ('upsssc', 'UPSSSC', 'https://upsssc.gov.in/Default.aspx', True, 'anchors'),
     ('upprpb', 'UPPRPB (UP Police)', 'https://uppbpb.gov.in/Home/Notice', False, 'anchors'),
+    # Central & National
     ('upsc', 'UPSC', 'https://www.upsc.gov.in/active-examinations/', False, 'anchors'),
+    ('upsc_advt', 'UPSC Advt', 'https://www.upsc.gov.in/advertisements/', False, 'anchors'),
+    ('ibps', 'IBPS', 'https://www.ibps.in/', False, 'anchors'),
+    ('rrb', 'RRB (Indian Railways)', 'https://indianrailways.gov.in/whatsnew/whatsnewviewmore', False, 'anchors'),
+    ('nta', 'NTA', 'https://nta.ac.in/', False, 'anchors'),
+    ('epfo', 'EPFO', 'https://www.epfo.gov.in/recruitments/', False, 'anchors'),
+    ('esic', 'ESIC', 'https://esic.gov.in/recruitments', False, 'anchors'),
+    ('india_post', 'India Post', 'https://www.indiapost.gov.in/vacancies', False, 'anchors'),
+    ('fci', 'FCI', 'https://fci.gov.in/whatsnewdetails', False, 'anchors'),
+    ('asrb', 'ASRB', 'https://asrb.gov.in/vacancy', False, 'anchors'),
+    # Bihar
     ('bpsc', 'BPSC', 'https://bpsc.bihar.gov.in/', False, 'anchors'),
+    ('bpssc', 'BPSSC', 'https://bpssc.bihar.gov.in/Notices.htm', False, 'anchors'),
+    ('csbc', 'CSBC', 'https://csbc.bihar.gov.in/Notices.htm', False, 'anchors'),
+    ('bssc', 'BSSC', 'https://bssc.bihar.gov.in/NoticeBoard.htm', False, 'anchors'),
+    ('btsc', 'BTSC', 'https://btsc.bihar.gov.in/important-notices', False, 'anchors'),
 ]
 
 

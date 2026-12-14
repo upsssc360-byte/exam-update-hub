@@ -5,8 +5,13 @@ import unittest
 
 from scripts.collectors.card_renderer import render_morning_digest_pack, render_notice_card
 from scripts.collectors.court_and_news import NewsDigestItem, classify_student_section, is_exam_relevant_news
-from scripts.collectors.official_sites import CollectedNotice, parse_anchor_notices, parse_uppsc_notifications
-from scripts.collectors.run_pipeline import format_digest_caption, format_notice_caption
+from scripts.collectors.official_sites import CollectedNotice, LIVE_PORTAL_SPECS, parse_anchor_notices, parse_uppsc_notifications
+from scripts.collectors.run_pipeline import (
+    _try_download_official_pdf,
+    format_digest_caption,
+    format_morning_card_caption,
+    format_notice_caption,
+)
 
 
 class CollectorsAndCardTests(unittest.TestCase):
@@ -69,3 +74,16 @@ class CollectorsAndCardTests(unittest.TestCase):
         self.assertIn('https://t.me/examupdatehub1', cap)
         digest_cap = format_digest_caption('2026-12-02', 6, 4)
         self.assertIn('6 हिंदी + 4 English', digest_cap)
+        burst_cap = format_morning_card_caption(hi_items[0])
+        self.assertTrue(burst_cap.startswith('🔰'))
+        self.assertIn('✔️', burst_cap)
+        self.assertIn('https://t.me/examupdatehub1', burst_cap)
+
+    def test_all_india_portal_specs_and_pdf_domain_guard(self):
+        ids = {spec[0] for spec in LIVE_PORTAL_SPECS}
+        for required in ('uppsc', 'upsssc', 'upprpb', 'upsc', 'ibps', 'rrb', 'nta', 'bpsc', 'bssc'):
+            self.assertIn(required, ids)
+        self.assertGreaterEqual(len(LIVE_PORTAL_SPECS), 15)
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertIsNone(_try_download_official_pdf('https://evil.example.com/notice.pdf', Path(tmp) / 'x.pdf'))
+            self.assertIsNone(_try_download_official_pdf('https://upsc.gov.in/page.html', Path(tmp) / 'y.pdf'))

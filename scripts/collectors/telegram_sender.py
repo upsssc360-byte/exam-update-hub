@@ -35,7 +35,7 @@ def send_telegram_message(bot_token: str, chat_id: str, html_text: str) -> dict:
         return {'ok': False, 'error_code': exc.code, 'description': body[:200]}
 
 
-def _build_multipart(fields: dict[str, str], files: list[tuple[str, Path]]) -> tuple[bytes, str]:
+def _build_multipart(fields: dict[str, str], files: list[tuple[str, Path]], content_type: str = 'image/png') -> tuple[bytes, str]:
     boundary = f'----ExamHub{uuid.uuid4().hex}'
     parts: list[bytes] = []
     for key, val in fields.items():
@@ -45,11 +45,64 @@ def _build_multipart(fields: dict[str, str], files: list[tuple[str, Path]]) -> t
         header = (
             f'--{boundary}\r\n'
             f'Content-Disposition: form-data; name="{field_name}"; filename="{path.name}"\r\n'
-            f'Content-Type: image/png\r\n\r\n'
+            f'Content-Type: {content_type}\r\n\r\n'
         ).encode('utf-8')
         parts.append(header + data + b'\r\n')
     parts.append(f'--{boundary}--\r\n'.encode('utf-8'))
     return b''.join(parts), f'multipart/form-data; boundary={boundary}'
+
+
+def send_telegram_document(bot_token: str, chat_id: str, doc_path: Path, caption_html: str) -> dict:
+    """Upload and send an official PDF notice directly as a Telegram document."""
+    token = bot_token.strip()
+    body, ctype = _build_multipart(
+        {'chat_id': chat_id, 'caption': caption_html[:1024], 'parse_mode': 'HTML'},
+        [('document', doc_path)],
+        content_type='application/pdf',
+    )
+    req = urllib.request.Request(
+        f'https://api.telegram.org/bot{token}/sendDocument',
+        data=body,
+        headers={'Content-Type': ctype},
+        method='POST',
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=45) as resp:
+            return json.loads(resp.read().decode('utf-8'))
+    except urllib.error.HTTPError as exc:
+        return {'ok': False, 'error_code': exc.code, 'description': _redact(exc.read().decode('utf-8', errors='ignore'), token)[:200]}
+
+
+def send_telegram_quiz_poll(
+    bot_token: str,
+    chat_id: str,
+    question: str,
+    options: list[str],
+    correct_option_id: int,
+    explanation: str = '',
+) -> dict:
+    """Send a Telegram native quiz poll for daily exam practice."""
+    token = bot_token.strip()
+    payload = json.dumps({
+        'chat_id': chat_id,
+        'question': question[:300],
+        'options': [{'text': opt[:100]} for opt in options[:10]],
+        'type': 'quiz',
+        'correct_option_id': correct_option_id,
+        'explanation': explanation[:200],
+        'is_anonymous': True,
+    }).encode('utf-8')
+    req = urllib.request.Request(
+        f'https://api.telegram.org/bot{token}/sendPoll',
+        data=payload,
+        headers={'Content-Type': 'application/json'},
+        method='POST',
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            return json.loads(resp.read().decode('utf-8'))
+    except urllib.error.HTTPError as exc:
+        return {'ok': False, 'error_code': exc.code, 'description': _redact(exc.read().decode('utf-8', errors='ignore'), token)[:200]}
 
 
 def send_telegram_photo(bot_token: str, chat_id: str, photo_path: Path, caption_html: str) -> dict:
