@@ -2,10 +2,11 @@
 import sys
 import tempfile
 import unittest
+import urllib.error
 from pathlib import Path
 from unittest.mock import patch
 
-from scripts.collectors import pdf_renderer, run_pipeline
+from scripts.collectors import court_and_news, pdf_renderer, run_pipeline
 
 
 class ProductionSafetyTests(unittest.TestCase):
@@ -42,11 +43,31 @@ class ProductionSafetyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             run_pipeline.sync_notices_to_worker('https://example.invalid', 'synthetic', [], auto_approve=True)
 
+    def test_gnews_429_circuits_only_optional_provider_for_current_run(self):
+        err = urllib.error.HTTPError('https://gnews.invalid/', 429, 'rate limited', {}, None)
+        with patch.object(court_and_news, '_GNEWS_RATE_LIMITED', False), \
+             patch('urllib.request.urlopen', side_effect=err) as request:
+            self.assertEqual(court_and_news.fetch_gnews_student_items('synthetic'), [])
+            self.assertEqual(court_and_news.fetch_gnews_student_items('synthetic', lang='hi'), [])
+            self.assertEqual(request.call_count, 1)
+
+    def test_morning_dry_run_skips_optional_provider_calls(self):
+        with patch.object(sys, 'argv', ['collector', '--mode', 'morning', '--target', 'dry-run']), \
+             patch.object(run_pipeline, 'fetch_pib_rss', return_value=[]) as pib, \
+             patch.object(run_pipeline, 'fetch_gnews_student_items') as gnews, \
+             patch.object(run_pipeline, 'fetch_jagranjosh_student_news') as serper, \
+             patch.object(run_pipeline, 'sync_notices_to_worker') as sync:
+            self.assertEqual(run_pipeline.main(), 0)
+            self.assertEqual(pib.call_count, 2)
+            gnews.assert_not_called()
+            serper.assert_not_called()
+            sync.assert_not_called()
+
     def test_dry_run_does_not_write_database_download_pdfs_or_send(self):
         with tempfile.TemporaryDirectory() as tmp, \
              patch.object(sys, 'argv', ['collector', '--mode', 'sites', '--target', 'dry-run', '--out-dir', tmp]), \
              patch.object(run_pipeline, 'collect_official_portals', return_value=([], [])), \
-             patch.object(run_pipeline, 'fetch_serper_court_and_exam_updates', return_value=[]), \
+             patch.object(run_pipeline, 'fetch_serper_court_and_exam_updates', return_value=[]) as paid_search, \
              patch.object(run_pipeline, 'fetch_spa_portal_updates_via_serper', return_value=[]), \
              patch.object(run_pipeline, 'fetch_official_x_updates_via_serper', return_value=[]), \
              patch.object(run_pipeline, 'fetch_sarkariresult_verified_updates', return_value=[]), \
@@ -55,6 +76,7 @@ class ProductionSafetyTests(unittest.TestCase):
              patch.object(run_pipeline, '_try_download_official_pdf') as download, \
              patch.object(run_pipeline, 'send_telegram_message') as send:
             self.assertEqual(run_pipeline.main(), 0)
+            paid_search.assert_not_called()
             sync.assert_not_called()
             resolve.assert_not_called()
             download.assert_not_called()

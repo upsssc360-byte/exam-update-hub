@@ -128,20 +128,41 @@ def fetch_pib_rss(lang: str = 'hi', limit: int = 8) -> list[NewsDigestItem]:
     return items
 
 
+# A provider 429 suspends further GNews requests for the current process.
+_GNEWS_RATE_LIMITED = False
+
+
 def fetch_gnews_student_items(api_key: str | None = None, *, lang: str = 'en', query: str | None = None, limit: int = 8) -> list[NewsDigestItem]:
     """Fetch authorized GNews headlines filtered for student exam relevance."""
+    global _GNEWS_RATE_LIMITED  # Per-run circuit breaker; not a persistent budget control.
     key = (api_key or os.environ.get('GNEWS_API_KEY') or '').strip()
-    if not key:
+    if not key or _GNEWS_RATE_LIMITED:
         return []
     if query:
         q = urllib.parse.quote_plus(query)
         url = f'https://gnews.io/api/v4/search?q={q}&country=in&lang={lang}&max={limit}&apikey={key}'
     else:
         url = f'https://gnews.io/api/v4/top-headlines?country=in&lang={lang}&max={limit}&apikey={key}'
-    with urllib.request.urlopen(url, timeout=15) as resp:
-        data = json.loads(resp.read().decode('utf-8'))
+    try:
+        with urllib.request.urlopen(url, timeout=15) as resp:
+            data = json.loads(resp.read().decode('utf-8'))
+    except urllib.error.HTTPError as exc:
+        if exc.code == 429:
+            _GNEWS_RATE_LIMITED = True
+            print('WARN: GNews rate limited; disabled for this run.')
+        else:
+            print(f'WARN: GNews unavailable (HTTP {exc.code}); optional provider skipped.')
+        return []
+    except (OSError, http.client.HTTPException, json.JSONDecodeError, ValueError):
+        print('WARN: GNews unavailable; optional provider skipped.')
+        return []
+    if not isinstance(data, dict) or not isinstance(data.get('articles', []), list):
+        print('WARN: GNews returned an invalid response; optional provider skipped.')
+        return []
     out: list[NewsDigestItem] = []
     for art in data.get('articles', []):
+        if not isinstance(art, dict):
+            continue
         title = (art.get('title') or '').strip()
         desc = (art.get('description') or title).strip()
         src = ((art.get('source') or {}).get('name') or 'GNews').strip()

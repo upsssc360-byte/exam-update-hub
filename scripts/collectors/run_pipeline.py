@@ -56,6 +56,11 @@ def save_seen_hashes(state_path: Path, seen: set[str]) -> None:
     state_path.write_text(json.dumps({'seen_hashes': trimmed}, indent=2), encoding='utf-8')
 
 
+# No paid/optional search calls until provider-side spend limits and owner
+# approval are implemented and verified. Secret presence alone is not consent.
+OPTIONAL_PAID_PROVIDERS_ENABLED = False
+
+
 CATEGORY_BADGE = {
     'recruitment_announcement': '🟢 नया भर्ती विज्ञापन / NEW RECRUITMENT',
     'admit_card': '🟡 प्रवेश पत्र / ADMIT CARD',
@@ -327,14 +332,16 @@ def main() -> int:
 
     if args.mode in {'sites', 'all'}:
         notices, site_errors = collect_official_portals()
-        court_items = _news_items_to_notices(fetch_serper_court_and_exam_updates(limit=4), 'court_cases', 'official_clarification')
-        spa_items = _news_items_to_notices(fetch_spa_portal_updates_via_serper(limit=4), 'ssc_sbi_index', 'recruitment_announcement')
+        court_items = _news_items_to_notices(fetch_serper_court_and_exam_updates(limit=4), 'court_cases', 'official_clarification') if OPTIONAL_PAID_PROVIDERS_ENABLED else []
+        spa_items = _news_items_to_notices(fetch_spa_portal_updates_via_serper(limit=4), 'ssc_sbi_index', 'recruitment_announcement') if OPTIONAL_PAID_PROVIDERS_ENABLED else []
         geo_items = (
             _news_items_to_notices(fetch_geoblocked_portal_updates_via_serper(limit=6), 'geo_official', 'recruitment_announcement')
-            if site_errors else []
+            if OPTIONAL_PAID_PROVIDERS_ENABLED and site_errors else []
         )
-        x_items = _news_items_to_notices(fetch_official_x_updates_via_serper(limit=4), 'official_x', 'official_x')
-        sr_items = _news_items_to_notices(fetch_sarkariresult_verified_updates(limit=4), 'sarkari_verified', 'recruitment_announcement')
+        x_items = _news_items_to_notices(fetch_official_x_updates_via_serper(limit=4), 'official_x', 'official_x') if OPTIONAL_PAID_PROVIDERS_ENABLED else []
+        sr_items = _news_items_to_notices(fetch_sarkariresult_verified_updates(limit=4), 'sarkari_verified', 'recruitment_announcement') if OPTIONAL_PAID_PROVIDERS_ENABLED else []
+        if not OPTIONAL_PAID_PROVIDERS_ENABLED:
+            print('INFO: Optional paid search providers disabled pending budget controls.')
         combined = [
             n for n in (notices + court_items + spa_items + geo_items + x_items + sr_items)
             if is_approved_source_url(n.source_url)
@@ -378,9 +385,11 @@ def main() -> int:
         # integrated into this Python path; use original attributed text only.
         pib_hi = fetch_pib_rss('hi', limit=5)
         pib_en = fetch_pib_rss('en', limit=5)
-        jj_news = fetch_jagranjosh_student_news(limit=5)
-        gnews_hi = fetch_gnews_student_items(lang='hi', limit=4)
-        gnews_en = fetch_gnews_student_items(lang='en', limit=4)
+        jj_news = fetch_jagranjosh_student_news(limit=5) if OPTIONAL_PAID_PROVIDERS_ENABLED else []
+        gnews_hi = fetch_gnews_student_items(lang='hi', limit=4) if OPTIONAL_PAID_PROVIDERS_ENABLED else []
+        gnews_en = fetch_gnews_student_items(lang='en', limit=4) if OPTIONAL_PAID_PROVIDERS_ENABLED else []
+        if not OPTIONAL_PAID_PROVIDERS_ENABLED:
+            print('INFO: Optional news providers disabled pending budget controls.')
         hi_pack = _pad_items(pib_hi, gnews_hi, 6)
         en_pack = _pad_items(jj_news + pib_en, gnews_en, 6)
         all_items = hi_pack + en_pack
