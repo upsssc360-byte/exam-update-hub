@@ -38,7 +38,8 @@ export default {
       try {
         const decision=await consumeQueueJob(env.DB,message.body,new Date(),{
           'source.poll': {run: (payload,lease)=>pollReviewedSource(env.DB!,payload,new Date(),lease)},
-        });
+        }, {allowSourceLeaseRecovery: env.SOURCE_POLL_LEASE_RECOVERY_ENABLED==='true' &&
+          env.SOURCE_POLL_DEPLOYMENT_VERIFIED==='true' && Boolean(env.JOBS_DLQ)});
         if(decision==='ack') message.ack();
         else if(decision==='dead_letter') {
           const original=validateQueueMessage(message.body);

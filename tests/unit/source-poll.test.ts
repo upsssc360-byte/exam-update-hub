@@ -159,6 +159,117 @@ describe('source.poll local D1 and mock HTTP transport',()=>{
     expect(await db.prepare('SELECT lease_token FROM job_processing_leases WHERE job_id=?').bind(job.job.id).first()).toEqual({lease_token:'expired-token'});
     expect(await count('exam_updates')).toBe(0);
   });
+  it('recovers an expired source lease only with explicit opt-in and records an audit',async()=>{
+    const job=await enqueueSourceIntelligenceJob(db,{jobType:'source.poll',payload:valid,idempotencyKey:'recover-on'},now);
+    const messages:QueueMessage[]=[];await dispatchOne(db,{async send(m){messages.push(m);}},()=>now);
+    await db.prepare('INSERT INTO job_processing_leases(job_id,lease_token,lease_expires_at,created_at) VALUES(?,?,?,?)')
+      .bind(job.job.id,'old-token',new Date(now.getTime()+60_000).toISOString(),time).run();
+    await db.prepare("UPDATE jobs SET status='processing',attempts=1,started_at=?,updated_at=? WHERE id=?").bind(time,time,job.job.id).run();
+    const later=new Date(now.getTime()+61_000);let runs=0;
+    const handlers={'source.poll':{async run(payload:string,lease:import('../../apps/cloudflare/src/queue/consumer').ProcessingLease){
+      runs++;await pollReviewedSource(db,payload,later,lease,okay);
+    }}};
+    expect(await consumeQueueJob(db,messages[0],later,handlers,{allowSourceLeaseRecovery:true})).toBe('ack');
+    expect(runs).toBe(1);expect(await count('exam_updates')).toBe(1);
+    expect(await db.prepare('SELECT status,attempts FROM jobs WHERE id=?').bind(job.job.id).first()).toEqual({status:'completed',attempts:2});
+    expect(await db.prepare("SELECT count(*) AS n FROM audit_logs WHERE action='source_lease_recovered' AND resource_id=?").bind(job.job.id).first()).toEqual({n:1});
+  });
+  it('does not recover an unexpired lease even when recovery is enabled',async()=>{
+    const job=await enqueueSourceIntelligenceJob(db,{jobType:'source.poll',payload:valid,idempotencyKey:'recover-not-expired'},now);
+    const messages:QueueMessage[]=[];await dispatchOne(db,{async send(m){messages.push(m);}},()=>now);
+    await db.prepare('INSERT INTO job_processing_leases(job_id,lease_token,lease_expires_at,created_at) VALUES(?,?,?,?)')
+      .bind(job.job.id,'old-token',new Date(now.getTime()+60_000).toISOString(),time).run();
+    await db.prepare("UPDATE jobs SET status='processing',attempts=1 WHERE id=?").bind(job.job.id).run();
+    let runs=0;const handlers={'source.poll':{async run(){runs++;}}};
+    expect(await consumeQueueJob(db,messages[0],new Date(now.getTime()+59_000),handlers,{allowSourceLeaseRecovery:true})).toBe('retry');
+    expect(runs).toBe(0);expect(await db.prepare('SELECT lease_token FROM job_processing_leases WHERE job_id=?').bind(job.job.id).first()).toEqual({lease_token:'old-token'});
+    expect(await db.prepare("SELECT count(*) AS n FROM audit_logs WHERE action='source_lease_recovered'").first()).toEqual({n:0});
+  });
+  it('dead-letters an expired source lease when its attempt budget is exhausted',async()=>{
+    const job=await enqueueSourceIntelligenceJob(db,{jobType:'source.poll',payload:valid,idempotencyKey:'recover-exhausted',maxAttempts:1},now);
+    const messages:QueueMessage[]=[];await dispatchOne(db,{async send(m){messages.push(m);}},()=>now);
+    await db.prepare('INSERT INTO job_processing_leases(job_id,lease_token,lease_expires_at,created_at) VALUES(?,?,?,?)')
+      .bind(job.job.id,'old-token',new Date(now.getTime()+60_000).toISOString(),time).run();
+    await db.prepare("UPDATE jobs SET status='processing',attempts=1 WHERE id=?").bind(job.job.id).run();
+    let runs=0;const handlers={'source.poll':{async run(){runs++;}}};
+    expect(await consumeQueueJob(db,messages[0],new Date(now.getTime()+61_000),handlers,{allowSourceLeaseRecovery:true})).toBe('dead_letter');
+    expect(runs).toBe(0);expect(await db.prepare('SELECT status,attempts,error_code FROM jobs WHERE id=?').bind(job.job.id).first())
+      .toEqual({status:'dead_letter',attempts:1,error_code:'PROCESSING_LEASE_EXPIRED'});
+    expect(await db.prepare('SELECT job_id FROM job_processing_leases WHERE job_id=?').bind(job.job.id).first()).toBeNull();
+  });
+  it('fences a surviving old handler after an opted-in recovery',async()=>{
+    const job=await enqueueSourceIntelligenceJob(db,{jobType:'source.poll',payload:valid,idempotencyKey:'recover-survivor'},now);
+    const messages:QueueMessage[]=[];await dispatchOne(db,{async send(m){messages.push(m);}},()=>now);
+    let release!:()=>void,started!:()=>void;const blocked=new Promise<void>(resolve=>{release=resolve;});
+    const running=new Promise<void>(resolve=>{started=resolve;});let runs=0;
+    const handlers={'source.poll':{async run(payload:string,lease:import('../../apps/cloudflare/src/queue/consumer').ProcessingLease){
+      const call=++runs;
+      await pollReviewedSource(db,payload,now,lease,async()=>{if(call===1){started();await blocked;return new Response(null,{status:429});}return okay();});
+    }}};
+    const old=consumeQueueJob(db,messages[0],now,handlers);await running;
+    expect(await consumeQueueJob(db,messages[0],new Date(now.getTime()+61_000),handlers,{allowSourceLeaseRecovery:true})).toBe('ack');
+    release();expect(await old).toBe('retry');expect(runs).toBe(2);
+    expect(await count('exam_updates')).toBe(1);expect(await count('approvals')).toBe(1);expect(await count('source_snapshots')).toBe(1);
+    expect(await db.prepare("SELECT enabled,verification_status FROM source_profiles WHERE id='agency'").first()).toEqual({enabled:1,verification_status:'VERIFIED'});
+    expect(await db.prepare('SELECT status,attempts FROM jobs WHERE id=?').bind(job.job.id).first()).toEqual({status:'completed',attempts:2});
+  });
+  it('allows only one claimant when two recovery attempts race',async()=>{
+    const job=await enqueueSourceIntelligenceJob(db,{jobType:'source.poll',payload:valid,idempotencyKey:'recover-race'},now);
+    const messages:QueueMessage[]=[];await dispatchOne(db,{async send(m){messages.push(m);}},()=>now);
+    await db.prepare('INSERT INTO job_processing_leases(job_id,lease_token,lease_expires_at,created_at) VALUES(?,?,?,?)')
+      .bind(job.job.id,'old-token',new Date(now.getTime()+60_000).toISOString(),time).run();
+    await db.prepare("UPDATE jobs SET status='processing',attempts=1 WHERE id=?").bind(job.job.id).run();
+    let release!:()=>void,started!:()=>void;const blocked=new Promise<void>(resolve=>{release=resolve;});
+    const running=new Promise<void>(resolve=>{started=resolve;});let runs=0;
+    const handlers={'source.poll':{async run(){runs++;started();await blocked;}}};const later=new Date(now.getTime()+61_000);
+    const a=consumeQueueJob(db,messages[0],later,handlers,{allowSourceLeaseRecovery:true});
+    const b=consumeQueueJob(db,messages[0],later,handlers,{allowSourceLeaseRecovery:true});
+    expect(await Promise.race([a,b])).toBe('retry');await running;expect(runs).toBe(1);
+    release();expect((await Promise.all([a,b])).sort()).toEqual(['ack','retry']);
+    expect(await db.prepare("SELECT count(*) AS n FROM audit_logs WHERE action='source_lease_recovered' AND resource_id=?").bind(job.job.id).first()).toEqual({n:1});
+  });
+  it('does not recover expired leases of unrelated job types',async()=>{
+    const job=await createJobWithOutbox(db,{jobType:'foundation.noop',payload:{},idempotencyKey:'unrelated-expired'},now);
+    const messages:QueueMessage[]=[];await dispatchOne(db,{async send(m){messages.push(m);}},()=>now);
+    await db.prepare('INSERT INTO job_processing_leases(job_id,lease_token,lease_expires_at,created_at) VALUES(?,?,?,?)')
+      .bind(job.job.id,'other-token',new Date(now.getTime()+60_000).toISOString(),time).run();
+    await db.prepare("UPDATE jobs SET status='processing',attempts=1 WHERE id=?").bind(job.job.id).run();
+    let runs=0;
+    expect(await consumeQueueJob(db,messages[0],new Date(now.getTime()+61_000),{'foundation.noop':{async run(){runs++;}}},{allowSourceLeaseRecovery:true})).toBe('retry');
+    expect(runs).toBe(0);expect(await db.prepare('SELECT status,attempts FROM jobs WHERE id=?').bind(job.job.id).first()).toEqual({status:'processing',attempts:1});
+    expect(await db.prepare('SELECT lease_token FROM job_processing_leases WHERE job_id=?').bind(job.job.id).first()).toEqual({lease_token:'other-token'});
+  });
+  it('rolls back every recovery mutation if lease deletion fails',async()=>{
+    const job=await enqueueSourceIntelligenceJob(db,{jobType:'source.poll',payload:valid,idempotencyKey:'recover-rollback'},now);
+    const messages:QueueMessage[]=[];await dispatchOne(db,{async send(m){messages.push(m);}},()=>now);
+    await db.prepare('INSERT INTO job_processing_leases(job_id,lease_token,lease_expires_at,created_at) VALUES(?,?,?,?)')
+      .bind(job.job.id,'old-token',new Date(now.getTime()+60_000).toISOString(),time).run();
+    await db.prepare("UPDATE jobs SET status='processing',attempts=1 WHERE id=?").bind(job.job.id).run();
+    await db.prepare("CREATE TRIGGER prevent_lease_delete BEFORE DELETE ON job_processing_leases BEGIN SELECT RAISE(ABORT, 'test rollback'); END").run();
+    await expect(consumeQueueJob(db,messages[0],new Date(now.getTime()+61_000),{'source.poll':{async run(){}}},{allowSourceLeaseRecovery:true})).rejects.toThrow();
+    expect(await db.prepare('SELECT status,attempts,error_code FROM jobs WHERE id=?').bind(job.job.id).first()).toEqual({status:'processing',attempts:1,error_code:null});
+    expect(await db.prepare('SELECT lease_token FROM job_processing_leases WHERE job_id=?').bind(job.job.id).first()).toEqual({lease_token:'old-token'});
+    expect(await db.prepare("SELECT count(*) AS n FROM audit_logs WHERE action='source_lease_recovered'").first()).toEqual({n:0});
+  });
+  it('requires all Worker recovery gates and a DLQ producer binding',async()=>{
+    const job=await enqueueSourceIntelligenceJob(db,{jobType:'source.poll',payload:valid,idempotencyKey:'recover-worker-gates'},now);
+    const messages:QueueMessage[]=[];await dispatchOne(db,{async send(m){messages.push(m);}},()=>now);
+    await db.prepare('INSERT INTO job_processing_leases(job_id,lease_token,lease_expires_at,created_at) VALUES(?,?,?,?)')
+      .bind(job.job.id,'old-token','2020-01-01T00:00:00.000Z','2020-01-01T00:00:00.000Z').run();
+    await db.prepare("UPDATE jobs SET status='processing',attempts=1 WHERE id=?").bind(job.job.id).run();
+    let acks=0,retries=0,fetches=0;vi.stubGlobal('fetch',async()=>{fetches++;return okay();});
+    const message={body:messages[0],ack(){acks++;},retry(){retries++;}};
+    const dlq={async send(){}};
+    for(const gates of [
+      {SOURCE_POLL_DEPLOYMENT_VERIFIED:'true',JOBS_DLQ:dlq},
+      {SOURCE_POLL_LEASE_RECOVERY_ENABLED:'true',JOBS_DLQ:dlq},
+      {SOURCE_POLL_LEASE_RECOVERY_ENABLED:'true',SOURCE_POLL_DEPLOYMENT_VERIFIED:'true'},
+    ])await worker.queue({messages:[message]},{DB:db,SOURCE_POLL_CONSUMER_ENABLED:'true',...gates});
+    expect({acks,retries,fetches}).toEqual({acks:0,retries:3,fetches:0});
+    await worker.queue({messages:[message]},{DB:db,SOURCE_POLL_CONSUMER_ENABLED:'true',SOURCE_POLL_LEASE_RECOVERY_ENABLED:'true',SOURCE_POLL_DEPLOYMENT_VERIFIED:'true',JOBS_DLQ:dlq});
+    expect({acks,retries,fetches}).toEqual({acks:1,retries:3,fetches:1});
+    expect(await db.prepare('SELECT status,attempts FROM jobs WHERE id=?').bind(job.job.id).first()).toEqual({status:'completed',attempts:2});
+  });
   it('does not start an overlapping handler when the first survives lease expiry',async()=>{
     await enqueueSourceIntelligenceJob(db,{jobType:'source.poll',payload:{...valid},idempotencyKey:'poll-overlap'},now);
     const messages:QueueMessage[]=[];await dispatchOne(db,{async send(m){messages.push(m);}},()=>now);

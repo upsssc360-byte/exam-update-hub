@@ -21,6 +21,7 @@ export interface WorkerRuntimeEnv extends Record<string, unknown> {
   JOBS_QUEUE?: { send(msg: unknown): Promise<void> };
   JOBS_DLQ?: { send(msg: unknown): Promise<void> };
   SOURCE_POLL_CONSUMER_ENABLED?: string;
+  SOURCE_POLL_LEASE_RECOVERY_ENABLED?: string;
   SOURCE_POLL_SCHEDULER_ENABLED?: string;
   SOURCE_POLL_DEPLOYMENT_VERIFIED?: string;
   REVIEW_APPROVAL_ENABLED?: string;

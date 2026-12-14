@@ -16,21 +16,53 @@ async function auditRejection(db: AtomicDatabase, now: string, code: string): Pr
     VALUES(?, 'system','consumer','queue_message_rejected','queue_message',?,'rejected','{}',?)`)
     .bind(crypto.randomUUID(),code,now).run();
 }
+/** Recover only one verified event's expired source lease, in one D1 transaction.
+ * The unique marker makes every subsequent step conditional on THIS recovery,
+ * even if a concurrent invocation changed the job after our initial read.
+ */
+async function recoverExpiredSourceLease(db: AtomicDatabase, jobId: string, timestamp: string): Promise<void> {
+  const marker=`RECOVER_${crypto.randomUUID().replace(/-/g,'')}`;
+  await db.batch([
+    db.prepare(`UPDATE jobs SET status=CASE WHEN attempts>=max_attempts THEN 'dead_letter' ELSE 'failed' END,
+      error_code=?,error_message=NULL,updated_at=? WHERE id=? AND job_type='source.poll' AND status='processing'
+      AND EXISTS(SELECT 1 FROM job_processing_leases l WHERE l.job_id=jobs.id AND l.lease_expires_at<=?)`)
+      .bind(marker,timestamp,jobId,timestamp),
+    db.prepare(`INSERT INTO audit_logs(id,actor_type,actor_id,action,resource_type,resource_id,result,metadata_json,created_at)
+      SELECT ?,'system','source_consumer','source_lease_recovered','job',id,'success','{}',?
+      FROM jobs WHERE id=? AND job_type='source.poll' AND error_code=? AND status IN ('failed','dead_letter')`)
+      .bind(crypto.randomUUID(),timestamp,jobId,marker),
+    db.prepare(`DELETE FROM job_processing_leases WHERE job_id=? AND lease_expires_at<=?
+      AND EXISTS(SELECT 1 FROM jobs WHERE id=? AND job_type='source.poll' AND error_code=? AND status IN ('failed','dead_letter'))`)
+      .bind(jobId,timestamp,jobId,marker),
+    db.prepare(`UPDATE jobs SET status='pending',error_code='PROCESSING_LEASE_EXPIRED',updated_at=?
+      WHERE id=? AND job_type='source.poll' AND status='failed' AND error_code=?`)
+      .bind(timestamp,jobId,marker),
+    db.prepare(`UPDATE jobs SET error_code='PROCESSING_LEASE_EXPIRED',updated_at=?
+      WHERE id=? AND job_type='source.poll' AND status='dead_letter' AND error_code=?`)
+      .bind(timestamp,jobId,marker),
+  ]);
+}
 /** Caller must call ack/retry only after this promise resolves; never log raw errors. */
-export async function consumeQueueJob(db: AtomicDatabase, raw: unknown, now: Date, handlers: QueueHandlers): Promise<Decision> {
+export async function consumeQueueJob(db: AtomicDatabase, raw: unknown, now: Date, handlers: QueueHandlers, options: { allowSourceLeaseRecovery?: boolean } = {}): Promise<Decision> {
   const timestamp = now.toISOString();
   const message = validateQueueMessage(raw);
   if (!message) { await auditRejection(db,timestamp,'INVALID_MESSAGE'); return 'ack'; }
-  const job = await db.prepare(`SELECT j.* FROM jobs j JOIN outbox_events e ON e.job_id=j.id
+  let job = await db.prepare(`SELECT j.* FROM jobs j JOIN outbox_events e ON e.job_id=j.id
     WHERE j.id=? AND e.id=? AND e.event_type=? AND e.correlation_id=? AND e.created_at=?`)
     .bind(message.jobId,message.eventId,message.eventType,message.correlationId,message.createdAt).first<JobView>();
   if (!job) { await auditRejection(db,timestamp,'EVENT_NOT_FOUND'); return 'ack'; }
   if (job.status === 'dead_letter') return 'dead_letter';
   if (['completed','cancelled'].includes(job.status)) return 'ack';
-  // A timed-out handler may still be executing. Automatically taking over its
-  // expired lease would allow two source handlers to mutate D1 concurrently.
-  // Leave processing jobs untouched until a fenced recovery protocol exists.
-  // Queue retry exhaustion must be routed to a native DLQ in deployment.
+  // A stale source handler may still run. Its D1 writes are token-fenced, but
+  // recovery remains explicitly opt-in until Queue, DLQ and staging validation.
+  if (job.status === 'processing' && job.job_type === 'source.poll' && options.allowSourceLeaseRecovery === true) {
+    await recoverExpiredSourceLease(db,job.id,timestamp);
+    const refreshed=await db.prepare('SELECT * FROM jobs WHERE id=?').bind(job.id).first<JobView>();
+    if(!refreshed) return 'retry';
+    job=refreshed;
+    if(job.status==='dead_letter')return 'dead_letter';
+    if(['completed','cancelled'].includes(job.status))return 'ack';
+  }
   if (job.status !== 'pending' && job.status !== 'scheduled') return 'retry';
   const token = crypto.randomUUID(); const expires = new Date(now.getTime()+60_000).toISOString();
   // Serialize source.poll claims across jobs as well: a later hourly job must
