@@ -7,6 +7,7 @@ import { handleAdminRequest, resetAdminRateLimitForTests } from '../../apps/clou
 import { approveReviewedText } from '../../apps/cloudflare/src/security/reviewer_approval';
 import { inspectPublicationHealth, reconcilePublications, recordObservedMessage } from '../../apps/cloudflare/src/telegram/reconciliation';
 import worker from '../../apps/cloudflare/src/index';
+import { handleSafetyProbe } from '../../apps/cloudflare/src/monitoring/safety_probe';
 import { createReviewedTextTransport } from '../../apps/cloudflare/src/telegram/reviewed_text_transport';
 import type { AtomicDatabase } from '../../apps/cloudflare/src/outbox/create';
 import { enqueueReviewedPublication, deliverReviewedPublication, markOneStalePublicationUnknown } from '../../apps/cloudflare/src/telegram/durable_journal';
@@ -275,6 +276,45 @@ describe('durable publication journal (local D1 and mock transport only)',()=>{
     expect(response.status).toBe(200);
     const data=await response.json() as {observations:unknown[];observationsTruncated:boolean;health:{unknown:boolean}};
     expect(data.observations).toHaveLength(200);expect(data.observationsTruncated).toBe(true);expect(data.health.unknown).toBe(true);
+  });
+  it('keeps the read-only monitoring probe off by default and separately scoped',async()=>{
+    const secret='a'.repeat(43), admin='b'.repeat(43);
+    const base={DB:db,ADMIN_API_TOKEN:admin,SAFETY_PROBE_TOKEN:secret,SAFETY_PROBE_PERIMETER_VERIFIED:'true'};
+    const probe=(token:string,method='GET')=>new Request('https://staging.test/api/monitor/safety',
+      {method,headers:{Authorization:`Bearer ${token}`}});
+    expect((await worker.fetch(probe(secret),base)).status).toBe(404);
+    expect((await worker.fetch(probe(secret),{...base,SAFETY_PROBE_ENABLED:'true',SAFETY_PROBE_PERIMETER_VERIFIED:'false'})).status).toBe(503);
+    expect((await worker.fetch(probe(secret),{...base,SAFETY_PROBE_ENABLED:'true',SAFETY_PROBE_TOKEN:admin})).status).toBe(503);
+    expect((await worker.fetch(probe(admin),{...base,SAFETY_PROBE_ENABLED:'true'})).status).toBe(401);
+    expect((await worker.fetch(probe(secret,'POST'),{...base,SAFETY_PROBE_ENABLED:'true'})).status).toBe(405);
+    resetAdminRateLimitForTests();
+    expect((await worker.fetch(new Request('https://staging.test/api/admin/overview',{headers:{Authorization:`Bearer ${secret}`}}),base)).status).toBe(401);
+    const response=await handleSafetyProbe(probe(secret),{...base,SAFETY_PROBE_ENABLED:'true'},clock);
+    expect(response.status).toBe(503);expect(response.headers.get('cache-control')).toBe('no-store');
+    const body=await response.json() as {status:string;source:{enabled:boolean};publication:{enabled:boolean}};
+    expect(body.status).toBe('attention_or_hold');expect(body.source.enabled).toBe(false);expect(body.publication.enabled).toBe(false);
+  });
+  it('reports only point-in-time status and fails closed on stale or unknown publication',async()=>{
+    const secret='a'.repeat(43);const request=new Request('https://staging.test/api/monitor/safety',
+      {headers:{Authorization:`Bearer ${secret}`}});
+    const env={DB:db,ADMIN_API_TOKEN:'b'.repeat(43),SAFETY_PROBE_ENABLED:'true',SAFETY_PROBE_TOKEN:secret,SAFETY_PROBE_PERIMETER_VERIFIED:'true',
+      SOURCE_POLL_SCHEDULER_ENABLED:'true',SOURCE_POLL_CONSUMER_ENABLED:'true',SOURCE_POLL_DEPLOYMENT_VERIFIED:'true',
+      JOBS_QUEUE:{async send(){}},JOBS_DLQ:{async send(){}},PUBLICATION_RECONCILIATION_ENABLED:'true',
+      PUBLICATION_RECONCILIATION_DEPLOYMENT_VERIFIED:'true'};
+    const healthy=await handleSafetyProbe(request,env,clock);expect(healthy.status).toBe(200);
+    expect((await healthy.json() as {scope:string}).scope).toBe('point_in_time_not_a_heartbeat_or_delivery_verification');
+    const misconfigured=await handleSafetyProbe(request,{...env,JOBS_DLQ:undefined},clock);expect(misconfigured.status).toBe(503);
+    await db.prepare(`INSERT INTO jobs(id,job_type,status,payload_json,idempotency_key,created_at,updated_at)
+      VALUES('failed-job','source.poll','dead_letter','{}','fixture-key',?,?)`).bind(time,time).run();
+    const failure=await handleSafetyProbe(request,env,clock);expect(failure.status).toBe(503);
+    expect((await failure.json() as {source:{jobIssue:boolean}}).source.jobIssue).toBe(true);
+    await seed();const id=await intent();
+    await deliverReviewedPublication(db,id,{async sendText(){throw Error('secret error should not leak');}},clock);
+    const bad=await handleSafetyProbe(request,env,clock);const body=await bad.text();
+    expect(bad.status).toBe(503);expect(body).toContain('"unknown":true');expect(body).not.toContain(id);
+    expect(body).not.toContain('secret error');expect((await row(id))?.state).toBe('unknown');
+    const unavailable=await handleSafetyProbe(request,{...env,DB:{...db,prepare(){throw Error('sensitive database error');}}},clock);
+    expect(unavailable.status).toBe(503);expect(await unavailable.text()).not.toContain('sensitive');
   });
   it('survives database failure after send without sending again',async()=>{
     await seed();const id=await intent();let calls=0;

@@ -31,6 +31,9 @@ export interface WorkerRuntimeEnv extends Record<string, unknown> {
   REVIEW_ACCESS_ISSUER?: string;
   REVIEW_ACCESS_AUDIENCE?: string;
   REVIEW_ACCESS_SUBJECTS?: string;
+  SAFETY_PROBE_ENABLED?: string;
+  SAFETY_PROBE_PERIMETER_VERIFIED?: string;
+  SAFETY_PROBE_TOKEN?: string;
   ADMIN_API_TOKEN?: string;
   EXAM_HUB_ENV?: string;
   ALLOWED_ADMIN_ORIGIN?: string;

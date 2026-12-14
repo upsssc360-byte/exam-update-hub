@@ -10,6 +10,7 @@ import { consumeQueueJob } from './queue/consumer';
 import { validateQueueMessage } from './queue/message';
 import { pollReviewedSource } from './collection/source_poll';
 import { reconcilePublications } from './telegram/reconciliation';
+import { handleSafetyProbe } from './monitoring/safety_probe';
 
 export default {
   async fetch(request: Request, env: WorkerRuntimeEnv = {}): Promise<Response> {
@@ -21,6 +22,8 @@ export default {
       }
       return Response.json({ project: 'EXAM UPDATE HUB', version: '0.1.0', phase: 'foundation' });
     }
+
+    if (pathname === '/api/monitor/safety') return handleSafetyProbe(request,env);
 
     if (pathname.startsWith('/api/admin/')) {
       return handleAdminRequest(request, env);
