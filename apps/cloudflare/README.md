@@ -1,7 +1,14 @@
-# Cloudflare Worker foundation
+# Cloudflare Worker Central Backend
 
-The only implemented route is `GET /health`; it returns project identity and version. Other routes return 404, and non-GET requests to `/health` return 405. It does not access real services.
+Cloudflare Worker (`apps/cloudflare/src/index.ts`) powering the Exam Update Hub backend:
 
-Install at repository root with `npm ci`. For local development, copy `wrangler.example.jsonc` to `wrangler.jsonc` and run `npx wrangler dev --config apps/cloudflare/wrangler.jsonc`. Review generated config and keep account identifiers and secrets out of Git. The owner subsequently deployed the health-only Worker manually; no repository deployment workflow is configured. Cloudflare Workers are event-driven serverless functions, not a VPS.
+- **Public Health Route:** `GET /health` returns `{ project: 'EXAM UPDATE HUB', version: '0.1.0', phase: 'foundation' }` (non-GET returns `405`).
+- **Scheduled Entrypoint (`scheduled()`):** Runs bounded D1 source scheduling, expired-lease recovery, optional Queue outbox dispatch, and reconciliation (`src/scheduler/orchestrator.ts`). Works both with Cloudflare Queues and Queue-less Free-tier D1 deployments.
+- **Authenticated Admin & Orchestrator API (`/api/admin/*`):**
+  - `GET /api/admin/overview`, `/sources`, `/updates`, `/jobs`, `/deliveries`, `/audit`, `/integrations`, `/agents`
+  - `POST /api/admin/ingest` — persists deduplicated collector notices & summaries into D1 (`exam_updates`, `approvals`, `audit_logs`)
+  - `POST /api/admin/updates/:id/(approve|reject|edit-summary|publish)` — human review and dry-run/live Telegram dispatch to `@examupdatehub1` or monitoring groups
+  - `POST /api/admin/orchestrator/(start|pause|resume|synthetic-cycle)` & `/agents/:id/retry` & `/scheduler/tick`
+- **D1 Migrations (`migrations/`):** Additive schemas `0001` through `0007`.
 
-Phase 1 adds illustrative development/staging Wrangler sections but no production section; the owner separately deployed the health-only Worker manually. The Worker does not read the example environment variables; offline validation does not enforce cloud deployment policy. See [runbook](../../docs/DEPLOYMENT_RUNBOOK.md).
+Configure local bindings via `apps/cloudflare/wrangler.example.jsonc` (copy to gitignored `wrangler.jsonc`) or deploy cleanly through [`.github/workflows/deploy-staging.yml`](../../.github/workflows/deploy-staging.yml).

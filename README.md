@@ -1,120 +1,89 @@
 # EXAM UPDATE HUB
 
-### An Automated Student Intelligence & Government Exam Notification Platform
+### Automated All-India Government Exam Intelligence, D1 Outbox & Telegram Platform
 
 **Right Information. Right Time. Every Student.**
+**Powered by Agri Learning Point · Target Channel:** [@examupdatehub1](https://t.me/examupdatehub1)
 
-**Powered by Agri Learning Point**
+![Stage](https://img.shields.io/badge/stage-staging%20ready-1c563d) ![Tests](https://img.shields.io/badge/tests-vitest%20%2B%20unittest-2563eb) ![License](https://img.shields.io/badge/license-all%20rights%20reserved-lightgrey)
 
-![Phase](https://img.shields.io/badge/phase-1%20planning-1c563d) ![Status](https://img.shields.io/badge/status-in%20development-b89958) ![License](https://img.shields.io/badge/license-all%20rights%20reserved-lightgrey)
+---
 
-> **Phase 1 planning.** This repository contains a project information landing page, a health-only Worker, architecture and safe examples. Collection, verification, Telegram publishing, Drive integration and all other platform features are **planned**, not operational. No uptime is guaranteed.
+## Platform Overview
 
-## Project Introduction
-A student-first engineering foundation for finding and presenting trustworthy examination updates and learning information. The initial website describes the vision; it is not a student portal.
+Exam Update Hub unifies All-India government recruitment monitoring, AI/deterministic verification, transactional outbox reliability, Mode B student current-affairs digests, and authenticated operations management into one repository:
 
-## Vision and Mission
-Make relevant, evidence-backed exam information easier to discover, understand and act on, while protecting students and respecting content rights.
+- **Cloudflare Worker Central Backend (`apps/cloudflare/`):** Transactional D1 outbox (`0001`–`0007` migrations), 14-agent dependency-aware Master Orchestrator, bounded cron `scheduled()` handler, Worker-compatible PDF extractor, Gemini/Groq/deterministic verifier, Admin API (`/api/admin/*`), and `@examupdatehub1` Telegram Bot API publisher (`sendMessage`, `sendPhoto`, `sendMediaGroup`).
+- **All-India Official Watchers & Visual Cards (`scripts/collectors/`):** Automated collectors across **18+ official portals** (UPSC, IBPS, RRB, NTA, EPFO, ESIC, India Post, FCI, ASRB, UPPSC, UPSSSC, UPPRPB, BPSC, BPSSC, CSBC, BSSC, BTSC + SSC/SBI index & High Court/Supreme Court exam updates), direct `.gov.in` `.pdf` relays (`sendDocument`), Mode B **10-Card Morning Student News Digest (`6 Hindi + 4 English` PNG cards)**, and D1 ingestion sync via `POST /api/admin/ingest`.
+- **Operations Console & Frontend (`apps/dashboard/`):** React + TypeScript + Vite portal featuring both the public overview and the authenticated 13-tab **Operations Console** (14 agents, source health, discovered/pending/published updates, live Telegram publish trigger, deliveries, jobs, scheduler, integrations, and audit logs).
+- **CI/CD & Security (`github/workflows/`):** Build/Test CI, Doc/Schema/Registry validation, Gitleaks secret scanning, manual environment-gated staging deployment ([`deploy-staging.yml`](.github/workflows/deploy-staging.yml)), and scheduled collection ([`collect-and-publish.yml`](.github/workflows/collect-and-publish.yml)).
 
-## Why This Platform Exists
-Recruitment notices are scattered across organizations and can change. Students need clear links, correction notices, relevant current affairs and a transparent distinction between verified facts and unknowns.
+---
 
-## Core Features
-Planned: official-source monitoring, recruitment and result alerts, admit-card links, current affairs, document intelligence and learning resources. Phase 0 implements none of these services.
-
-## Government Exam Monitoring
-The proposed scope includes UPPSC, UPSSSC, SSC, IBPS, SBI Careers, ICAR, IARI, ASRB, IFFCO, NABARD, FCI, UPSC, NTA and RRBs. Each source requires separately verified URLs, access terms and a tested adapter before enablement. See [website monitoring](docs/WEBSITE_MONITORING.md).
-
-## Newspaper Intelligence
-Future briefings prioritize exam relevance, attribution and original summaries. Newspaper pages or cuttings require appropriate rights and publisher permission where applicable; attribution or educational intent alone is not a license. See [newspaper policy](docs/NEWSPAPER_INTELLIGENCE.md).
-
-## Telegram Bot Ecosystem
-Future bots may cover exam notices, newspapers, quizzes and administration. A single bot may serve several modules initially; no token, bot connection or publishing exists here. See [Telegram architecture](docs/TELEGRAM_ARCHITECTURE.md).
-
-## AI Agent Architecture
-Agent roles are logical boundaries, not a claim of autonomous operation. AI must not invent facts or approve itself. Source evidence, confidence thresholds and human review are planned. See [agent architecture](docs/AGENT_ARCHITECTURE.md).
-
-## System Architecture Diagram
+## Connected End-to-End Architecture
 
 ```mermaid
 flowchart LR
-  A[Verified official sources / authorized news] --> B[Scheduled collection - planned]
-  B --> C[Normalize, deduplicate, classify - planned]
-  C --> D[Evidence / verification + human review - planned]
-  D --> E[Telegram delivery - planned]
-  C --> F[(D1 metadata - planned)]
-  D --> G[Temporary R2 / scoped Drive - planned]
-  B --> H[Monitoring and alerting - planned]
-  I[Phase 0 landing page] --- J[Project information only]
-  K[Phase 0 Worker] --- L[GET /health only]
+  A[18+ Official Exam Portals & PIB/GNews/Serper] --> B[Collectors + Visual PNG Card Pack]
+  B -->|POST /api/admin/ingest| C[(Cloudflare Worker + D1 0001-0007)]
+  C --> D[14-Agent Orchestrator & Outbox]
+  D --> E[Operations Console / Admin Approval]
+  D -->|Status & Errors| F[Private Monitoring Group]
+  E -->|POST /api/admin/updates/:id/publish| G[Telegram Channel @examupdatehub1]
 ```
 
-## Technology Stack
-React, Vite and TypeScript for the static landing page; TypeScript and Wrangler for the Worker; Vitest for unit tests. Python, Pytest and Ruff are intended for appropriate future processing work, not active services. See [architecture](docs/ARCHITECTURE.md).
-
-## Cloud Infrastructure
-Cloudflare Workers, Cron, Queues, Workflows, D1 and R2 are proposed as needed. Workers are event-driven serverless, **not a VPS**; intensive document processing may need another compatible runtime. Plans and quotas must be checked before use. No production resources are provisioned or deployed in Phase 0.
-
-## Google Drive Storage Strategy
-A dedicated project location, least privilege, explicit retention and restricted credentials are proposed. `drive.file` is per app/file, not a guaranteed one-folder boundary. Service accounts cannot own files or use personal storage quotas; Workspace Shared Drives or carefully tested user OAuth may be required. Public links break when files are deleted. See [Drive strategy](docs/GOOGLE_DRIVE_STRATEGY.md).
-
-## Security and Reliability
-No credentials belong in this public repository. Separate staging and production, retries, deduplication, monitoring, manual review and recovery are planned, not guarantees. See [security policy](docs/SECURITY_POLICY.md) and [SECURITY.md](SECURITY.md).
-
-## Development Roadmap
-See the [complete 13-phase roadmap](docs/DEVELOPMENT_ROADMAP.md), from foundation through a potential education platform. Ordering is subject to feasibility and approval.
-
-## Project Status
-**Phase 1: infrastructure planning.** Phase 0 functionality is preserved; offline configuration validation and security plans are added. No infrastructure has been deployed by Phase 1. No live source monitoring, Telegram delivery, AI, Drive or deployment. Future features are explicitly marked planned.
+---
 
 ## Repository Structure
 
 ```text
-apps/dashboard/       React project information page
-apps/cloudflare/      Health-only Worker placeholder
-services/             Planned service boundaries
-agents/               Planned logical agent roles
-packages/shared/      Reserved shared contracts
-config/               Non-sensitive example configuration
-docs/                 Architecture, policies, roadmap and ADR
-tests/                Unit tests and future test guidance
-scripts/              Local validation
-.github/              CI, security and issue/PR templates
+apps/cloudflare/          Worker API, D1 migrations (0001-0007), 14-agent orchestrator, Telegram & AI modules
+apps/dashboard/           React + Vite landing page and authenticated 13-tab Operations Console
+scripts/collectors/       Live portal watchers, court tracker, Mode B 10-card PNG generator & Telegram dispatcher
+scripts/                  Config, schema, Markdown link & source-intelligence validators
+config/                   Central environment examples & 38+ Source Intelligence YAML profiles
+docs/                     Architecture specs, setup wizard, Telegram runbook & audit reports
+tests/unit/               100+ TypeScript/Miniflare D1 tests & 37+ Python unit tests
+.github/workflows/        CI, docs-check, Gitleaks, manual staging deploy & scheduled collection
 ```
 
-## Installation and Development Setup
-Prerequisites: Node.js 22.12 or later, npm, Python 3.10+ and Git. From the repository root:
+---
+
+## Key Capabilities & Policies
+
+- **All-India Exam Coverage:** Central commissions/banking/railways (`UPSC`, `SSC`, `IBPS`, `RRB`, `NTA`, `EPFO`, `ESIC`, `India Post`, `FCI`, `ASRB`), Uttar Pradesh (`UPPSC`, `UPSSSC`, `UPPRPB`), Bihar (`BPSC`, `BPSSC`, `CSBC`, `BSSC`, `BTSC`), and state PSC registry profiles (`config/source_intelligence/`).
+- **Channel Growth Formatting:** Concise Hindi-first notices (`🌀 ... ✔️` + verified official URL / PDF attachment) and morning viral 1-card-per-topic bursts (`🔰 ... ✔️`) carrying `https://t.me/examupdatehub1` footers.
+- **Rights-Aware Newspaper Policy:** Commercial/copyrighted newspaper e-paper scraping (`Mode A`) remains hard-blocked by [`rights_gate.ts`](apps/cloudflare/src/newspaper/rights_gate.ts) without written publisher redistribution evidence; the automated morning pack uses **Mode B** authorized summaries & original cards from PIB, GNews, and Serper.
+- **Strict Scope & Secret Separation:** GitHub Actions Secrets and Cloudflare Worker runtime bindings are managed separately and validated through [`environment.ts`](apps/cloudflare/src/config/environment.ts). Zero secrets are committed or printed in logs.
+
+---
+
+## Local Setup & Verification
+
+Prerequisites: Node.js `>=22.12`, Python `>=3.10` (`Pillow`, `PyYAML`, `ruff`), and Git.
 
 ```bash
 npm ci
 python -m pip install -r requirements-dev.txt
-npm run dev --workspace @exam-hub/dashboard
-```
 
-Open the local Vite URL printed by the command. The page has no external runtime API or font dependency. Worker local development is documented in [apps/cloudflare](apps/cloudflare/README.md). The owner manually deployed the health-only Worker; no automated deployment is included. See [deployment runbook](docs/DEPLOYMENT_RUNBOOK.md).
+# Apply D1 migrations 0001-0007 locally
+npx wrangler d1 migrations apply phase2a-local-only --local --config tests/fixtures/wrangler.phase2a.local.jsonc
 
-## Environment Variables
-No environment variables are required for the Phase 0 health Worker or Phase 1 offline tests. [.env.example](.env.example) lists **empty, future-only** names. Never commit populated environment files; use a secret manager and least-privilege credentials in future phases.
-
-## Testing
-
-```bash
+# Run full TypeScript typecheck, Vitest (Miniflare D1), and Vite production build
 npm run check
+
+# Run static validators, Ruff, and Python unit tests
 python scripts/validate.py
-ruff check scripts
 python scripts/validate_environments.py
+python scripts/validate_source_registry.py
+ruff check scripts
 python -m unittest discover -s tests/unit -p "test_*.py"
 ```
 
-`npm run check` typechecks both apps, runs Vitest and builds the landing page. The Python validator checks examples, local Markdown file links and common credential patterns; it is not a comprehensive security audit. See [testing strategy](docs/TESTING_STRATEGY.md).
+For staging provisioning, Worker secrets, and GitHub Actions deployment, follow [`docs/OWNER_SETUP_WIZARD.md`](docs/OWNER_SETUP_WIZARD.md) and [`docs/GITHUB_ACTIONS_STAGING_ARCHITECTURE.md`](docs/GITHUB_ACTIONS_STAGING_ARCHITECTURE.md).
 
-## Contribution Guidelines
-Discuss substantial work first and follow [CONTRIBUTING.md](CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md). Never submit credentials or personal data. See [SECURITY.md](SECURITY.md) for private reporting.
+---
 
-## License
-[All rights reserved](LICENSE). The repository is public, but no open-source license has been selected by the owner.
+## Disclaimer & License
 
-## Disclaimer
-This is an independent project and is not affiliated with any examination body, government agency, newspaper, Telegram, Google or Cloudflare. Future summaries do not replace official notices. Verify eligibility, deadlines, application links and exam details on the official source before acting. No exam coverage, timeliness or uninterrupted service is guaranteed.
-
-Infrastructure planning, boundaries and limitations are documented in [infrastructure plan](docs/INFRASTRUCTURE_PLAN.md). The [global configuration and source-intelligence policy](docs/GLOBAL_PROJECT_CONFIGURATION_POLICY.md) and [disabled candidate source inventory](config/source_registry/README.md) apply to future work.
+[All rights reserved](LICENSE). Summaries and alerts do not replace official commission notices; candidates must verify dates, eligibility, and links on the respective official government portals before applying.

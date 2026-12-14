@@ -7,7 +7,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'scripts'))
 from validate_environments import parse_example
-from validate_source_registry import GROUPS, validate_registry
+from validate_source_registry import (
+    GROUPS,
+    INTELLIGENCE_GROUPS,
+    validate_registry,
+    validate_source_intelligence,
+)
 
 
 class SourceRegistryTests(unittest.TestCase):
@@ -56,6 +61,39 @@ class SourceRegistryTests(unittest.TestCase):
     def test_duplicate_yaml_key_fails(self):
         with self.assertRaises(ValueError):
             parse_example('enabled: false\nenabled: true\n')
+
+
+class SourceIntelligenceRegistryTests(unittest.TestCase):
+    def setUp(self):
+        path = ROOT / 'config' / 'source_intelligence'
+        self.docs = {
+            group: parse_example((path / f'{group}.yaml').read_text(encoding='utf-8'))
+            for group in INTELLIGENCE_GROUPS
+        }
+
+    def test_all_phase2b_intelligence_profiles_valid(self):
+        self.assertEqual(validate_source_intelligence(self.docs), 38)
+
+    def test_fabricated_url_in_unknown_section_rejected(self):
+        self.docs['central']['sources'][0]['sections']['admit_card']['url'] = 'https://ssc.gov.in/fake'
+        with self.assertRaises(ValueError):
+            validate_source_intelligence(self.docs)
+
+    def test_off_domain_verified_section_rejected(self):
+        self.docs['bihar']['sources'][0]['sections']['recruitment']['url'] = 'https://evil-jobs.test/bpsc'
+        with self.assertRaises(ValueError):
+            validate_source_intelligence(self.docs)
+
+    def test_other_states_cannot_be_marked_verified_or_enabled(self):
+        self.docs['other_states']['sources'][0]['verification_status'] = 'VERIFIED'
+        with self.assertRaises(ValueError):
+            validate_source_intelligence(self.docs)
+
+    def test_pending_access_cannot_claim_verified_section(self):
+        pending = next(s for s in self.docs['central']['sources'] if s['verification_status'] == 'PENDING_ACCESS')
+        pending['sections']['recruitment'] = {'status': 'VERIFIED', 'url': f"https://{pending['official_domain']}/vacancies"}
+        with self.assertRaises(ValueError):
+            validate_source_intelligence(self.docs)
 
 
 if __name__ == '__main__':

@@ -48,7 +48,7 @@ async function readEvent() {
   return await sql('SELECT * FROM outbox_events LIMIT 1').first<{id:string;status:string;attempts:number;available_at:string;lease_owner:string}>();
 }
 describe('outbox reliability: local D1 emulator; Queue is a test double', () => {
-  beforeEach(setup, 10000);
+  beforeEach(setup);
   afterEach(async () => { if (mf) await mf.dispose(); });
   it('atomically creates one job and event, with audit; duplicate is idempotent', async () => {
     expect((await createJobWithOutbox(db,request,clock)).kind).toBe('created');

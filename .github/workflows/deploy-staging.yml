@@ -1,0 +1,390 @@
+name: Deploy Staging (Automated & Manual)
+
+on:
+  push:
+    branches:
+      - feat/phase-2-central-backend
+    paths:
+      - 'apps/cloudflare/**'
+      - 'apps/dashboard/**'
+      - '.github/workflows/deploy-staging.yml'
+  workflow_dispatch:
+    inputs:
+      provision_d1:
+        description: Create staging D1 database (exam-update-hub-staging-db) if absent
+        type: boolean
+        required: true
+        default: true
+      enable_queue:
+        description: Provision & bind staging Queue (exam-update-hub-staging-jobs)
+        type: boolean
+        required: true
+        default: false
+      cloudflare_queue_entitled:
+        description: Owner confirms Cloudflare account supports Free-tier Queues without unintended paid upgrade
+        type: boolean
+        required: true
+        default: false
+      apply_migrations:
+        description: Apply remote additive D1 migrations 0001-0007 to staging DB
+        type: boolean
+        required: true
+        default: true
+      sync_worker_secrets:
+        description: Sync staging Worker secrets via stdin without printing values
+        type: boolean
+        required: true
+        default: true
+      deploy_worker:
+        description: Deploy ONLY env.staging Worker + Dashboard assets (never production)
+        type: boolean
+        required: true
+        default: true
+      verify_telegram:
+        description: Run read-only Telegram getMe/getChat/getChatMember checks (never posts)
+        type: boolean
+        required: true
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-staging
+  cancel-in-progress: false
+
+jobs:
+  deploy-staging:
+    name: Controlled Staging Provision & Deploy
+    runs-on: ubuntu-latest
+    environment: staging
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies, run tests, and build Dashboard dist
+        run: |
+          npm ci
+          npm run check
+
+      - name: Validate required secrets, variables, and safety gates (names only)
+        env:
+          ADMIN_API_TOKEN: ${{ secrets.ADMIN_API_TOKEN }}
+          TELEGRAM_EXAM_ALERT_BOT_TOKEN: ${{ secrets.TELEGRAM_EXAM_ALERT_BOT_TOKEN }}
+          TELEGRAM_EXAM_CHAT_ID: ${{ vars.TELEGRAM_EXAM_CHAT_ID }}
+          TELEGRAM_MONITOR_CHAT_ID: ${{ vars.TELEGRAM_MONITOR_CHAT_ID }}
+          INPUT_ENABLE_QUEUE: ${{ inputs.enable_queue }}
+          INPUT_QUEUE_ENTITLED: ${{ inputs.cloudflare_queue_entitled }}
+        run: |
+          node -e '
+          const requiredSecrets = [
+            "CLOUDFLARE_API_TOKEN",
+            "ADMIN_API_TOKEN",
+            "TELEGRAM_EXAM_ALERT_BOT_TOKEN",
+          ];
+          const requiredVars = [
+            "CLOUDFLARE_ACCOUNT_ID",
+            "TELEGRAM_EXAM_CHAT_ID",
+            "TELEGRAM_MONITOR_CHAT_ID",
+          ];
+          const missing = [];
+          for (const k of [...requiredSecrets, ...requiredVars]) {
+            const val = (process.env[k] || "").trim();
+            if (!val) {
+              console.error(`MISSING: ${k}`);
+              missing.push(k);
+            } else {
+              console.log(`PASS: ${k} is present (value withheld)`);
+            }
+          }
+          if (missing.length > 0) process.exit(1);
+
+          const publicId = process.env.TELEGRAM_EXAM_CHAT_ID.trim();
+          const monitorId = process.env.TELEGRAM_MONITOR_CHAT_ID.trim();
+          if (publicId !== "@examupdatehub1") {
+            console.error("SAFETY BLOCK: TELEGRAM_EXAM_CHAT_ID must be @examupdatehub1.");
+            process.exit(1);
+          }
+          if (monitorId === "@examupdatehub1" || !/^-\d{5,20}$/.test(monitorId)) {
+            console.error("SAFETY BLOCK: TELEGRAM_MONITOR_CHAT_ID must be a private negative numeric group ID.");
+            process.exit(1);
+          }
+          if (process.env.INPUT_ENABLE_QUEUE === "true" && process.env.INPUT_QUEUE_ENTITLED !== "true") {
+            console.error("ENTITLEMENT BLOCK: enable_queue requires cloudflare_queue_entitled=true.");
+            process.exit(1);
+          }
+          console.log("PASS: Staging preflight and safety checks passed.");
+          '
+
+      - name: Verify Cloudflare authentication and account entitlement
+        env:
+          INPUT_ENABLE_QUEUE: ${{ inputs.enable_queue }}
+          INPUT_QUEUE_ENTITLED: ${{ inputs.cloudflare_queue_entitled }}
+        run: |
+          npx wrangler whoami
+          npx wrangler d1 list --json > /tmp/d1-list.json
+          node -e '
+          const list = JSON.parse(require("fs").readFileSync("/tmp/d1-list.json", "utf8"));
+          console.log(`Cloudflare D1 access verified. Existing databases count: ${Array.isArray(list) ? list.length : 0}`);
+          '
+          if [ "${INPUT_ENABLE_QUEUE}" = "true" ] && [ "${INPUT_QUEUE_ENTITLED}" = "true" ]; then
+            npx wrangler queues list
+          else
+            echo "Queue entitlement step skipped (enable_queue=${INPUT_ENABLE_QUEUE}, entitled=${INPUT_QUEUE_ENTITLED})."
+          fi
+
+      - name: Resolve or provision staging D1 database (exam-update-hub-staging-db)
+        id: staging_d1
+        env:
+          INPUT_PROVISION_D1: ${{ github.event_name == 'push' || inputs.provision_d1 }}
+          VAR_D1_ID: ${{ vars.STAGING_D1_DATABASE_ID }}
+        run: |
+          EXISTING_ID=$(node -e '
+          const list = JSON.parse(require("fs").readFileSync("/tmp/d1-list.json", "utf8"));
+          const match = Array.isArray(list) ? list.find(d => d.name === "exam-update-hub-staging-db") : null;
+          process.stdout.write(match && match.uuid ? match.uuid : "");
+          ')
+          if [ -n "${EXISTING_ID}" ]; then
+            echo "Resolved existing staging D1 UUID."
+            echo "database_id=${EXISTING_ID}" >> "$GITHUB_OUTPUT"
+          elif [ -n "${VAR_D1_ID}" ]; then
+            echo "Using STAGING_D1_DATABASE_ID variable."
+            echo "database_id=${VAR_D1_ID}" >> "$GITHUB_OUTPUT"
+          elif [ "${INPUT_PROVISION_D1}" = "true" ]; then
+            npx wrangler d1 create exam-update-hub-staging-db
+            npx wrangler d1 list --json > /tmp/d1-list-after.json
+            CREATED_ID=$(node -e '
+            const list = JSON.parse(require("fs").readFileSync("/tmp/d1-list-after.json", "utf8"));
+            const match = Array.isArray(list) ? list.find(d => d.name === "exam-update-hub-staging-db") : null;
+            if (!match || !match.uuid) process.exit(1);
+            process.stdout.write(match.uuid);
+            ')
+            echo "Created exam-update-hub-staging-db."
+            echo "database_id=${CREATED_ID}" >> "$GITHUB_OUTPUT"
+          else
+            echo "ERROR: exam-update-hub-staging-db not found and provision_d1=false."
+            exit 1
+          fi
+
+      - name: Provision staging Queue after entitlement verification
+        id: staging_queue
+        if: inputs.enable_queue == true && inputs.cloudflare_queue_entitled == true
+        run: |
+          if npx wrangler queues list | grep -q "exam-update-hub-staging-jobs"; then
+            echo "Resolved existing staging Queue: exam-update-hub-staging-jobs"
+          else
+            npx wrangler queues create exam-update-hub-staging-jobs --message-retention-period-secs 86400
+          fi
+          echo "queue_active=true" >> "$GITHUB_OUTPUT"
+
+      - name: Generate ephemeral gitignored Wrangler staging config (Worker + Dashboard Assets)
+        env:
+          D1_ID: ${{ steps.staging_d1.outputs.database_id }}
+          QUEUE_ACTIVE: ${{ steps.staging_queue.outputs.queue_active }}
+          TELEGRAM_EXAM_CHAT_ID: ${{ vars.TELEGRAM_EXAM_CHAT_ID }}
+          TELEGRAM_MONITOR_CHAT_ID: ${{ vars.TELEGRAM_MONITOR_CHAT_ID }}
+        run: |
+          node -e '
+          const fs = require("fs");
+          const stagingEnv = {
+            name: "exam-update-hub-staging-worker",
+            workers_dev: true,
+            triggers: { crons: ["0 * * * *"] },
+            assets: {
+              directory: "../dashboard/dist",
+              not_found_handling: "single-page-application",
+              run_worker_first: ["/health", "/api/*"],
+            },
+            vars: {
+              EXAM_HUB_ENV: "staging",
+              TELEGRAM_EXAM_CHAT_ID: process.env.TELEGRAM_EXAM_CHAT_ID.trim(),
+              TELEGRAM_MONITOR_CHAT_ID: process.env.TELEGRAM_MONITOR_CHAT_ID.trim(),
+            },
+            d1_databases: [
+              {
+                binding: "DB",
+                database_name: "exam-update-hub-staging-db",
+                database_id: process.env.D1_ID.trim(),
+                migrations_dir: "migrations",
+              },
+            ],
+          };
+          if (process.env.QUEUE_ACTIVE === "true") {
+            stagingEnv.queues = {
+              producers: [
+                {
+                  binding: "JOBS_QUEUE",
+                  queue: "exam-update-hub-staging-jobs",
+                },
+              ],
+            };
+          }
+          const cfg = {
+            name: "exam-update-hub-health",
+            main: "src/index.ts",
+            compatibility_date: "2025-04-01",
+            env: { staging: stagingEnv },
+          };
+          fs.writeFileSync("apps/cloudflare/wrangler.jsonc", JSON.stringify(cfg, null, 2));
+          console.log("Generated ephemeral staging-only wrangler.jsonc (Worker + Dashboard assets).");
+          '
+
+      - name: Apply remote D1 migrations 0001-0007 to staging
+        if: github.event_name == 'push' || inputs.apply_migrations == true
+        run: |
+          npx wrangler d1 migrations apply exam-update-hub-staging-db --env staging --remote -y --config apps/cloudflare/wrangler.jsonc
+
+      - name: Sync staging Worker runtime secrets securely via stdin
+        if: github.event_name == 'push' || inputs.sync_worker_secrets == true
+        env:
+          ADMIN_API_TOKEN: ${{ secrets.ADMIN_API_TOKEN }}
+          TELEGRAM_EXAM_ALERT_BOT_TOKEN: ${{ secrets.TELEGRAM_EXAM_ALERT_BOT_TOKEN }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+        run: |
+          node -e '
+          const { spawnSync } = require("child_process");
+          const payload = {
+            ADMIN_API_TOKEN: process.env.ADMIN_API_TOKEN.trim(),
+            TELEGRAM_EXAM_ALERT_BOT_TOKEN: process.env.TELEGRAM_EXAM_ALERT_BOT_TOKEN.trim(),
+          };
+          if ((process.env.GEMINI_API_KEY || "").trim()) {
+            payload.GEMINI_API_KEY = process.env.GEMINI_API_KEY.trim();
+          }
+          if ((process.env.GROQ_API_KEY || "").trim()) {
+            payload.GROQ_API_KEY = process.env.GROQ_API_KEY.trim();
+          }
+          console.log(`Uploading staging Worker secrets via stdin (${Object.keys(payload).join(", ")})...`);
+          const res = spawnSync(
+            "npx",
+            ["wrangler", "secret", "bulk", "--env", "staging", "--config", "apps/cloudflare/wrangler.jsonc"],
+            { input: JSON.stringify(payload), stdio: ["pipe", "inherit", "inherit"] }
+          );
+          process.exit(res.status ?? 1);
+          '
+
+      - name: Deploy ONLY staging Worker & Dashboard assets
+        id: deploy_step
+        if: github.event_name == 'push' || inputs.deploy_worker == true
+        run: |
+          DEPLOY_LOG=$(npx wrangler deploy --env staging --config apps/cloudflare/wrangler.jsonc)
+          WORKER_URL=$(node -e '
+          const m = (process.argv[1] || "").match(/https:\/\/[A-Za-z0-9._-]+\.workers\.dev/);
+          process.stdout.write(m ? m[0] : "");
+          ' "${DEPLOY_LOG}")
+          echo "worker_url=${WORKER_URL}" >> "$GITHUB_OUTPUT"
+          echo "Staging Worker + Dashboard deployment finished (${WORKER_URL})."
+
+      - name: Verify staging Dashboard, /health, & read-only Admin API
+        if: github.event_name == 'push' || inputs.deploy_worker == true
+        env:
+          DEPLOYED_URL: ${{ steps.deploy_step.outputs.worker_url }}
+          FALLBACK_URL: ${{ vars.STAGING_WORKER_URL }}
+          ADMIN_API_TOKEN: ${{ secrets.ADMIN_API_TOKEN }}
+        run: |
+          node -e '
+          async function fetchWithRetry(url, init = {}, attempts = 8) {
+            const headers = { "User-Agent": "ExamUpdateHubCI/1.0", ...(init.headers || {}) };
+            for (let i = 1; i <= attempts; i++) {
+              const res = await fetch(url, { ...init, headers });
+              if (res.ok || (res.status !== 404 && res.status !== 502 && res.status !== 503)) {
+                return res;
+              }
+              if (i < attempts) await new Promise((r) => setTimeout(r, 3000));
+            }
+            return fetch(url, { ...init, headers });
+          }
+
+          (async () => {
+            const base = (process.env.DEPLOYED_URL || process.env.FALLBACK_URL || "").trim();
+            if (!base) {
+              console.error("ERROR: Unable to determine staging Worker URL for verification.");
+              process.exit(1);
+            }
+            const dashRes = await fetchWithRetry(`${base}/`);
+            if (!dashRes.ok) {
+              console.error(`Dashboard / failed with HTTP ${dashRes.status}`);
+              process.exit(1);
+            }
+            console.log("PASS: GET / served Dashboard UI (HTTP 200).");
+
+            const healthRes = await fetchWithRetry(`${base}/health`);
+            if (!healthRes.ok) {
+              console.error(`Health check failed with HTTP ${healthRes.status}`);
+              process.exit(1);
+            }
+            console.log("PASS: GET /health returned HTTP 200.");
+
+            const hdr = { Authorization: `Bearer ${process.env.ADMIN_API_TOKEN.trim()}` };
+            const agentsRes = await fetchWithRetry(`${base}/api/admin/agents`, { headers: hdr });
+            if (!agentsRes.ok) {
+              console.error(`GET /api/admin/agents failed with HTTP ${agentsRes.status}`);
+              process.exit(1);
+            }
+            const agentsData = await agentsRes.json();
+            const count = Array.isArray(agentsData.agents) ? agentsData.agents.length : 0;
+            if (count !== 14) {
+              console.error(`Expected 14 registered agents, received ${count}`);
+              process.exit(1);
+            }
+            console.log("PASS: GET /api/admin/agents verified 14 registered agents in staging D1.");
+          })();
+          '
+
+      - name: Verify Telegram bot identity & channel/group metadata (read-only, zero sends)
+        if: github.event_name == 'push' || inputs.verify_telegram == true
+        env:
+          TELEGRAM_EXAM_ALERT_BOT_TOKEN: ${{ secrets.TELEGRAM_EXAM_ALERT_BOT_TOKEN }}
+          TELEGRAM_EXAM_CHAT_ID: ${{ vars.TELEGRAM_EXAM_CHAT_ID }}
+          TELEGRAM_MONITOR_CHAT_ID: ${{ vars.TELEGRAM_MONITOR_CHAT_ID }}
+        run: |
+          node -e '
+          (async () => {
+            const token = process.env.TELEGRAM_EXAM_ALERT_BOT_TOKEN.trim();
+            const base = `https://api.telegram.org/bot${token}`;
+
+            const meRes = await fetch(`${base}/getMe`);
+            const me = await meRes.json();
+            if (!me.ok || !me.result || !me.result.id) {
+              console.error("Telegram getMe verification failed.");
+              process.exit(1);
+            }
+            console.log(`PASS: Telegram bot identity verified (@${me.result.username}).`);
+
+            const monRes = await fetch(`${base}/getChat?chat_id=${encodeURIComponent(process.env.TELEGRAM_MONITOR_CHAT_ID.trim())}`);
+            const mon = await monRes.json();
+            if (!mon.ok || !mon.result) {
+              console.error("Telegram private monitoring group getChat verification failed.");
+              process.exit(1);
+            }
+            const monMemberRes = await fetch(
+              `${base}/getChatMember?chat_id=${encodeURIComponent(process.env.TELEGRAM_MONITOR_CHAT_ID.trim())}&user_id=${me.result.id}`
+            );
+            const monMember = await monMemberRes.json();
+            const monStatus = monMember?.result?.status || "unknown";
+            console.log(`PASS: Private monitoring group reachable (type=${mon.result.type}, bot_status=${monStatus}).`);
+
+            const chMemberRes = await fetch(
+              `${base}/getChatMember?chat_id=${encodeURIComponent(process.env.TELEGRAM_EXAM_CHAT_ID.trim())}&user_id=${me.result.id}`
+            );
+            const chMember = await chMemberRes.json();
+            if (!chMember.ok || !chMember.result || !["administrator", "creator"].includes(chMember.result.status)) {
+              console.error("Bot is not administrator of @examupdatehub1.");
+              process.exit(1);
+            }
+            console.log("PASS: @examupdatehub1 administrator permissions verified (zero messages sent).");
+          })();
+          '
+
+      - name: Remove ephemeral staging wrangler.jsonc
+        if: always()
+        run: rm -f apps/cloudflare/wrangler.jsonc

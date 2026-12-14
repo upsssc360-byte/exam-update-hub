@@ -4,6 +4,10 @@
   "name": "exam-update-hub-health",
   "main": "src/index.ts",
   "compatibility_date": "2025-04-01",
+  // Illustrative hourly cron schedule; active only when explicitly deployed with DB/JOBS_QUEUE bindings.
+  "triggers": {
+    "crons": ["0 * * * *"]
+  },
   "env": {
     "development": {
       "workers_dev": false,
@@ -14,5 +18,5 @@
       "vars": { "EXAM_HUB_ENV": "staging" }
     }
   }
-  // Production deliberately has no configuration in Phase 1.
+  // Production deliberately has no configuration in this milestone.
 }

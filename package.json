@@ -18,6 +18,9 @@
     "typescript": "~5.7.3",
     "vitest": "^4.1.12"
   },
+  "overrides": {
+    "ws": "^8.23.0"
+  },
   "engines": {
     "node": ">=22.12.0"
   },

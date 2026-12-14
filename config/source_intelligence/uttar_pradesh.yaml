@@ -1,0 +1,146 @@
+# Phase 2B Source Intelligence Registry — Uttar Pradesh
+version: 1
+jurisdiction: uttar_pradesh
+verified_audit_timestamp: "2026-12-02T05:02:00Z"
+sources:
+  - id: uppsc
+    organization: Uttar Pradesh Public Service Commission
+    category: state_commission
+    official_domain: uppsc.up.nic.in
+    official_homepage: https://uppsc.up.nic.in/
+    page_render_mode: dynamic_server
+    extraction_method: html
+    verification_status: PARTIAL
+    last_verified_at: "2026-12-02T05:02:00Z"
+    known_restrictions:
+      - "Homepage templates contain Angular/client-side bindings for menu labels alongside server-rendered Open_PDF_DB.aspx result/notice links."
+    failure_policy: disable_and_reverify
+    sections:
+      recruitment:
+        status: VERIFIED
+        url: https://uppsc.up.nic.in/CandidatePages/Notifications.aspx
+        page_title: "All Notifications"
+      latest_notices:
+        status: VERIFIED
+        url: https://uppsc.up.nic.in/FooterPages/Latest-News
+      admit_card:
+        status: VERIFIED
+        url: https://uppsc.up.nic.in/CandidatePages/Advertismentwise_DownloadDocument.aspx?inptprmtr=ac
+      exam_city: { status: UNKNOWN, url: null }
+      exam_calendar:
+        status: VERIFIED
+        url: https://uppsc.up.nic.in/PublicPages/Examinations_Details.aspx?ID=EC
+      answer_key: { status: UNKNOWN, url: null }
+      result: { status: UNKNOWN, url: null }
+      merit_list: { status: UNKNOWN, url: null }
+      document_verification: { status: UNKNOWN, url: null }
+      corrigendum: { status: UNKNOWN, url: null }
+    pdf_locations:
+      - https://uppsc.up.nic.in/Open_PDF_DB.aspx
+    evidence:
+      - "GET https://uppsc.up.nic.in/ -> HTTP 200, 148 links; CandidatePages/Notifications.aspx HTTP 200."
+
+  - id: upsssc
+    organization: Uttar Pradesh Subordinate Services Selection Commission
+    category: state_commission
+    official_domain: upsssc.gov.in
+    official_homepage: https://upsssc.gov.in/
+    page_render_mode: dynamic_server
+    extraction_method: html
+    verification_status: PARTIAL
+    last_verified_at: "2026-12-02T05:02:00Z"
+    known_restrictions:
+      - "GET https://upsssc.gov.in/AllNotifications.aspx redirected to https://upsssc.gov.in/Default.aspx; direct homepage Notice Board & News.aspx routes remain primary."
+    failure_policy: disable_and_reverify
+    sections:
+      recruitment:
+        status: VERIFIED
+        url: https://upsssc.gov.in/News.aspx?id=9
+      latest_notices:
+        status: VERIFIED
+        url: https://upsssc.gov.in/News.aspx?id=1
+      admit_card:
+        status: VERIFIED
+        url: https://upsssc.gov.in/Online_App/AdmitCard.aspx?ID=MAIN
+      exam_city:
+        status: VERIFIED
+        url: https://upsssc.gov.in/upssscadvdistinti/AdmitCard_wc.aspx?ID=MAIN&L=ac
+      exam_calendar:
+        status: VERIFIED
+        url: https://upsssc.gov.in/GroupNews.aspx?id=6
+      answer_key:
+        status: VERIFIED
+        url: https://upsssc.gov.in/Online_App/Syllabus_PostWise.aspx?ID=902
+      result:
+        status: VERIFIED
+        url: https://upsssc.gov.in/ResultsDire.aspx
+      merit_list: { status: UNKNOWN, url: null }
+      document_verification:
+        status: VERIFIED
+        url: https://upsssc.gov.in/Online_App/Download_InterviewLetter_Exam.aspx?ID=DV
+      corrigendum: { status: UNKNOWN, url: null }
+    evidence:
+      - "GET https://upsssc.gov.in/ -> HTTP 200, 81 links; direct notice/admit/exam-city/result/DV links verified on homepage."
+
+  - id: upprpb
+    organization: Uttar Pradesh Police Recruitment & Promotion Board
+    category: state_police_board
+    official_domain: uppbpb.gov.in
+    official_homepage: https://uppbpb.gov.in/
+    page_render_mode: dynamic_server
+    extraction_method: html
+    verification_status: PARTIAL
+    last_verified_at: "2026-12-02T05:02:00Z"
+    known_restrictions: []
+    failure_policy: disable_and_reverify
+    sections:
+      recruitment:
+        status: VERIFIED
+        url: https://uppbpb.gov.in/Home/DirectRecruitment
+      latest_notices:
+        status: VERIFIED
+        url: https://uppbpb.gov.in/Home/Notice
+      admit_card: { status: UNKNOWN, url: null }
+      exam_city: { status: UNKNOWN, url: null }
+      exam_calendar:
+        status: VERIFIED
+        url: https://uppbpb.gov.in/Home/SpecialDates
+      answer_key: { status: UNKNOWN, url: null }
+      result:
+        status: VERIFIED
+        url: https://uppbpb.gov.in/Home/Result
+      merit_list: { status: UNKNOWN, url: null }
+      document_verification: { status: UNKNOWN, url: null }
+      corrigendum: { status: UNKNOWN, url: null }
+    pdf_locations:
+      - https://uppbpb.gov.in/FilesUploaded/Notice/
+    evidence:
+      - "GET https://uppbpb.gov.in/Home/Notice -> HTTP 200, 107 links; /Home/Result -> HTTP 200, 53 links."
+
+  - id: up_police
+    organization: Uttar Pradesh Police (Official Portal)
+    category: state_police_department
+    official_domain: uppolice.gov.in
+    official_homepage: https://uppolice.gov.in/
+    page_render_mode: dynamic_server
+    extraction_method: html
+    verification_status: PARTIAL
+    last_verified_at: "2026-12-02T04:58:00Z"
+    known_restrictions:
+      - "Primary recruitment notices belong to UPPRPB (uppbpb.gov.in); uppolice.gov.in hosts departmental circulars and press releases."
+    failure_policy: disable_and_reverify
+    sections:
+      recruitment: { status: UNKNOWN, url: null }
+      latest_notices:
+        status: VERIFIED
+        url: https://uppolice.gov.in/frmPressRelease.aspx?dgphq&cd=NAA0ADkANQA%3D
+      admit_card: { status: UNKNOWN, url: null }
+      exam_city: { status: UNKNOWN, url: null }
+      exam_calendar: { status: UNKNOWN, url: null }
+      answer_key: { status: UNKNOWN, url: null }
+      result: { status: UNKNOWN, url: null }
+      merit_list: { status: UNKNOWN, url: null }
+      document_verification: { status: UNKNOWN, url: null }
+      corrigendum: { status: UNKNOWN, url: null }
+    evidence:
+      - "GET https://uppolice.gov.in/ -> HTTP 200, 957 links."

@@ -28,7 +28,12 @@ class SchemaTests(unittest.TestCase):
     def test_all_migrations_and_foreign_keys_enabled(self):
         tables = {r[0] for r in self.db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         self.assertEqual(tables, {'sources', 'jobs', 'content_items', 'deliveries', 'audit_logs',
-                                  'system_health', 'approvals', 'outbox_events', 'job_processing_leases'})
+                                  'system_health', 'approvals', 'outbox_events', 'job_processing_leases',
+                                  'source_profiles', 'exam_updates', 'newspaper_rights_evidence',
+                                  'source_snapshots', 'scheduler_runs', 'publication_caps',
+                                  'telegram_delivery_attempts', 'ai_verification_assessments',
+                                  'agent_registry', 'agent_executions', 'orchestrator_state',
+                                  'monitoring_notifications'})
         self.assertEqual(self.db.execute('PRAGMA foreign_keys').fetchone()[0], 1)
         self.assertEqual(self.db.execute('PRAGMA foreign_key_check').fetchall(), [])
 
