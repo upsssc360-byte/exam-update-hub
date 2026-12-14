@@ -13,6 +13,7 @@ FONT_CANDIDATES = (
     'C:/Windows/Fonts/Nirmala.ttc',
     'C:/Windows/Fonts/mangal.ttf',
     '/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf',
+    '/usr/share/fonts/truetype/lohit-devanagari/Lohit-Devanagari.ttf',
     '/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf',
     '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',
 )
@@ -21,6 +22,7 @@ BOLD_FONT_CANDIDATES = (
     'C:/Windows/Fonts/Nirmala.ttc',
     'C:/Windows/Fonts/mangalb.ttf',
     '/usr/share/fonts/truetype/noto/NotoSansDevanagari-Bold.ttf',
+    '/usr/share/fonts/truetype/lohit-devanagari/Lohit-Devanagari.ttf',
     '/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf',
     '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf',
 )
