@@ -10,6 +10,8 @@ import type { QueueMessage } from '../../apps/cloudflare/src/queue/message';
 import worker from '../../apps/cloudflare/src/index';
 import { handleScheduledTick } from '../../apps/cloudflare/src/scheduler/orchestrator';
 import { createJobWithOutbox } from '../../apps/cloudflare/src/outbox/create';
+import { approveReviewedText } from '../../apps/cloudflare/src/security/reviewer_approval';
+import { deliverReviewedPublication } from '../../apps/cloudflare/src/telegram/durable_journal';
 let mf:Miniflare;let db:AtomicDatabase;
 const time='2026-12-01T00:00:00.000Z';const now=new Date(time);
 const valid={sourceId:'agency',targetId:'latest_notices',dryRun:true};
@@ -46,6 +48,41 @@ describe('source.poll local D1 and mock HTTP transport',()=>{
     const job=await db.prepare('SELECT job_type FROM jobs WHERE id=?').bind(messages[0].jobId).first();expect(job).toEqual({job_type:'source.poll'});
     const pending=await db.prepare("SELECT count(*) AS n FROM outbox_events e JOIN jobs j ON e.job_id=j.id WHERE j.job_type='foundation.noop' AND e.status='pending'").first<{n:number}>();expect(pending?.n).toBe(1);
   });
+  it('runs a scheduled source job through the real Queue handler into pending human review',async()=>{
+    const messages:QueueMessage[]=[];const queue={async send(m:QueueMessage){messages.push(m);}};
+    const tick=await handleScheduledTick({db,queue,now,reviewedSourcePollingEnabled:true,consumerEnabled:true,deploymentVerified:true});
+    expect(tick).toMatchObject({executed:true,dispatched:1});expect(messages).toHaveLength(1);
+    let fetches=0,acks=0,retries=0;
+    vi.stubGlobal('fetch',async()=>{fetches++;return okay();});
+    await worker.queue({messages:[{body:messages[0],ack(){acks++;},retry(){retries++;}}]},
+      {DB:db,SOURCE_POLL_CONSUMER_ENABLED:'true',JOBS_DLQ:{async send(){throw Error('unexpected DLQ');}}});
+    expect({fetches,acks,retries}).toEqual({fetches:1,acks:1,retries:0});
+    expect(await db.prepare('SELECT status FROM jobs WHERE id=?').bind(messages[0].jobId).first()).toEqual({status:'completed'});
+    expect(await db.prepare('SELECT verification_status,approved_by FROM exam_updates').first())
+      .toEqual({verification_status:'VERIFICATION_PENDING',approved_by:null});
+    expect(await db.prepare('SELECT approval_status FROM approvals').first()).toEqual({approval_status:'pending'});
+    expect(await count('deliveries')).toBe(0);
+  });
+  it('links scheduled discovery, authenticated-review fixture and journal delivery without duplicate sends',async()=>{
+    for(const sql of statements(readFileSync('apps/cloudflare/migrations/0008_publication_journal.sql','utf8')))await db.prepare(sql).run();
+    const messages:QueueMessage[]=[];const queue={async send(m:QueueMessage){messages.push(m);}};
+    expect((await handleScheduledTick({db,queue,now,reviewedSourcePollingEnabled:true,consumerEnabled:true,deploymentVerified:true})).executed).toBe(true);
+    vi.stubGlobal('fetch',async()=>okay());let acks=0;
+    await worker.queue({messages:[{body:messages[0],ack(){acks++;},retry(){throw Error('unexpected retry');}}]},
+      {DB:db,SOURCE_POLL_CONSUMER_ENABLED:'true',JOBS_DLQ:{async send(){throw Error('unexpected DLQ');}}});
+    expect(acks).toBe(1);
+    const update=await db.prepare('SELECT id,content_hash,official_source_url FROM exam_updates').first<{id:string;content_hash:string;official_source_url:string}>();
+    expect(update).not.toBeNull();const reviewed='सत्यापित भर्ती सूचना: आधिकारिक वेबसाइट पर विवरण देखें।';
+    const review=await approveReviewedText({db,updateId:update!.id,expectedContentHash:update!.content_hash,expectedSourceUrl:update!.official_source_url,
+      reviewedText:reviewed,assertion:'local-fixture',verifyReviewer:async()=>({actorId:'cf-access:fixture-reviewer'}),now:new Date()});
+    expect(review.kind).toBe('approved');
+    const publication=await db.prepare('SELECT id,state FROM publication_journal').first<{id:string;state:string}>();
+    expect(publication?.state).toBe('pending');let sends=0;
+    const sender={async sendText(destination:string,text:string){sends++;expect(destination).toBe('@examupdatehub1');expect(text).toBe(reviewed);return {kind:'sent' as const,messageId:77};}};
+    expect(await deliverReviewedPublication(db,publication!.id,sender,new Date())).toBe('sent');
+    expect(await deliverReviewedPublication(db,publication!.id,sender,new Date())).toBe('not_claimed');expect(sends).toBe(1);
+    expect(await db.prepare('SELECT state,external_message_id FROM publication_journal').first()).toEqual({state:'sent',external_message_id:'77'});
+  });
   it('records no reviewed sources as a failed tick instead of a green success',async()=>{
     await db.prepare("UPDATE source_profiles SET enabled=0 WHERE id='agency'").run();
     const result=await handleScheduledTick({db,queue:{async send(){}},now,reviewedSourcePollingEnabled:true,consumerEnabled:true,deploymentVerified:true});
@@ -62,6 +99,7 @@ describe('source.poll local D1 and mock HTTP transport',()=>{
     const log=await db.prepare("SELECT result,metadata_json FROM audit_logs WHERE action='scheduler_degraded'").first<{result:string;metadata_json:string}>();
     expect(log?.result).toBe('failed');expect(JSON.parse(log!.metadata_json)).toEqual({reason:'SOURCE_POLL_UNRESOLVED_FAILURES',jobIssue:true,outboxIssue:false});
     expect((await db.prepare('SELECT status FROM jobs WHERE id=?').bind(old.job.id).first<{status:string}>())?.status).toBe('dead_letter');
+    expect(await count('jobs')).toBe(1); // No new poll is queued while a terminal failure is unresolved.
   });
   it('reports a long-dispatched source job without treating unrelated jobs as source failures',async()=>{
     const old=new Date(now.getTime()-600_000);
@@ -79,6 +117,7 @@ describe('source.poll local D1 and mock HTTP transport',()=>{
     const result=await handleScheduledTick({db,queue:{async send(){}},now,reviewedSourcePollingEnabled:true,consumerEnabled:true,deploymentVerified:true});
     expect(result).toMatchObject({executed:false,reason:'SOURCE_POLL_UNRESOLVED_FAILURES',issues:1});
     expect((await db.prepare('SELECT status FROM outbox_events WHERE job_id=?').bind(old.job.id).first<{status:string}>())?.status).toBe('dead_letter');
+    expect(await count('jobs')).toBe(1);
   });
   it('detects a stale processing source job without a lease',async()=>{
     const old=new Date(now.getTime()-600_000);
@@ -88,6 +127,15 @@ describe('source.poll local D1 and mock HTTP transport',()=>{
     const result=await handleScheduledTick({db,queue:{async send(){}},now,reviewedSourcePollingEnabled:true,consumerEnabled:true,deploymentVerified:true});
     expect(result).toMatchObject({executed:false,reason:'SOURCE_POLL_UNRESOLVED_FAILURES',issues:2});
     expect((await db.prepare('SELECT status FROM jobs WHERE id=?').bind(job.job.id).first<{status:string}>())?.status).toBe('processing');
+  });
+  it('still recovers an expired dispatch lease instead of treating it as a terminal blocker',async()=>{
+    await enqueueSourceIntelligenceJob(db,{jobType:'source.poll',payload:valid,idempotencyKey:'recoverable-outbox'},now);
+    await db.prepare("UPDATE outbox_events SET status='leased',lease_owner='old',lease_expires_at=? WHERE status='pending'")
+      .bind(new Date(now.getTime()+60_000).toISOString()).run();
+    const later=new Date(now.getTime()+61_000);const messages:QueueMessage[]=[];
+    const result=await handleScheduledTick({db,queue:{async send(m){messages.push(m);}},now:later,
+      reviewedSourcePollingEnabled:true,consumerEnabled:true,deploymentVerified:true});
+    expect(result.executed).toBe(true);expect(result.recovered).toBe(1);expect(messages.length).toBeGreaterThan(0);
   });
   it('does not report unrelated dead-lettered jobs as source failures',async()=>{
     const unrelated=await createJobWithOutbox(db,{jobType:'foundation.noop',payload:{},idempotencyKey:'unrelated-dead'},now);

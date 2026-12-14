@@ -11,7 +11,7 @@ import { buildDeduplicationKey, computeContentHash, type ExamUpdateRecord } from
 import type { AtomicDatabase } from '../outbox/create';
 import { dispatchOne, recoverOneExpired, type QueueProducer } from '../outbox/dispatcher';
 import { inspectReconciliation } from '../outbox/reconcile';
-import { inspectSourcePollHealth } from './source_poll_health';
+import { inspectBlockingSourcePollFailures, inspectSourcePollHealth } from './source_poll_health';
 import { enqueueSourceIntelligenceJob, writeSanitizedAuditLog } from '../outbox/source_jobs';
 import { parseHtmlSectionFixture } from '../sources/adapters';
 import type { SourceProfile, SourceSectionKey } from '../sources/registry';
@@ -116,6 +116,21 @@ export async function handleScheduledTick(params: {
   await params.db.prepare(`INSERT INTO scheduler_runs(id,correlation_id,started_at,sources_scanned,jobs_enqueued,status)
     VALUES(?,?,?,0,0,'running')`).bind(runId,crypto.randomUUID(),timestamp).run();
   try {
+    // Do not enqueue more work while a prior source job is terminal or stuck.
+    // Recoverable pending/outbox leases are intentionally not blockers here.
+    const blockers=await inspectBlockingSourcePollFailures(params.db,now);
+    if(blockers.jobIssue || blockers.outboxIssue) {
+      const completedAt=new Date().toISOString();
+      await params.db.batch([
+        params.db.prepare("UPDATE scheduler_runs SET completed_at=?,status='failed' WHERE id=? AND status='running'")
+          .bind(completedAt,runId),
+        params.db.prepare(`INSERT INTO audit_logs(id,actor_type,actor_id,action,resource_type,resource_id,result,metadata_json,created_at)
+          VALUES(?,'system','source_scheduler','scheduler_degraded','scheduler_run',?,'failed',?,?)`)
+          .bind(crypto.randomUUID(),runId,JSON.stringify({reason:'SOURCE_POLL_UNRESOLVED_FAILURES',jobIssue:blockers.jobIssue,outboxIssue:blockers.outboxIssue}),completedAt),
+      ]);
+      return {executed:false,reason:'SOURCE_POLL_UNRESOLVED_FAILURES',dispatched:0,recovered:0,
+        issues:Number(blockers.jobIssue)+Number(blockers.outboxIssue)};
+    }
     const result=await scheduleReviewedSourcePolls(params.db,params.queue,now);
     const health=await inspectSourcePollHealth(params.db,now);
     const issueCount=Number(result.eligible===0)+Number(result.degraded)+Number(health.jobIssue)+Number(health.outboxIssue);

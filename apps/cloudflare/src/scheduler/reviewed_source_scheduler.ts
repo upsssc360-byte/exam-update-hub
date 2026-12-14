@@ -34,7 +34,7 @@ export async function scheduleReviewedSourcePolls(db:AtomicDatabase,queue:QueueP
   for(const item of selected){
     const key=await hashKey(`${item.sourceId}\n${item.section}`);
     const result=await enqueueSourceIntelligenceJob(db,{jobType:'source.poll',
-      payload:{sourceId:item.sourceId,targetId:item.section},idempotencyKey:`poll:${hour}:${key}`},now);
+      payload:{sourceId:item.sourceId,targetId:item.section,dryRun:true},idempotencyKey:`poll:${hour}:${key}`},now);
     if(result.kind==='created')enqueued++;
   }
   for(let i=0;i<10;i++){
