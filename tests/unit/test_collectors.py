@@ -1,12 +1,15 @@
 """Offline unit tests for live collectors, PNG card renderer, and caption builders."""
-from pathlib import Path
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pymupdf
 
-from scripts.collectors.card_renderer import render_morning_digest_pack, render_notice_card
+from scripts.collectors.card_renderer import (
+    render_morning_digest_pack,
+    render_notice_card,
+)
 from scripts.collectors.court_and_news import (
     NewsDigestItem,
     classify_student_section,
@@ -20,8 +23,16 @@ from scripts.collectors.court_and_news import (
     is_official_exam_url,
     is_official_x_url,
 )
-from scripts.collectors.official_sites import CollectedNotice, LIVE_PORTAL_SPECS, parse_anchor_notices, parse_uppsc_notifications
-from scripts.collectors.pdf_renderer import extract_student_epaper_pages, render_pdf_first_page
+from scripts.collectors.official_sites import (
+    LIVE_PORTAL_SPECS,
+    CollectedNotice,
+    parse_anchor_notices,
+    parse_uppsc_notifications,
+)
+from scripts.collectors.pdf_renderer import (
+    extract_student_epaper_pages,
+    render_pdf_first_page,
+)
 from scripts.collectors.run_pipeline import (
     _try_download_official_pdf,
     format_digest_caption,

@@ -4,6 +4,8 @@ import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { makeReviewerVerifier } from '../../apps/cloudflare/src/security/reviewer_identity';
 import { approveReviewedText } from '../../apps/cloudflare/src/security/reviewer_approval';
+import { recordObservedMessage } from '../../apps/cloudflare/src/telegram/reconciliation';
+import { createReviewedTextTransport } from '../../apps/cloudflare/src/telegram/reviewed_text_transport';
 import type { AtomicDatabase } from '../../apps/cloudflare/src/outbox/create';
 import { enqueueReviewedPublication, deliverReviewedPublication, markOneStalePublicationUnknown } from '../../apps/cloudflare/src/telegram/durable_journal';
 
@@ -74,7 +76,7 @@ describe('durable publication journal (local D1 and mock transport only)',()=>{
   beforeEach(async()=>{
     mf=new Miniflare(convertV4MiniflareOptions({modules:true,script:'export default {fetch(){return new Response("local")}}',d1Databases:['DB']}));
     db=await mf.getD1Database('DB') as unknown as AtomicDatabase;
-    for (const file of ['0001_initial_schema.sql','0002_job_indexes.sql','0003_approval_system.sql','0004_transactional_outbox.sql','0005_source_intelligence.sql','0008_publication_journal.sql'])
+    for (const file of ['0001_initial_schema.sql','0002_job_indexes.sql','0003_approval_system.sql','0004_transactional_outbox.sql','0005_source_intelligence.sql','0008_publication_journal.sql','0009_publication_observations.sql'])
       for (const statement of statements(readFileSync(`apps/cloudflare/migrations/${file}`,'utf8'))) await db.prepare(statement).run();
     await db.prepare(`INSERT INTO source_profiles(id,organization,jurisdiction,official_domain,verification_status,enabled,sections_json,last_verified_at,created_at,updated_at)
       VALUES('agency','Agency','central','agency.gov.in','VERIFIED',1,?,?,?,?)`).bind(
@@ -90,6 +92,21 @@ describe('durable publication journal (local D1 and mock transport only)',()=>{
     expect(await deliverReviewedPublication(db,journal!.id,sender,clock)).toBe('sent');
     const audit=await db.prepare("SELECT actor_id FROM audit_logs WHERE action='publication_review_approved'").first<{actor_id:string}>();
     expect(audit?.actor_id).toBe('cf-access:human-1');
+  });
+  it('takes signed approval to a journal and mock HTTP transport without a live request',async()=>{
+    await seedPending();const auth=await verifiedToken();
+    const review=await approveReviewedText({db,updateId:'pending',expectedContentHash,expectedSourceUrl,reviewedText:text,...auth,now:clock});
+    if(review.kind!=='approved') throw Error('unexpected approval');
+    const journal=await db.prepare('SELECT id FROM publication_journal WHERE review_id=?').bind(review.reviewId).first<{id:string}>();
+    let calls=0;
+    const fakeFetch:typeof fetch=async (_url,init)=>{
+      calls++;expect(JSON.parse(String(init?.body)).text).toBe(text);
+      return Response.json({ok:true,result:{message_id:100,chat:{type:'channel',username:'examupdatehub1'}}});
+    };
+    const sender=createReviewedTextTransport('123456:abcdefghijklmnopqrstuvwxyz012345',fakeFetch);
+    expect(await deliverReviewedPublication(db,journal!.id,sender,clock)).toBe('sent');
+    expect(await deliverReviewedPublication(db,journal!.id,sender,clock)).toBe('not_claimed');
+    expect(calls).toBe(1);
   });
   it('rejects approval of a stale source preview and blocks later URL changes',async()=>{
     await seedPending();const auth=await verifiedToken();
@@ -144,6 +161,27 @@ describe('durable publication journal (local D1 and mock transport only)',()=>{
     expect(await row(id)).toEqual({state:'unknown',outcome_code:'AMBIGUOUS_SEND',external_message_id:null});
     await seed(2);const id2=await intent('review-2');
     expect(await deliverReviewedPublication(db,id2,{async sendText(){return {kind:'sent',messageId:0};}},clock)).toBe('unknown');
+  });
+  it('records individually authenticated observations of unknown outcomes without retry or false proof',async()=>{
+    await seed(); const id=await intent(); const auth=await verifiedToken();
+    const args={db,publicationId:id,messageId:44,...auth,now:clock};
+    expect(await recordObservedMessage(args)).toBe('already_recorded_or_not_unknown');
+    expect(await deliverReviewedPublication(db,id,{async sendText(){throw Error('timeout');}},clock)).toBe('unknown');
+    expect(await recordObservedMessage({...args,assertion:'bad'})).toBe('unauthorized');
+    expect(await recordObservedMessage({...args,messageId:0})).toBe('invalid');
+    expect(await recordObservedMessage(args)).toBe('recorded');
+    expect(await recordObservedMessage(args)).toBe('already_recorded_or_not_unknown');
+    await seed(2); const second=await intent('review-2');
+    await deliverReviewedPublication(db,second,{async sendText(){throw Error('timeout');}},clock);
+    expect(await recordObservedMessage({...args,publicationId:second})).toBe('already_recorded_or_not_unknown');
+    const observation=await db.prepare('SELECT external_message_id,observer_id FROM publication_observations WHERE publication_id=?').bind(id).first();
+    expect(observation).toEqual({external_message_id:'44',observer_id:'cf-access:human-1'});
+    expect((await row(id))?.state).toBe('unknown');
+    expect(await deliverReviewedPublication(db,id,sender,clock)).toBe('not_claimed');
+    await expect(db.prepare('DELETE FROM publication_observations WHERE publication_id=?').bind(id).run()).rejects.toThrow();
+    await expect(db.prepare("UPDATE publication_observations SET observer_id='cf-access:other' WHERE publication_id=?").bind(id).run()).rejects.toThrow();
+    const audit=await db.prepare("SELECT actor_id FROM audit_logs WHERE action='publication_observed' AND resource_id=?").bind(id).first<{actor_id:string}>();
+    expect(audit?.actor_id).toBe('cf-access:human-1');
   });
   it('survives database failure after send without sending again',async()=>{
     await seed();const id=await intent();let calls=0;
