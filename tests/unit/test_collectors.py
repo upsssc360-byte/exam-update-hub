@@ -4,21 +4,31 @@ import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
 
+import pymupdf
+
 from scripts.collectors.card_renderer import render_morning_digest_pack, render_notice_card
 from scripts.collectors.court_and_news import (
     NewsDigestItem,
     classify_student_section,
+    fetch_jagranjosh_student_news,
+    fetch_official_x_updates_via_serper,
+    fetch_sarkariresult_verified_updates,
     fetch_serper_court_and_exam_updates,
     fetch_spa_portal_updates_via_serper,
+    is_approved_source_url,
     is_exam_relevant_news,
     is_official_exam_url,
+    is_official_x_url,
 )
 from scripts.collectors.official_sites import CollectedNotice, LIVE_PORTAL_SPECS, parse_anchor_notices, parse_uppsc_notifications
+from scripts.collectors.pdf_renderer import extract_student_epaper_pages, render_pdf_first_page
 from scripts.collectors.run_pipeline import (
     _try_download_official_pdf,
     format_digest_caption,
     format_morning_card_caption,
+    format_morning_text_digest,
     format_notice_caption,
+    format_notice_message,
     resolve_worker_url_from_cloudflare,
     sync_notices_to_worker,
 )
@@ -82,12 +92,43 @@ class CollectorsAndCardTests(unittest.TestCase):
 
         cap = format_notice_caption(notice)
         self.assertIn('https://t.me/examupdatehub1', cap)
-        digest_cap = format_digest_caption('2026-12-02', 6, 4)
-        self.assertIn('6 हिंदी + 4 English', digest_cap)
+        msg = format_notice_message(notice)
+        self.assertIn('🟢', msg)
+        self.assertIn('<blockquote>', msg)
+        self.assertIn('https://uppsc.up.nic.in/CandidatePages/Notifications.aspx', msg)
+        digest_cap = format_digest_caption('2026-12-02', 10)
+        self.assertIn('10 Pages', digest_cap)
+        text_digest = format_morning_text_digest(hi_items[:2], '2026-12-02', heading='Hindi Brief')
+        self.assertIn('Hindi Brief', text_digest)
+        self.assertIn('https://t.me/examupdatehub1', text_digest)
         burst_cap = format_morning_card_caption(hi_items[0])
         self.assertTrue(burst_cap.startswith('🔰'))
         self.assertIn('✔️', burst_cap)
         self.assertIn('https://t.me/examupdatehub1', burst_cap)
+
+    def test_real_pdf_page1_and_student_epaper_page_filter(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            sample_pdf = tmp_dir / 'sample.pdf'
+            with pymupdf.open() as doc:
+                p0 = doc.new_page()
+                p0.insert_text((72, 72), 'UPPSC Official Notification Front Page Vacancy 2026')
+                p1 = doc.new_page()
+                p1.insert_text((72, 72), 'Horoscope Astrology Rashifal classifieds')
+                p2 = doc.new_page()
+                p2.insert_text((72, 72), 'RBI monetary policy GDP inflation economy report')
+                doc.save(str(sample_pdf))
+
+            page1_png = render_pdf_first_page(sample_pdf, tmp_dir / 'page1.png')
+            self.assertIsNotNone(page1_png)
+            self.assertTrue(page1_png.read_bytes().startswith(b'\x89PNG'))
+
+            cuttings = extract_student_epaper_pages(sample_pdf, tmp_dir / 'cuts', max_pages=3)
+            self.assertEqual(len(cuttings), 2)
+            self.assertEqual(cuttings[0][1], 'FRONT PAGE / मुख्य पृष्ठ')
+            self.assertEqual(cuttings[1][1], 'ECONOMY / आर्थिक')
+            for png_path, _ in cuttings:
+                self.assertTrue(png_path.read_bytes().startswith(b'\x89PNG'))
 
     def test_all_india_portal_specs_and_pdf_domain_guard(self):
         ids = {spec[0] for spec in LIVE_PORTAL_SPECS}
@@ -115,6 +156,10 @@ class CollectorsAndCardTests(unittest.TestCase):
         self.assertTrue(is_official_exam_url('https://allahabadhighcourt.in/'))
         self.assertFalse(is_official_exam_url('https://www.careers360.com/exams/ssc-chsl'))
         self.assertFalse(is_official_exam_url('https://www.shiksha.com/news/ssc'))
+        self.assertTrue(is_official_x_url('https://x.com/PIB_India/status/123456'))
+        self.assertFalse(is_official_x_url('https://x.com/random_blog/status/123'))
+        self.assertTrue(is_approved_source_url('https://x.com/RailMinIndia/status/99'))
+        self.assertFalse(is_approved_source_url('https://www.careers360.com/'))
         self.assertFalse(is_official_exam_url('https://www.sarkariresult.com/'))
 
         mock_resp = MagicMock()
@@ -131,6 +176,33 @@ class CollectorsAndCardTests(unittest.TestCase):
             self.assertEqual([c.source_url for c in court], ['https://ssc.gov.in/notice.pdf'])
             spa = fetch_spa_portal_updates_via_serper('k-test')
             self.assertEqual([s.source_url for s in spa], ['https://ssc.gov.in/notice.pdf'])
+
+    def test_jagranjosh_official_x_and_sarkariresult_verified_links(self):
+        serper_jj = MagicMock()
+        serper_jj.read.return_value = b'{"organic":[{"title":"RBI launches digital rupee update 2026","link":"https://www.jagranjosh.com/current-affairs/rbi-2026","snippet":"economy"}]}'
+        serper_jj.__enter__.return_value = serper_jj
+        with patch('urllib.request.urlopen', return_value=serper_jj):
+            jj = fetch_jagranjosh_student_news('k-test')
+            self.assertEqual(len(jj), 1)
+            self.assertEqual(jj[0].source_name, 'Jagran Josh (Exam News)')
+
+        serper_x = MagicMock()
+        serper_x.read.return_value = b'{"organic":[{"title":"PIB India: Cabinet approves recruitment mission","link":"https://x.com/PIB_India/status/987654","snippet":"Cabinet note"},{"title":"Fake Blog Post X Account","link":"https://x.com/fake_user/status/111","snippet":"spam"}]}'
+        serper_x.__enter__.return_value = serper_x
+        with patch('urllib.request.urlopen', return_value=serper_x):
+            x_posts = fetch_official_x_updates_via_serper('k-test')
+            self.assertEqual([p.source_url for p in x_posts], ['https://x.com/PIB_India/status/987654'])
+
+        sr_search = MagicMock()
+        sr_search.read.return_value = b'{"organic":[{"title":"UPPSC PCS 2026 Online Form - Sarkari Result","link":"https://www.sarkariresult.com/up/uppsc-pcs-2026/","snippet":"Apply"}]}'
+        sr_search.__enter__.return_value = sr_search
+        sr_page = MagicMock()
+        sr_page.read.return_value = b'<a href="https://uppsc.up.nic.in/advt.pdf">Download Notification</a>'
+        sr_page.__enter__.return_value = sr_page
+        with patch('urllib.request.urlopen', side_effect=[sr_search, sr_page]):
+            sr_items = fetch_sarkariresult_verified_updates('k-test')
+            self.assertEqual(len(sr_items), 1)
+            self.assertEqual(sr_items[0].source_url, 'https://uppsc.up.nic.in/advt.pdf')
 
     def test_resolve_worker_url_from_cloudflare_api(self):
         mock_resp = MagicMock()
