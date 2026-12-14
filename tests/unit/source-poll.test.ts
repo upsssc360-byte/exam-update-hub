@@ -18,6 +18,15 @@ const html='<html><h1>Notice Board</h1><a href="/exam-2026.pdf">Recruitment exam
 function statements(source:string):string[]{let cur='',trigger=false;const result:string[]=[];for(const line of source.split('\n')){if(line.trim().startsWith('--'))continue;cur+=line+'\n';if(/^\s*CREATE TRIGGER\b/i.test(cur))trigger=true;if((!trigger&&/;\s*$/.test(line))||(trigger&&/END;\s*$/.test(line))){if(cur.trim())result.push(cur.trim());cur='';trigger=false;}}if(cur.trim())throw Error('bad migration');return result;}
 async function count(table:string){return (await db.prepare(`SELECT count(*) AS n FROM ${table}`).first<{n:number}>())!.n;}
 const okay=async()=>new Response(html,{status:200,headers:{'content-type':'text/html; charset=utf-8'}});
+async function fixturePoll(database:AtomicDatabase,payload:string,at:Date,fetcher:Parameters<typeof pollReviewedSource>[4]):Promise<void> {
+  const job=await enqueueSourceIntelligenceJob(database,{jobType:'source.poll',payload:valid,idempotencyKey:crypto.randomUUID()},at);
+  await database.prepare("UPDATE jobs SET status='processing' WHERE id=?").bind(job.job.id).run();
+  const token=crypto.randomUUID();
+  await database.prepare('INSERT INTO job_processing_leases(job_id,lease_token,lease_expires_at,created_at) VALUES(?,?,?,?)')
+    .bind(job.job.id,token,new Date(at.getTime()+60_000).toISOString(),at.toISOString()).run();
+  await pollReviewedSource(database,payload,at,{jobId:job.job.id,token},fetcher);
+}
+
 describe('source.poll local D1 and mock HTTP transport',()=>{
   beforeEach(async()=>{
     mf=new Miniflare(convertV4MiniflareOptions({modules:true,script:'export default {fetch(){return new Response("local")}}',d1Databases:['DB']}));
@@ -157,7 +166,7 @@ describe('source.poll local D1 and mock HTTP transport',()=>{
     const running=new Promise<void>(resolve=>{started=resolve;});
     const blocked=new Promise<void>(resolve=>{release=resolve;});
     let executions=0;
-    const handlers={'source.poll':{async run(payload:string){executions++;started();await blocked;await pollReviewedSource(db,payload,now,okay);}}};
+    const handlers={'source.poll':{async run(payload:string,lease:import('../../apps/cloudflare/src/queue/consumer').ProcessingLease){executions++;started();await blocked;await pollReviewedSource(db,payload,now,lease,okay);}}};
     const first=consumeQueueJob(db,messages[0],now,handlers);
     await running;
     const second=await consumeQueueJob(db,messages[0],new Date(now.getTime()+61_000),handlers);
@@ -188,9 +197,45 @@ describe('source.poll local D1 and mock HTTP transport',()=>{
     release();expect((await Promise.all([one,two])).sort()).toEqual(['ack','retry']);
     expect(executions).toBe(1);
   });
+  it.each([
+    ['successful page',()=>okay()],
+    ['HTTP 429',async()=>new Response(null,{status:429})],
+    ['structure drift',async()=>new Response('wrong',{headers:{'content-type':'text/html'}})],
+    ['network error',async()=>{throw new Error('offline');}],
+  ])('fences source writes if ownership changes during fetch: %s',async(_name,response)=>{
+    const job=await enqueueSourceIntelligenceJob(db,{jobType:'source.poll',payload:valid,idempotencyKey:'fence-fetch'},now);
+    const messages:QueueMessage[]=[];await dispatchOne(db,{async send(m){messages.push(m);}},()=>now);
+    const handlers={'source.poll':{async run(payload:string,lease:import('../../apps/cloudflare/src/queue/consumer').ProcessingLease){
+      await pollReviewedSource(db,payload,now,lease,async()=>{
+        await db.prepare('UPDATE job_processing_leases SET lease_token=? WHERE job_id=?').bind('new-owner',job.job.id).run();
+        return response();
+      });
+    }}};
+    expect(await consumeQueueJob(db,messages[0],now,handlers)).toBe('retry');
+    expect(await count('exam_updates')).toBe(0);expect(await count('approvals')).toBe(0);expect(await count('source_snapshots')).toBe(0);
+    expect(await db.prepare("SELECT enabled,verification_status FROM source_profiles WHERE id='agency'").first()).toEqual({enabled:1,verification_status:'VERIFIED'});
+    expect(await db.prepare('SELECT status,attempts FROM jobs WHERE id=?').bind(job.job.id).first()).toEqual({status:'processing',attempts:1});
+    expect(await db.prepare('SELECT lease_token FROM job_processing_leases WHERE job_id=?').bind(job.job.id).first()).toEqual({lease_token:'new-owner'});
+  });
+  it('fences each notice batch independently when the token changes mid-ingest',async()=>{
+    const job=await enqueueSourceIntelligenceJob(db,{jobType:'source.poll',payload:valid,idempotencyKey:'fence-batch'},now);
+    await db.prepare("UPDATE jobs SET status='processing' WHERE id=?").bind(job.job.id).run();
+    await db.prepare('INSERT INTO job_processing_leases(job_id,lease_token,lease_expires_at,created_at) VALUES(?,?,?,?)')
+      .bind(job.job.id,'old-owner',new Date(now.getTime()+60_000).toISOString(),time).run();
+    let batches=0;
+    const guardedDb:AtomicDatabase={prepare:db.prepare.bind(db),async batch(statements){
+      const result=await db.batch(statements);
+      if(++batches===1)await db.prepare('UPDATE job_processing_leases SET lease_token=? WHERE job_id=?').bind('new-owner',job.job.id).run();
+      return result;
+    }};
+    const two='<h1>Notice Board</h1>'+['first','second'].map(x=>`<a href="/${x}.pdf">Recruitment examination notification ${x} for 2026</a>`).join('');
+    await expect(pollReviewedSource(guardedDb,JSON.stringify(valid),now,{jobId:job.job.id,token:'old-owner'},async()=>new Response(two,{headers:{'content-type':'text/html'}}))).rejects.toThrow();
+    expect(await count('exam_updates')).toBe(1);expect(await count('approvals')).toBe(1);expect(await count('source_snapshots')).toBe(0);
+    expect(await db.prepare('SELECT lease_token FROM job_processing_leases WHERE job_id=?').bind(job.job.id).first()).toEqual({lease_token:'new-owner'});
+  });
   it('stores only official links pending approval and deduplicates retries',async()=>{
     let requests=0;const fetcher=async(req:Request)=>{requests++;expect(req.url).toBe(section.url);expect(req.redirect).toBe('manual');return okay();};
-    await pollReviewedSource(db,JSON.stringify(valid),now,fetcher);await pollReviewedSource(db,JSON.stringify(valid),now,fetcher);
+    await fixturePoll(db,JSON.stringify(valid),now,fetcher);await fixturePoll(db,JSON.stringify(valid),now,fetcher);
     expect(requests).toBe(2);expect(await count('exam_updates')).toBe(1);expect(await count('approvals')).toBe(1);
     expect(await db.prepare('SELECT verification_status,approved_by,official_source_url FROM exam_updates').first())
       .toEqual({verification_status:'VERIFICATION_PENDING',approved_by:null,official_source_url:'https://agency.gov.in/exam-2026.pdf'});
@@ -198,27 +243,27 @@ describe('source.poll local D1 and mock HTTP transport',()=>{
   });
   it('does not mislabel a result notice as recruitment',async()=>{
     const resultHtml='<h1>Notice Board</h1><a href="/result.pdf">Examination result for all candidates 2026</a>';
-    await pollReviewedSource(db,JSON.stringify(valid),now,async()=>new Response(resultHtml,{headers:{'content-type':'text/html'}}));
+    await fixturePoll(db,JSON.stringify(valid),now,async()=>new Response(resultHtml,{headers:{'content-type':'text/html'}}));
     expect(await db.prepare('SELECT category FROM exam_updates').first()).toEqual({category:'result'});
   });
   it('rejects missing explicit crawl permission before any fetch',async()=>{
     await db.prepare('UPDATE source_profiles SET sections_json=? WHERE id=?').bind(JSON.stringify({latest_notices:{...section,crawlAllowed:false}}),'agency').run();
-    let calls=0;await expect(pollReviewedSource(db,JSON.stringify(valid),now,async()=>{calls++;return okay();})).rejects.toBeInstanceOf(PermanentJobError);
+    let calls=0;await expect(fixturePoll(db,JSON.stringify(valid),now,async()=>{calls++;return okay();})).rejects.toBeInstanceOf(PermanentJobError);
     expect(calls).toBe(0);expect(await count('exam_updates')).toBe(0);
   });
   it('blocks redirects and marks failures without following',async()=>{
-    let calls=0;await expect(pollReviewedSource(db,JSON.stringify(valid),now,async()=>{calls++;return new Response(null,{status:302,headers:{location:'https://evil.invalid/'}});})).rejects.toBeInstanceOf(PermanentJobError);
+    let calls=0;await expect(fixturePoll(db,JSON.stringify(valid),now,async()=>{calls++;return new Response(null,{status:302,headers:{location:'https://evil.invalid/'}});})).rejects.toBeInstanceOf(PermanentJobError);
     expect(calls).toBe(1);expect(await db.prepare('SELECT degraded_reason FROM source_snapshots').first()).toEqual({degraded_reason:'REDIRECT_BLOCKED'});
   });
   it('does not ingest source structure drift or provider 429 as success',async()=>{
-    await expect(pollReviewedSource(db,JSON.stringify(valid),now,async()=>new Response('',{status:429,headers:{'Retry-After':'3600'}}))).rejects.toBeInstanceOf(PermanentJobError);
+    await expect(fixturePoll(db,JSON.stringify(valid),now,async()=>new Response('',{status:429,headers:{'Retry-After':'3600'}}))).rejects.toBeInstanceOf(PermanentJobError);
     expect(await db.prepare("SELECT enabled,verification_status,degraded_reason FROM source_profiles WHERE id='agency'").first())
       .toEqual({enabled:0,verification_status:'DEGRADED',degraded_reason:'HTTP_429'});
-    let calls=0;await expect(pollReviewedSource(db,JSON.stringify(valid),now,async()=>{calls++;return okay();})).rejects.toBeInstanceOf(PermanentJobError);
+    let calls=0;await expect(fixturePoll(db,JSON.stringify(valid),now,async()=>{calls++;return okay();})).rejects.toBeInstanceOf(PermanentJobError);
     expect(calls).toBe(0);expect(await count('exam_updates')).toBe(0);expect(await count('source_snapshots')).toBe(1);
   });
   it('does not overwrite a new source review when an old request gets rate-limited',async()=>{
-    await expect(pollReviewedSource(db,JSON.stringify(valid),now,async()=>{
+    await expect(fixturePoll(db,JSON.stringify(valid),now,async()=>{
       await db.prepare('UPDATE source_profiles SET sections_json=? WHERE id=?')
         .bind(JSON.stringify({latest_notices:{...section,evidence:'new independent review'}}),'agency').run();
       return new Response(null,{status:429});
@@ -227,29 +272,29 @@ describe('source.poll local D1 and mock HTTP transport',()=>{
       .toEqual({enabled:1,verification_status:'VERIFIED'});
   });
   it('disables a source whose approved structure has drifted',async()=>{
-    await expect(pollReviewedSource(db,JSON.stringify(valid),now,async()=>new Response('unexpected',{headers:{'content-type':'text/html'}}))).rejects.toBeInstanceOf(PermanentJobError);
+    await expect(fixturePoll(db,JSON.stringify(valid),now,async()=>new Response('unexpected',{headers:{'content-type':'text/html'}}))).rejects.toBeInstanceOf(PermanentJobError);
     expect(await db.prepare("SELECT enabled,verification_status,degraded_reason FROM source_profiles WHERE id='agency'").first())
       .toEqual({enabled:0,verification_status:'DEGRADED',degraded_reason:'STRUCTURE_MARKER_MISSING'});
   });
   it('pauses a truncated source rather than silently losing results after the first twenty',async()=>{
     const body='<h1>Notice Board</h1>'+Array.from({length:21},(_,i)=>`<a href="/notice-${i}.pdf">Recruitment examination notification number ${i} for 2026</a>`).join('');
-    await expect(pollReviewedSource(db,JSON.stringify(valid),now,async()=>new Response(body,{headers:{'content-type':'text/html'}}))).rejects.toBeInstanceOf(PermanentJobError);
+    await expect(fixturePoll(db,JSON.stringify(valid),now,async()=>new Response(body,{headers:{'content-type':'text/html'}}))).rejects.toBeInstanceOf(PermanentJobError);
     expect(await count('exam_updates')).toBe(20);expect(await count('approvals')).toBe(20);
     expect(await db.prepare("SELECT enabled,verification_status,degraded_reason FROM source_profiles WHERE id='agency'").first())
       .toEqual({enabled:0,verification_status:'DEGRADED',degraded_reason:'ITEM_LIMIT_REACHED'});
     expect(await db.prepare('SELECT extraction_status,degraded_reason,items_discovered FROM source_snapshots').first())
       .toEqual({extraction_status:'degraded',degraded_reason:'ITEM_LIMIT_REACHED',items_discovered:20});
-    let calls=0;await expect(pollReviewedSource(db,JSON.stringify(valid),now,async()=>{calls++;return okay();})).rejects.toBeInstanceOf(PermanentJobError);
+    let calls=0;await expect(fixturePoll(db,JSON.stringify(valid),now,async()=>{calls++;return okay();})).rejects.toBeInstanceOf(PermanentJobError);
     expect(calls).toBe(0);
   });
   it('rejects oversized content and degrades when source settings change during fetch',async()=>{
-    await expect(pollReviewedSource(db,JSON.stringify(valid),now,async()=>new Response('x'.repeat(524289),{headers:{'content-type':'text/html'}}))).rejects.toThrow('BODY_READ_FAILED');
-    await expect(pollReviewedSource(db,JSON.stringify(valid),now,async()=>{await db.prepare("UPDATE source_profiles SET enabled=0 WHERE id='agency'").run();return okay();})).rejects.toBeInstanceOf(PermanentJobError);
+    await expect(fixturePoll(db,JSON.stringify(valid),now,async()=>new Response('x'.repeat(524289),{headers:{'content-type':'text/html'}}))).rejects.toThrow('BODY_READ_FAILED');
+    await expect(fixturePoll(db,JSON.stringify(valid),now,async()=>{await db.prepare("UPDATE source_profiles SET enabled=0 WHERE id='agency'").run();return okay();})).rejects.toBeInstanceOf(PermanentJobError);
     expect(await count('exam_updates')).toBe(0);const snapshot=await db.prepare('SELECT degraded_reason FROM source_snapshots ORDER BY rowid DESC LIMIT 1').first();expect(snapshot).toEqual({degraded_reason:'SOURCE_CHANGED_DURING_FETCH'});
   });
   it('does not run unexpected payload or live mode',async()=>{
     for(const payload of [{...valid,dryRun:false},{...valid,targetId:'../../bad'},{...valid,extra:true}])
-      await expect(pollReviewedSource(db,JSON.stringify(payload),now,okay)).rejects.toBeInstanceOf(PermanentJobError);
+      await expect(fixturePoll(db,JSON.stringify(payload),now,okay)).rejects.toBeInstanceOf(PermanentJobError);
     expect(await count('source_snapshots')).toBe(0);
   });
 });

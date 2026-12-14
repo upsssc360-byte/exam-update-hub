@@ -3,7 +3,7 @@
  * This module never downloads attachments, calls AI, approves, or sends messages.
  */
 import type { AtomicDatabase } from '../outbox/create';
-import { PermanentJobError } from '../queue/consumer';
+import { PermanentJobError, type ProcessingLease } from '../queue/consumer';
 import { fetchSourcePage, type Fetcher } from './source_http';
 export type { Fetcher } from './source_http';
 
@@ -60,23 +60,35 @@ function extract(html:string,base:string,domain:string):{items:{title:string;url
   }
   return {items,truncated:false};
 }
-async function snapshot(db:AtomicDatabase,profile:ProfileRow,section:string,now:string,status:'ok'|'degraded'|'failed',reason:string|null,count:number,http:number|null) {
-  await db.prepare(`INSERT INTO source_snapshots(id,source_id,section_key,checked_at,http_status,extraction_status,degraded_reason,snapshot_hash,items_discovered)
-    VALUES(?,?,?,?,?,?,?,NULL,?)`).bind(crypto.randomUUID(),profile.id,section,now,http,status,reason,count).run();
+// Every source mutation must test the job's current token inside the same D1
+// statement/transaction as the mutation, not with a preceding check alone.
+const OWNED = `EXISTS(SELECT 1 FROM job_processing_leases l JOIN jobs j ON j.id=l.job_id
+  WHERE l.job_id=? AND l.lease_token=? AND j.status='processing' AND j.job_type='source.poll')`;
+class LostSourceLease extends Error {}
+async function assertOwned(db:AtomicDatabase,lease:ProcessingLease):Promise<void> {
+  const row=await db.prepare(`SELECT ${OWNED} AS owned`).bind(lease.jobId,lease.token).first<{owned:number}>();
+  if(row?.owned!==1)throw new LostSourceLease();
+}
+async function snapshot(db:AtomicDatabase,lease:ProcessingLease,profile:ProfileRow,section:string,now:string,status:'ok'|'degraded'|'failed',reason:string|null,count:number,http:number|null) {
+  const result=await db.prepare(`INSERT INTO source_snapshots(id,source_id,section_key,checked_at,http_status,extraction_status,degraded_reason,snapshot_hash,items_discovered)
+    SELECT ?,?,?,?,?,?,?,NULL,? WHERE ${OWNED}`).bind(crypto.randomUUID(),profile.id,section,now,http,status,reason,count,lease.jobId,lease.token).run();
+  if(result.meta.changes===0)throw new LostSourceLease();
 }
 
 /** Disable only the unchanged reviewed configuration; do not undo a concurrent re-review. */
-async function degrade(db:AtomicDatabase,profile:ProfileRow,section:string,now:string,reason:string,http:number|null,count=0):Promise<void> {
+async function degrade(db:AtomicDatabase,lease:ProcessingLease,profile:ProfileRow,section:string,now:string,reason:string,http:number|null,count=0):Promise<void> {
   const record=db.prepare(`INSERT INTO source_snapshots(id,source_id,section_key,checked_at,http_status,extraction_status,degraded_reason,snapshot_hash,items_discovered)
-    VALUES(?,?,?,?,?,'degraded',?,NULL,?)`).bind(crypto.randomUUID(),profile.id,section,now,http,reason,count);
+    SELECT ?,?,?,?,?,'degraded',?,NULL,? WHERE ${OWNED}`).bind(crypto.randomUUID(),profile.id,section,now,http,reason,count,lease.jobId,lease.token);
   const disable=db.prepare(`UPDATE source_profiles SET enabled=0,verification_status='DEGRADED',degraded_reason=?,updated_at=?
-    WHERE id=? AND enabled=1 AND verification_status='VERIFIED' AND official_domain=? AND sections_json=? AND last_verified_at=?`)
-    .bind(reason,now,profile.id,profile.official_domain,profile.sections_json,profile.last_verified_at);
-  await db.batch([record,disable]);
+    WHERE id=? AND enabled=1 AND verification_status='VERIFIED' AND official_domain=? AND sections_json=? AND last_verified_at=? AND ${OWNED}`)
+    .bind(reason,now,profile.id,profile.official_domain,profile.sections_json,profile.last_verified_at,lease.jobId,lease.token);
+  const result=await db.batch([record,disable]);
+  if(result[0].meta.changes===0)throw new LostSourceLease();
 }
 
 /** At-least-once safe data ingest: stable content hash and atomic notice+pending approval. */
-export async function pollReviewedSource(db:AtomicDatabase,payloadJson:string,now:Date,fetcher:Fetcher = request=>fetch(request)):Promise<void> {
+export async function pollReviewedSource(db:AtomicDatabase,payloadJson:string,now:Date,lease:ProcessingLease,fetcher:Fetcher = request=>fetch(request)):Promise<void> {
+  await assertOwned(db,lease);
   let payload:unknown;try{payload=JSON.parse(payloadJson);}catch{throw new PermanentJobError();}
   if (!payload || typeof payload!=='object' || Array.isArray(payload)) throw new PermanentJobError();
   const p=payload as Record<string,unknown>;
@@ -89,10 +101,10 @@ export async function pollReviewedSource(db:AtomicDatabase,payloadJson:string,no
     .bind(sourceId).first<ProfileRow>();
   if(!profile) throw new PermanentJobError();
   const section=sectionFor(profile.sections_json,sectionKey,profile.official_domain);
-  if(!section){await snapshot(db,profile,sectionKey,time,'failed','SECTION_NOT_REVIEWED',0,null);throw new PermanentJobError();}
+  if(!section){await snapshot(db,lease,profile,sectionKey,time,'failed','SECTION_NOT_REVIEWED',0,null);throw new PermanentJobError();}
   const fetched=await fetchSourcePage(section.url,fetcher);
-  if(fetched.kind==='network_failure') { await snapshot(db,profile,sectionKey,time,'failed','NETWORK_ERROR',0,null);throw new Error('SOURCE_NETWORK_ERROR'); }
-  if(fetched.kind==='body_failure') { await snapshot(db,profile,sectionKey,time,'failed','BODY_READ_FAILED',0,200);throw new Error('BODY_READ_FAILED'); }
+  if(fetched.kind==='network_failure') { await snapshot(db,lease,profile,sectionKey,time,'failed','NETWORK_ERROR',0,null);throw new Error('SOURCE_NETWORK_ERROR'); }
+  if(fetched.kind==='body_failure') { await snapshot(db,lease,profile,sectionKey,time,'failed','BODY_READ_FAILED',0,200);throw new Error('BODY_READ_FAILED'); }
   const {response,html}=fetched;
   if(response.status!==200) {
     const status=response.status;
@@ -100,18 +112,18 @@ export async function pollReviewedSource(db:AtomicDatabase,payloadJson:string,no
     if(status>=300&&status<500&&status!==408) {
       // Rate limiting and access/redirect changes require manual re-review; do
       // not ignore Retry-After by automatically probing on the next schedule.
-      await degrade(db,profile,sectionKey,time,status>=300&&status<400?'REDIRECT_BLOCKED':`HTTP_${status}`,status);
+      await degrade(db,lease,profile,sectionKey,time,status>=300&&status<400?'REDIRECT_BLOCKED':`HTTP_${status}`,status);
       throw new PermanentJobError();
     }
-    await snapshot(db,profile,sectionKey,time,'failed',`HTTP_${status}`,0,status);
+    await snapshot(db,lease,profile,sectionKey,time,'failed',`HTTP_${status}`,0,status);
     throw new Error('SOURCE_HTTP_FAILURE');
   }
   if(html===null) {
     if(response.body) void response.body.cancel().catch(()=>{});
-    await degrade(db,profile,sectionKey,time,'NON_HTML_RESPONSE',200);throw new PermanentJobError();
+    await degrade(db,lease,profile,sectionKey,time,'NON_HTML_RESPONSE',200);throw new PermanentJobError();
   }
   if(!html.includes(section.expectedMarker)) {
-    await degrade(db,profile,sectionKey,time,'STRUCTURE_MARKER_MISSING',200);throw new PermanentJobError();
+    await degrade(db,lease,profile,sectionKey,time,'STRUCTURE_MARKER_MISSING',200);throw new PermanentJobError();
   }
   const parsed=extract(html,section.url,profile.official_domain);
   for(const candidate of parsed.items) {
@@ -122,23 +134,23 @@ export async function pollReviewedSource(db:AtomicDatabase,payloadJson:string,no
        verification_status,confidence_score,content_hash,deduplication_key,source_adapter_id,created_at,updated_at)
       SELECT ?,s.id,s.organization,?,?,?,?,?, ?,?,'VERIFICATION_PENDING',0,?,?,?, ?,?
       FROM source_profiles s WHERE s.id=? AND s.enabled=1 AND s.verification_status='VERIFIED'
-        AND s.official_domain=? AND s.sections_json=? AND s.last_verified_at=?
+        AND s.official_domain=? AND s.sections_json=? AND s.last_verified_at=? AND ${OWNED}
       ON CONFLICT(content_hash) DO NOTHING`)
       .bind(id,candidate.title.slice(0,200),categoryFor(candidate.title),candidate.title,candidate.url,candidate.url.toLowerCase().endsWith('.pdf') ? candidate.url : null,time,time,hash,
-        `${sourceId}:${hash}`,`${sourceId}:html`,time,time,sourceId,profile.official_domain,profile.sections_json,profile.last_verified_at);
+        `${sourceId}:${hash}`,`${sourceId}:html`,time,time,sourceId,profile.official_domain,profile.sections_json,profile.last_verified_at,lease.jobId,lease.token);
     const approval=db.prepare(`INSERT INTO approvals(id,resource_type,resource_id,approval_status,created_at)
-      SELECT ?,'exam_update',id,'pending',? FROM exam_updates WHERE id=?`).bind(approvalId,time,id);
+      SELECT ?,'exam_update',id,'pending',? FROM exam_updates WHERE id=? AND ${OWNED}`).bind(approvalId,time,id,lease.jobId,lease.token);
     await db.batch([write,approval]);
   }
   const stillCurrent=await db.prepare(`SELECT id FROM source_profiles WHERE id=? AND enabled=1 AND verification_status='VERIFIED'
     AND official_domain=? AND sections_json=? AND last_verified_at=?`).bind(sourceId,profile.official_domain,profile.sections_json,profile.last_verified_at).first<{id:string}>();
-  if (!stillCurrent) {await snapshot(db,profile,sectionKey,time,'degraded','SOURCE_CHANGED_DURING_FETCH',parsed.items.length,200);throw new PermanentJobError();}
+  if (!stillCurrent) {await snapshot(db,lease,profile,sectionKey,time,'degraded','SOURCE_CHANGED_DURING_FETCH',parsed.items.length,200);throw new PermanentJobError();}
   if (parsed.truncated) {
     // Paging is not implemented. Re-polling the same first 20 can silently miss
     // all later entries; preserve the first batch but pause for human re-review.
-    await degrade(db,profile,sectionKey,time,'ITEM_LIMIT_REACHED',200,parsed.items.length);
+    await degrade(db,lease,profile,sectionKey,time,'ITEM_LIMIT_REACHED',200,parsed.items.length);
     throw new PermanentJobError();
   }
-  await snapshot(db,profile,sectionKey,time,'ok',null,parsed.items.length,200);
+  await snapshot(db,lease,profile,sectionKey,time,'ok',null,parsed.items.length,200);
   // Snapshot counts discovered items, not only new inserts; duplicates are expected.
 }

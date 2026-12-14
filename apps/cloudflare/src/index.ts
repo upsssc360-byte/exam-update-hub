@@ -37,7 +37,7 @@ export default {
       if (env.SOURCE_POLL_CONSUMER_ENABLED !== 'true' || !env.DB) { message.retry({delaySeconds: 300}); continue; }
       try {
         const decision=await consumeQueueJob(env.DB,message.body,new Date(),{
-          'source.poll': {run: payload=>pollReviewedSource(env.DB!,payload,new Date())},
+          'source.poll': {run: (payload,lease)=>pollReviewedSource(env.DB!,payload,new Date(),lease)},
         });
         if(decision==='ack') message.ack();
         else if(decision==='dead_letter') {

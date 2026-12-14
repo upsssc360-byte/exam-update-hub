@@ -7,7 +7,8 @@ export class PermanentJobError extends Error {}
 export interface NoopHandler { run(): Promise<void> }
 export type HandlerRegistry = { 'foundation.noop': NoopHandler };
 const defaultHandlers: HandlerRegistry = { 'foundation.noop': { async run() {} } };
-export type QueueHandlers = Record<string, {run(payloadJson: string): Promise<void>}>;
+export interface ProcessingLease { jobId: string; token: string }
+export type QueueHandlers = Record<string, {run(payloadJson: string, lease: ProcessingLease): Promise<void>}>;
 
 async function auditRejection(db: AtomicDatabase, now: string, code: string): Promise<void> {
   // No raw input or exception is ever persisted.
@@ -56,7 +57,7 @@ export async function consumeQueueJob(db: AtomicDatabase, raw: unknown, now: Dat
   try {
     const handler=handlers[job.job_type];
     if (!handler) throw new PermanentJobError();
-    await handler.run(job.payload_json);
+    await handler.run(job.payload_json, { jobId: job.id, token });
   } catch (err) { failure = err instanceof PermanentJobError ? 'permanent' : 'retryable'; }
   const terminal = failure === 'permanent' || (failure === 'retryable' && current.attempts >= current.max_attempts);
   const next = !failure ? 'completed' : terminal ? 'dead_letter' : 'failed';
