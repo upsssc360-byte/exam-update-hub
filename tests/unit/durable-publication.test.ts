@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { makeReviewerVerifier } from '../../apps/cloudflare/src/security/reviewer_identity';
+import { handleAdminRequest, resetAdminRateLimitForTests } from '../../apps/cloudflare/src/admin/api';
 import { approveReviewedText } from '../../apps/cloudflare/src/security/reviewer_approval';
 import { recordObservedMessage } from '../../apps/cloudflare/src/telegram/reconciliation';
 import { createReviewedTextTransport } from '../../apps/cloudflare/src/telegram/reviewed_text_transport';
@@ -182,6 +183,19 @@ describe('durable publication journal (local D1 and mock transport only)',()=>{
     await expect(db.prepare("UPDATE publication_observations SET observer_id='cf-access:other' WHERE publication_id=?").bind(id).run()).rejects.toThrow();
     const audit=await db.prepare("SELECT actor_id FROM audit_logs WHERE action='publication_observed' AND resource_id=?").bind(id).first<{actor_id:string}>();
     expect(audit?.actor_id).toBe('cf-access:human-1');
+  });
+  it('exposes the journal only to authenticated admins when review is enabled, without enabling a send',async()=>{
+    resetAdminRateLimitForTests();await seed();const id=await intent();
+    await deliverReviewedPublication(db,id,{async sendText(){throw Error('timeout');}},clock);
+    const headers={Authorization:'Bearer fixture-admin-token'};
+    const req=()=>new Request('https://staging.test/api/admin/publication-journal',{headers});
+    const base={DB:db,ADMIN_API_TOKEN:'fixture-admin-token'};
+    expect((await handleAdminRequest(req(),base,clock)).status).toBe(503);
+    const response=await handleAdminRequest(req(),{...base,REVIEW_APPROVAL_ENABLED:'true'},clock);
+    expect(response.status).toBe(200);expect(response.headers.get('cache-control')).toBe('no-store');
+    const data=await response.json() as {publications:Array<{id:string;state:string;reviewed_text:string}>;truncated:boolean};
+    expect(data.publications).toHaveLength(1);expect(data.publications[0]).toMatchObject({id,state:'unknown',reviewed_text:text});
+    expect(data.truncated).toBe(false);expect((await row(id))?.state).toBe('unknown');
   });
   it('survives database failure after send without sending again',async()=>{
     await seed();const id=await intent();let calls=0;

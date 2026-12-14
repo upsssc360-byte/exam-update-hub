@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AtomicDatabase } from '../../apps/cloudflare/src/outbox/create';
 vi.mock('../../apps/cloudflare/src/security/reviewer_identity',()=>({createReviewerVerifier:vi.fn(()=>vi.fn())}));
 vi.mock('../../apps/cloudflare/src/security/reviewer_approval',()=>({approveReviewedText:vi.fn(async()=>({kind:'approved',reviewId:'test-review'}))}));
+vi.mock('../../apps/cloudflare/src/telegram/reconciliation',()=>({recordObservedMessage:vi.fn(async()=> 'recorded')}));
 import { handleReviewApproval } from '../../apps/cloudflare/src/security/review_api';
 import { approveReviewedText } from '../../apps/cloudflare/src/security/reviewer_approval';
 const db={} as AtomicDatabase, now=new Date('2026-12-01');
@@ -31,5 +32,20 @@ describe('default-off signed review API boundary',()=>{
     const r=await handleReviewApproval(request(),db,config,'item',now);
     expect(r.status).toBe(200);expect(await r.json()).toEqual({ok:true,reviewId:'test-review',publication:'pending_not_sent'});
     expect(approveReviewedText).toHaveBeenCalledOnce();
+  });
+});
+
+describe('observation API boundary',()=>{
+  it('requires same origin and a signed individual identity, then returns attestation not proof',async()=>{
+    const {handlePublicationObservation}=await import('../../apps/cloudflare/src/security/review_api');
+    const base={origin:'https://staging.test','content-type':'application/json','cf-access-jwt-assertion':'fixture'};
+    const req=(headers:Record<string,string>,payload:unknown)=>new Request('https://staging.test/api/admin/publications/id/observe',
+      {method:'POST',headers,body:JSON.stringify(payload)});
+    expect((await handlePublicationObservation(req({...base,origin:'https://evil.invalid'},{messageId:11}),db,config,'id',now)).status).toBe(403);
+    expect((await handlePublicationObservation(req({...base,'cf-access-jwt-assertion':''},{messageId:11}),db,config,'id',now)).status).toBe(401);
+    expect((await handlePublicationObservation(req(base,{messageId:11,actorId:'fake'}),db,config,'id',now)).status).toBe(400);
+    expect((await handlePublicationObservation(req(base,{messageId:'11'}),db,config,'id',now)).status).toBe(400);
+    const response=await handlePublicationObservation(req(base,{messageId:11}),db,config,'id',now);
+    expect(response.status).toBe(200);expect(await response.json()).toEqual({ok:true,observation:'human_attestation_not_verified',publication:'unknown_not_retried'});
   });
 });

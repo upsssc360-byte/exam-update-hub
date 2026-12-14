@@ -27,6 +27,7 @@ export type ConsoleTab =
   | 'pending_approval'
   | 'published'
   | 'failed_deliveries'
+  | 'publication_journal'
   | 'job_queue'
   | 'scheduler'
   | 'integrations'
@@ -125,6 +126,12 @@ interface DeliveryItem {
   created_at: string;
 }
 
+interface JournalItem {
+  id: string; state: string; outcome_code: string | null; external_message_id: string | null;
+  updated_at: string; title: string; reviewed_text: string; source_url: string;
+}
+interface JournalObservation { publication_id: string; external_message_id: string; observer_id: string; observed_at: string }
+
 interface AuditItem {
   id: string;
   actor_type: string;
@@ -166,6 +173,7 @@ const TABS: Array<{ id: ConsoleTab; label: string }> = [
   { id: 'pending_approval', label: 'Pending Approval' },
   { id: 'published', label: 'Published Updates' },
   { id: 'failed_deliveries', label: 'Telegram Deliveries' },
+  { id: 'publication_journal', label: 'Publication Journal' },
   { id: 'job_queue', label: 'Job Queue' },
   { id: 'scheduler', label: 'Scheduler Health' },
   { id: 'integrations', label: 'Integration Status' },
@@ -188,6 +196,10 @@ export function OperationsConsole() {
   const [updates, setUpdates] = useState<UpdateItem[]>([]);
   const [jobs, setJobs] = useState<JobItem[]>([]);
   const [deliveries, setDeliveries] = useState<DeliveryItem[]>([]);
+  const [journal, setJournal] = useState<JournalItem[]>([]);
+  const [observations, setObservations] = useState<JournalObservation[]>([]);
+  const [journalLoaded, setJournalLoaded] = useState(false);
+  const [journalTruncated, setJournalTruncated] = useState(false);
   const [auditLogs, setAuditLogs] = useState<AuditItem[]>([]);
   const [subsystems, setSubsystems] = useState<SubsystemStatus[]>([]);
 
@@ -250,6 +262,7 @@ export function OperationsConsole() {
       setUpdates([]);
       setJobs([]);
       setDeliveries([]);
+      setJournal([]); setObservations([]); setJournalLoaded(false); setJournalTruncated(false);
       setAuditLogs([]);
       setSubsystems([]);
       setErrorMsg(err instanceof Error ? err.message : 'Backend connection failed');
@@ -268,6 +281,7 @@ export function OperationsConsole() {
     setUpdates([]);
     setJobs([]);
     setDeliveries([]);
+    setJournal([]); setObservations([]); setJournalLoaded(false); setJournalTruncated(false);
     setAuditLogs([]);
     setSubsystems(OFFLINE_FIXTURE_SUBSYSTEMS);
     setMode('offline_fixture');
@@ -287,6 +301,26 @@ export function OperationsConsole() {
       setErrorMsg(err instanceof Error ? err.message : 'Action rejected');
       setLoading(false);
     }
+  }
+
+  async function loadJournal() {
+    if (mode !== 'connected') { setErrorMsg('A connected admin session is required.'); return; }
+    setLoading(true); setErrorMsg(null);
+    try {
+      const response = await apiFetch('/api/admin/publication-journal');
+      setJournal(response.publications ?? []); setObservations(response.observations ?? []); setJournalTruncated(response.truncated === true); setJournalLoaded(true);
+    } catch (err) { setJournal([]); setObservations([]); setJournalLoaded(false); setJournalTruncated(false); setErrorMsg(err instanceof Error ? err.message : 'Journal unavailable'); }
+    finally { setLoading(false); }
+  }
+  async function observeMessage(item: JournalItem) {
+    if (mode !== 'connected' || item.state !== 'unknown') return;
+    const raw=window.prompt('After checking the exact text in the channel, enter the observed Telegram message ID. This is your attestation, not automated proof:');
+    if (!raw || !/^[1-9][0-9]{0,15}$/.test(raw) || !Number.isSafeInteger(Number(raw))) { if(raw) setErrorMsg('Invalid Telegram message ID.'); return; }
+    if (!window.confirm(`Record your observation of message ${raw} for this unknown attempt? This does not change status or resend.`)) return;
+    setLoading(true); setErrorMsg(null);
+    try { await apiFetch(`/api/admin/publications/${item.id}/observe`, 'POST', {messageId:Number(raw)}); await loadJournal(); }
+    catch (err) { setErrorMsg(err instanceof Error ? err.message : 'Observation rejected'); }
+    finally { setLoading(false); }
   }
 
   function handleSignedReview(update: UpdateItem) {
@@ -502,6 +536,23 @@ export function OperationsConsole() {
                       </tbody>
                     </table>
                   </div>
+                </div>
+              )}
+
+              {tab === 'publication_journal' && (
+                <div>
+                  <p>Unknown means delivery could not be confirmed. Observations are signed human claims, not automated proof; no resend occurs. Showing up to 100 entries, unknown first, and up to 200 latest observations.</p>
+                  {journalTruncated && <p role="alert">More journal entries exist than this view displays.</p>}
+                  <button type="button" className="nav-console-btn" disabled={mode !== 'connected' || loading} onClick={loadJournal}>Load publication journal</button>
+                  {!journalLoaded ? <p>Journal has not been loaded.</p> : journal.length === 0 ? <p>No journal entries found.</p> : journal.map(item => (
+                    <article key={item.id} className="metric-card" style={{marginTop:'12px'}}>
+                      <b>{item.title}</b><span>State: {item.state} · Outcome: {item.outcome_code ?? 'pending'} · {item.updated_at}</span>
+                      <span>Reviewed text:</span><pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{item.reviewed_text}</pre>
+                      <a href={item.source_url} target="_blank" rel="noreferrer">Open official source</a>
+                      {observations.filter(o=>o.publication_id===item.id).map(o=><span key={`${o.external_message_id}-${o.observer_id}`}>Human observation: message {o.external_message_id} · {o.observer_id} · {o.observed_at}</span>)}
+                      {item.state === 'unknown' && <button type="button" className="nav-console-btn" disabled={mode !== 'connected' || loading} onClick={()=>observeMessage(item)}>Record observation</button>}
+                    </article>
+                  ))}
                 </div>
               )}
 

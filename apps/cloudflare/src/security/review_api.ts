@@ -2,6 +2,7 @@
 import type { AtomicDatabase } from '../outbox/create';
 import { createReviewerVerifier, type ReviewerAccessPolicy } from './reviewer_identity';
 import { approveReviewedText } from './reviewer_approval';
+import { recordObservedMessage } from '../telegram/reconciliation';
 
 export interface ReviewApiConfig {
   REVIEW_APPROVAL_ENABLED?: string;
@@ -46,4 +47,28 @@ export async function handleReviewApproval(request:Request,db:AtomicDatabase,con
     if(result.kind==='approved') return Response.json({ok:true,reviewId:result.reviewId,publication:'pending_not_sent'});
     return Response.json({error:'REVIEW_NOT_ELIGIBLE'},{status:409});
   }catch{return Response.json({error:'REVIEW_STORAGE_FAILED'},{status:503});}
+}
+
+/** Records only an individually signed human observation; it never resends or resolves the journal. */
+export async function handlePublicationObservation(request:Request,db:AtomicDatabase,config:ReviewApiConfig,publicationId:string,now:Date):Promise<Response> {
+  if(config.REVIEW_APPROVAL_ENABLED!=='true') return Response.json({error:'REVIEW_NOT_ENABLED'},{status:503});
+  const origin=request.headers.get('Origin');
+  if(!origin || origin!==new URL(request.url).origin) return Response.json({error:'REVIEW_ORIGIN_REJECTED'},{status:403});
+  if(!/^application\/json(?:\s*;|$)/i.test(request.headers.get('content-type')??'')) return Response.json({error:'INVALID_CONTENT_TYPE'},{status:415});
+  const assertion=request.headers.get('cf-access-jwt-assertion')??'';
+  if(!assertion || assertion.length>8192) return Response.json({error:'REVIEW_IDENTITY_REQUIRED'},{status:401});
+  const policy:ReviewerAccessPolicy={issuer:config.REVIEW_ACCESS_ISSUER??'',audience:config.REVIEW_ACCESS_AUDIENCE??'',
+    humanSubjects:(config.REVIEW_ACCESS_SUBJECTS??'').split(',').map(x=>x.trim()).filter(Boolean)};
+  let verifyReviewer;try{verifyReviewer=createReviewerVerifier(policy);}catch{return Response.json({error:'REVIEW_ACCESS_NOT_CONFIGURED'},{status:503});}
+  let body:unknown;try{body=await readBoundedJson(request);}catch{return Response.json({error:'INVALID_OR_OVERSIZED_BODY'},{status:400});}
+  if(!body || typeof body!=='object' || Array.isArray(body))return Response.json({error:'INVALID_BODY'},{status:400});
+  const data=body as Record<string,unknown>;
+  if(Object.keys(data).join(',')!=='messageId' || typeof data.messageId!=='number')return Response.json({error:'INVALID_BODY'},{status:400});
+  try {
+    const result=await recordObservedMessage({db,publicationId,messageId:data.messageId,assertion,verifyReviewer,now});
+    if(result==='unauthorized')return Response.json({error:'REVIEW_UNAUTHORIZED'},{status:403});
+    if(result==='invalid')return Response.json({error:'INVALID_BODY'},{status:400});
+    if(result==='already_recorded_or_not_unknown')return Response.json({error:'OBSERVATION_CONFLICT'},{status:409});
+    return Response.json({ok:true,observation:'human_attestation_not_verified',publication:'unknown_not_retried'});
+  } catch {return Response.json({error:'OBSERVATION_STORAGE_FAILED'},{status:503});}
 }
