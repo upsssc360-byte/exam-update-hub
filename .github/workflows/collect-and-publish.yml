@@ -52,7 +52,7 @@ jobs:
       - name: Install collector dependencies & Devanagari fonts
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq fonts-noto-core fonts-noto-devanagari
+          sudo apt-get install -y -qq fonts-noto-core fonts-lohit-deva fonts-dejavu-core
           python -m pip install -r requirements-dev.txt
 
       - name: Run official site, court & Mode B morning digest collector
