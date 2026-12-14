@@ -14,23 +14,28 @@ import urllib.request
 from datetime import UTC, datetime
 from pathlib import Path
 
-from scripts.collectors.card_renderer import (
-    render_morning_digest_pack,
-    render_notice_card,
-)
 from scripts.collectors.court_and_news import (
     NewsDigestItem,
+    fetch_geoblocked_portal_updates_via_serper,
     fetch_gnews_student_items,
+    fetch_jagranjosh_student_news,
+    fetch_official_x_updates_via_serper,
     fetch_pib_rss,
+    fetch_sarkariresult_verified_updates,
     fetch_serper_court_and_exam_updates,
     fetch_spa_portal_updates_via_serper,
-    is_official_exam_url,
+    is_approved_source_url,
 )
 from scripts.collectors.official_sites import CollectedNotice, collect_official_portals
+from scripts.collectors.pdf_renderer import (
+    fetch_drive_epaper_cuttings,
+    render_pdf_first_page,
+)
 from scripts.collectors.telegram_sender import (
     is_chat_writable,
     send_telegram_document,
     send_telegram_media_group,
+    send_telegram_message,
     send_telegram_photo,
 )
 
@@ -53,33 +58,90 @@ def save_seen_hashes(state_path: Path, seen: set[str]) -> None:
     state_path.write_text(json.dumps({'seen_hashes': trimmed}, indent=2), encoding='utf-8')
 
 
+CATEGORY_BADGE = {
+    'recruitment_announcement': '🟢 नया भर्ती विज्ञापन / NEW RECRUITMENT',
+    'admit_card': '🟡 प्रवेश पत्र / ADMIT CARD',
+    'result': '🔵 परीक्षा परिणाम / RESULT OUT',
+    'official_clarification': '🔴⚖️ महत्वपूर्ण सूचना / NOTICE &amp; COURT',
+    'official_x': '🐦🔵 आधिकारिक X अपडेट / OFFICIAL X',
+}
+
+
 def format_notice_caption(notice: CollectedNotice) -> str:
-    """Format a concise HTML caption with shareable @examupdatehub1 channel tag."""
+    """Format a concise HTML caption (<1024 chars) for official PDF Page-1 preview & attachment."""
+    badge = CATEGORY_BADGE.get(notice.category, '🟠 आधिकारिक अपडेट / OFFICIAL UPDATE')
     title = html.escape(notice.title)
     org = html.escape(notice.organization)
     url = html.escape(notice.source_url)
-    lines = [f'🌀 <b>{org}: {title}</b> ✔️', '']
+    lines = [badge, f'🏛️ <b>{org}</b>', f'📌 <b>{title}</b>', '']
     if notice.deadline:
-        lines.append(f'📅 <b>अंतिम तिथि:</b> {html.escape(notice.deadline)}')
-    lines.append(f'🔗 <a href="{url}">आधिकारिक सूचना देखें</a>')
+        lines.append(f'📅 <b>अंतिम तिथि:</b> <code>{html.escape(notice.deadline)}</code>')
+    lines.append(f'🔗 <a href="{url}">आधिकारिक सूचना / PDF देखें</a>')
     lines.append('')
     lines.append('📢 <b>Join:</b> https://t.me/examupdatehub1 | @examupdatehub1')
     return '\n'.join(lines)[:1024]
 
 
-def format_digest_caption(date_str: str, hi_count: int, en_count: int) -> str:
-    """Format the 10-card morning student digest album caption."""
+def format_notice_message(notice: CollectedNotice) -> str:
+    """Format a rich multi-emoji HTML post (no synthetic PNG card) for HTML-only notices."""
+    badge = CATEGORY_BADGE.get(notice.category, '🟠 आधिकारिक अपडेट / OFFICIAL UPDATE')
+    title = html.escape(notice.title)
+    org = html.escape(notice.organization)
+    url = html.escape(notice.source_url)
+    lines = [
+        badge,
+        '━━━━━━━━━━━━━━━━━━',
+        f'🏛️ <b>संस्थान:</b> {org}',
+        '',
+        f'<blockquote>📌 <b>{title}</b></blockquote>',
+    ]
+    if notice.advt_no:
+        lines.append(f'🆔 <b>विज्ञापन संख्या:</b> <code>{html.escape(notice.advt_no)}</code>')
+    if notice.deadline:
+        lines.append(f'🔴 <b>अंतिम तिथि:</b> <code>{html.escape(notice.deadline)}</code>')
+    lines.extend([
+        f'🟢 <b>आधिकारिक लिंक:</b> <a href="{url}">यहाँ क्लिक करें</a>',
+        '━━━━━━━━━━━━━━━━━━',
+        '📢 <b>Join Official Channel:</b> https://t.me/examupdatehub1 | @examupdatehub1',
+    ])
+    return '\n'.join(lines)[:4096]
+
+
+def format_digest_caption(date_str: str, cutting_count: int) -> str:
+    """Format caption for authentic morning newspaper cutting pages."""
     return (
-        f'🗞️ <b>EXAM UPDATE HUB — मॉर्निंग स्टूडेंट न्यूज़ पैक ({html.escape(date_str)})</b>\n'
-        f'📚 <b>{hi_count} हिंदी + {en_count} English Cards</b> (Front, Economy, Sports &amp; Schemes)\n\n'
+        f'🗞️ <b>EXAM UPDATE HUB — मॉर्निंग न्यूज़पेपर कटिंग्स ({html.escape(date_str)})</b>\n'
+        f'🔴 मुख्य पृष्ठ | 🔵 अर्थव्यवस्था | 🟢 खेल व पुरस्कार | 🟡 विज्ञान व परीक्षा ({cutting_count} Pages)\n\n'
         '📢 <b>Join Channel:</b> https://t.me/examupdatehub1 | @examupdatehub1'
     )[:1024]
 
 
 def format_morning_card_caption(item: NewsDigestItem) -> str:
-    """Format individual viral morning card caption matching 🔰 Headline ✔️ style."""
+    """Format individual morning digest headline caption."""
     head = html.escape(item.headline)
-    return f'🔰 <b>{head}</b> ✔️\n\nhttps://t.me/examupdatehub1'[:1024]
+    src = html.escape(item.source_name)
+    url = html.escape(item.source_url)
+    return f'🔰 <b>{head}</b> ✔️\n📰 <i>{src}</i> | <a href="{url}">Read</a>\n\nhttps://t.me/examupdatehub1'[:1024]
+
+
+def format_morning_text_digest(items: list[NewsDigestItem], date_str: str, *, heading: str) -> str:
+    """Format structured student news digest with color category emojis (zero AI cards)."""
+    emoji_map = {
+        'SPORTS': '🟢',
+        'ECONOMY': '🔵',
+        'SCIENCE': '🟡',
+        'COURT': '⚖️',
+        'OFFICIAL X': '🐦',
+    }
+    lines = [f'🗞️ <b>{html.escape(heading)} ({html.escape(date_str)})</b>', '━━━━━━━━━━━━━━━━━━', '']
+    for idx, item in enumerate(items[:8], start=1):
+        tag = next((v for k, v in emoji_map.items() if k in item.section), '🔴')
+        lines.append(
+            f'{tag} <b>{idx}. {html.escape(item.headline)}</b>\n'
+            f'   <i>{html.escape(item.source_name)}</i> — <a href="{html.escape(item.source_url)}">विस्तृत देखें</a>'
+        )
+    lines.extend(['', '━━━━━━━━━━━━━━━━━━', '📢 <b>Join Channel:</b> https://t.me/examupdatehub1 | @examupdatehub1'])
+    return '\n'.join(lines)[:4096]
 
 
 def _try_download_official_pdf(url: str, dest_path: Path, max_bytes: int = 15 * 1024 * 1024) -> Path | None:
@@ -258,7 +320,16 @@ def main() -> int:
         notices, site_errors = collect_official_portals()
         court_items = _news_items_to_notices(fetch_serper_court_and_exam_updates(limit=4), 'court_cases', 'official_clarification')
         spa_items = _news_items_to_notices(fetch_spa_portal_updates_via_serper(limit=4), 'ssc_sbi_index', 'recruitment_announcement')
-        combined = [n for n in (notices + court_items + spa_items) if is_official_exam_url(n.source_url)]
+        geo_items = (
+            _news_items_to_notices(fetch_geoblocked_portal_updates_via_serper(limit=6), 'geo_official', 'recruitment_announcement')
+            if site_errors else []
+        )
+        x_items = _news_items_to_notices(fetch_official_x_updates_via_serper(limit=4), 'official_x', 'official_x')
+        sr_items = _news_items_to_notices(fetch_sarkariresult_verified_updates(limit=4), 'sarkari_verified', 'recruitment_announcement')
+        combined = [
+            n for n in (notices + court_items + spa_items + geo_items + x_items + sr_items)
+            if is_approved_source_url(n.source_url)
+        ]
 
         worker_inserted = sync_notices_to_worker(
             worker_url,
@@ -276,28 +347,35 @@ def main() -> int:
         else:
             new_notices = [n for n in combined if n.content_hash not in seen]
 
-        print(f'Collected {len(combined)} official items ({len(new_notices)} queued), errors={site_errors}, court={len(court_items)}, spa={len(spa_items)}')
+        print(
+            f'Collected {len(combined)} approved items ({len(new_notices)} queued), '
+            f'errors={site_errors}, court={len(court_items)}, geo={len(geo_items)}, x={len(x_items)}, sr={len(sr_items)}'
+        )
         for idx, notice in enumerate(new_notices[: max(1, args.limit)], start=1):
-            caption = format_notice_caption(notice)
             pdf_path = _try_download_official_pdf(notice.source_url, args.out_dir / f'notice_{idx:02d}.pdf')
-            card_path = render_notice_card(notice, args.out_dir / f'notice_{idx:02d}.png', today)
+            front_png = render_pdf_first_page(pdf_path, args.out_dir / f'notice_{idx:02d}_p1.png') if pdf_path else None
             if effective_target != 'dry-run':
-                if pdf_path:
-                    res = send_telegram_document(token, target_chat, pdf_path, caption)
+                if pdf_path and front_png:
+                    res = send_telegram_photo(token, target_chat, front_png, format_notice_caption(notice))
+                    send_telegram_document(token, target_chat, pdf_path, format_notice_caption(notice))
+                elif pdf_path:
+                    res = send_telegram_document(token, target_chat, pdf_path, format_notice_caption(notice))
                 else:
-                    res = send_telegram_photo(token, target_chat, card_path, caption)
-                print(f'Notice sent ({notice.source_id}, pdf={pdf_path is not None}): ok={res.get("ok")}')
+                    res = send_telegram_message(token, target_chat, format_notice_message(notice))
+                print(f'Notice sent ({notice.source_id}, pdf={pdf_path is not None}, p1={front_png is not None}): ok={res.get("ok")}')
                 if res.get('ok'):
                     seen.add(notice.content_hash)
                 time.sleep(0.8)
 
     if args.mode in {'morning', 'all'}:
-        pib_hi = fetch_pib_rss('hi', limit=6)
-        pib_en = fetch_pib_rss('en', limit=6)
-        gnews_hi = fetch_gnews_student_items(lang='hi', limit=6)
-        gnews_en = fetch_gnews_student_items(lang='en', limit=6)
-        hi_pack = _pad_items(gnews_hi, pib_hi, 6)
-        en_pack = _pad_items(gnews_en, pib_en, 4)
+        drive_cuttings = fetch_drive_epaper_cuttings(args.out_dir / 'morning')
+        pib_hi = fetch_pib_rss('hi', limit=5)
+        pib_en = fetch_pib_rss('en', limit=5)
+        jj_news = fetch_jagranjosh_student_news(limit=5)
+        gnews_hi = fetch_gnews_student_items(lang='hi', limit=4)
+        gnews_en = fetch_gnews_student_items(lang='en', limit=4)
+        hi_pack = _pad_items(pib_hi, gnews_hi, 6)
+        en_pack = _pad_items(jj_news + pib_en, gnews_en, 6)
         all_items = hi_pack + en_pack
         morning_inserted = sync_notices_to_worker(
             worker_url,
@@ -305,26 +383,30 @@ def main() -> int:
             _news_items_to_notices(all_items, 'morning_digest', 'official_clarification'),
             auto_approve=(effective_target == 'public'),
         )
-        cards = render_morning_digest_pack(hi_pack, en_pack, args.out_dir / 'morning', today)
-        print(f'Rendered {len(cards)} morning digest PNG cards in {args.out_dir / "morning"}')
-        if effective_target != 'dry-run' and cards:
-            if morning_inserted is None and effective_target == 'public' and not seen:
-                print('WARN: Skipping public morning dispatch because Worker D1 dedup is unavailable and local state is empty.')
-            elif args.morning_style == 'album':
-                caption = format_digest_caption(today, len(hi_pack), len(en_pack))
-                res = send_telegram_media_group(token, target_chat, cards, caption)
-                print(f'Morning digest album sent: ok={res.get("ok")}')
+        print(f'Morning summary: drive_cuttings={len(drive_cuttings)}, hi={len(hi_pack)}, en={len(en_pack)}')
+        if effective_target != 'dry-run':
+            if drive_cuttings:
+                cutting_paths = [p for p, _ in drive_cuttings[:10]]
+                if args.morning_style == 'album':
+                    res = send_telegram_media_group(token, target_chat, cutting_paths, format_digest_caption(today, len(cutting_paths)))
+                    print(f'Drive e-paper album sent ({len(cutting_paths)} pages): ok={res.get("ok")}')
+                else:
+                    for page_path, label in drive_cuttings[:10]:
+                        res = send_telegram_photo(token, target_chat, page_path, f'🗞️ <b>{html.escape(label)}</b>\n\n📢 https://t.me/examupdatehub1 | @examupdatehub1'[:1024])
+                        print(f'Drive e-paper page sent ({page_path.name}): ok={res.get("ok")}')
+                        time.sleep(0.9)
+            elif morning_inserted is None and effective_target == 'public' and not seen and not args.force_initial:
+                print('WARN: Skipping public morning text digest because Worker D1 dedup is unavailable and local state is empty.')
+            elif morning_inserted is not None and not morning_inserted and not args.force_initial:
+                print('INFO: Morning text digest already synced in D1; skipping duplicate send.')
             else:
-                for card_path, item in zip(cards, all_items):
-                    if morning_inserted is not None and item.content_hash not in morning_inserted:
-                        continue
-                    if item.content_hash in seen:
-                        continue
-                    res = send_telegram_photo(token, target_chat, card_path, format_morning_card_caption(item))
-                    print(f'Morning burst card sent ({card_path.name}): ok={res.get("ok")}')
-                    if res.get('ok'):
-                        seen.add(item.content_hash)
-                    time.sleep(1.0)
+                if hi_pack:
+                    res_hi = send_telegram_message(token, target_chat, format_morning_text_digest(hi_pack, today, heading='मॉर्निंग स्टूडेंट करेंट अफेयर्स व सरकारी समाचार (हिंदी)'))
+                    print(f'Morning Hindi text digest sent: ok={res_hi.get("ok")}')
+                    time.sleep(0.8)
+                if en_pack:
+                    res_en = send_telegram_message(token, target_chat, format_morning_text_digest(en_pack, today, heading='MORNING STUDENT CURRENT AFFAIRS &amp; EXAM NEWS (English)'))
+                    print(f'Morning English text digest sent: ok={res_en.get("ok")}')
 
     if effective_target != 'dry-run':
         save_seen_hashes(args.state_file, seen)

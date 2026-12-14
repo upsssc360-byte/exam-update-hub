@@ -1,0 +1,187 @@
+"""Render real official PDF Page 1 previews and extract student-oriented e-paper pages via PyMuPDF."""
+from __future__ import annotations
+
+import http.client
+import json
+import os
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+import pymupdf
+from google.auth.exceptions import GoogleAuthError
+from google.auth.transport.requests import Request as GoogleAuthRequest
+from google.oauth2 import service_account
+
+from scripts.collectors.court_and_news import (
+    classify_student_section,
+    is_exam_relevant_news,
+)
+
+DRIVE_SCOPES = ('https://www.googleapis.com/auth/drive.readonly',)
+EPAPER_SKIP_KEYWORDS = ('matrimonial', 'astrology', 'horoscope', 'classifieds', 'bollywood', 'obituary', 'राशिफल')
+
+
+def render_pdf_first_page(pdf_path: Path, out_png: Path, *, dpi: int = 160) -> Path | None:
+    """Render Page 1 (front page) of a genuine official PDF document as a PNG image."""
+    if not pdf_path.exists():
+        return None
+    try:
+        with pymupdf.open(pdf_path) as doc:
+            if doc.page_count < 1:
+                return None
+            page = doc.load_page(0)
+            scale = dpi / 72.0
+            pix = page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), alpha=False)
+            out_png.parent.mkdir(parents=True, exist_ok=True)
+            pix.save(str(out_png))
+            return out_png
+    except (OSError, RuntimeError, ValueError):
+        return None
+
+
+def _is_student_epaper_page(page_index: int, text: str) -> tuple[bool, str]:
+    """Identify student-relevant pages (Front Page, Economy, Sports, Science, Exams) from PDF text."""
+    if page_index == 0:
+        return True, 'FRONT PAGE / मुख्य पृष्ठ'
+    low = text.lower()
+    if not text.strip():
+        # Scanned image-only page: keep early/sports trailing fallback only when caller explicitly requests it
+        return False, ''
+    if any(k in low for k in EPAPER_SKIP_KEYWORDS) or not is_exam_relevant_news(low[:1500]):
+        return False, ''
+    section = classify_student_section(low[:3000])
+    if section != 'NATIONAL / राष्ट्रीय':
+        return True, section
+    exam_hits = sum(
+        1 for kw in ('upsc', 'ssc', 'rbi', 'isro', 'supreme court', 'high court', 'exam', 'budget', 'gdp', 'परीक्षा', 'भर्ती', 'बजट')
+        if kw in low
+    )
+    return exam_hits >= 2, section
+
+
+def extract_student_epaper_pages(
+    pdf_path: Path,
+    out_dir: Path,
+    *,
+    prefix: str = 'paper',
+    max_pages: int = 5,
+    dpi: int = 140,
+) -> list[tuple[Path, str]]:
+    """Render student-relevant pages from an owner-supplied e-paper PDF into PNG cuttings."""
+    rendered: list[tuple[Path, str]] = []
+    if not pdf_path.exists():
+        return rendered
+    try:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        with pymupdf.open(pdf_path) as doc:
+            total = doc.page_count
+            selected: list[tuple[int, str]] = []
+            for idx in range(total):
+                text = doc.load_page(idx).get_text() or ''
+                keep, label = _is_student_epaper_page(idx, text)
+                if keep:
+                    selected.append((idx, label))
+                if len(selected) >= max_pages:
+                    break
+            if not selected and total >= 1:
+                selected.append((0, 'FRONT PAGE / मुख्य पृष्ठ'))
+            if len(selected) < max_pages and total >= 2 and all(i != total - 1 for i, _ in selected):
+                selected.append((total - 1, 'SPORTS / खेल व अंतिम पृष्ठ'))
+
+            scale = dpi / 72.0
+            mat = pymupdf.Matrix(scale, scale)
+            for out_idx, (page_idx, label) in enumerate(selected[:max_pages], start=1):
+                pix = doc.load_page(page_idx).get_pixmap(matrix=mat, alpha=False)
+                out_path = out_dir / f'{prefix}_p{page_idx + 1}_{out_idx:02d}.png'
+                pix.save(str(out_path))
+                rendered.append((out_path, label))
+    except (OSError, RuntimeError, ValueError):
+        return rendered
+    return rendered
+
+
+def _load_drive_access_token(sa_raw: str) -> str | None:
+    """Obtain an OAuth2 bearer token from GOOGLE_SERVICE_ACCOUNT_JSON (JSON string or file path)."""
+    raw = sa_raw.strip()
+    if not raw:
+        return None
+    try:
+        info = json.loads(raw) if raw.startswith('{') else json.loads(Path(raw).read_text(encoding='utf-8'))
+        creds = service_account.Credentials.from_service_account_info(info, scopes=DRIVE_SCOPES)
+        creds.refresh(GoogleAuthRequest())
+        return creds.token
+    except (OSError, json.JSONDecodeError, GoogleAuthError, ValueError, TypeError):
+        return None
+
+
+def _download_pdf_bytes(url: str, token: str, max_bytes: int = 35 * 1024 * 1024) -> bytes | None:
+    req = urllib.request.Request(url, headers={'Authorization': f'Bearer {token}'})
+    try:
+        with urllib.request.urlopen(req, timeout=45) as resp:
+            data = resp.read(max_bytes + 1)
+        if len(data) > max_bytes or not data.startswith(b'%PDF-'):
+            return None
+        return data
+    except (OSError, urllib.error.URLError, http.client.HTTPException, ValueError):
+        return None
+
+
+def fetch_drive_epaper_cuttings(
+    out_dir: Path,
+    *,
+    sa_json: str | None = None,
+    folder_id: str | None = None,
+    max_pdfs: int = 3,
+    max_total_pages: int = 10,
+) -> list[tuple[Path, str]]:
+    """Fetch owner-dropped newspaper PDFs from Google Drive and extract student page PNGs."""
+    raw = (sa_json if sa_json is not None else os.environ.get('GOOGLE_SERVICE_ACCOUNT_JSON', '')).strip()
+    token = _load_drive_access_token(raw)
+    if not token:
+        return []
+    fid = (folder_id if folder_id is not None else os.environ.get('GOOGLE_DRIVE_FOLDER_ID', '')).strip()
+    clauses = ["mimeType='application/pdf'", 'trashed=false']
+    if fid:
+        clauses.append(f"'{fid}' in parents")
+    query = urllib.parse.quote(' and '.join(clauses))
+    url = (
+        f'https://www.googleapis.com/drive/v3/files?q={query}'
+        '&orderBy=modifiedTime%20desc&pageSize=6&fields=files(id,name,modifiedTime,size)'
+    )
+    req = urllib.request.Request(url, headers={'Authorization': f'Bearer {token}'})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            files = json.loads(resp.read().decode('utf-8')).get('files', [])
+    except (OSError, urllib.error.URLError, http.client.HTTPException, json.JSONDecodeError, ValueError):
+        return []
+
+    cuttings: list[tuple[Path, str]] = []
+    pdf_dir = out_dir / 'drive_pdfs'
+    pdf_dir.mkdir(parents=True, exist_ok=True)
+    for file_idx, meta in enumerate(files[:max_pdfs], start=1):
+        if len(cuttings) >= max_total_pages:
+            break
+        file_id = str(meta.get('id') or '').strip()
+        name = str(meta.get('name') or f'paper_{file_idx}.pdf')
+        size = int(meta.get('size') or 0)
+        if not file_id or size > 35 * 1024 * 1024:
+            continue
+        data = _download_pdf_bytes(
+            f'https://www.googleapis.com/drive/v3/files/{urllib.parse.quote(file_id)}?alt=media',
+            token,
+        )
+        if not data:
+            continue
+        local_pdf = pdf_dir / f'epaper_{file_idx:02d}.pdf'
+        local_pdf.write_bytes(data)
+        remaining = max_total_pages - len(cuttings)
+        pages = extract_student_epaper_pages(
+            local_pdf,
+            out_dir / 'cuttings',
+            prefix=f'paper{file_idx}',
+            max_pages=min(5, remaining),
+        )
+        cuttings.extend((p, f'{name} | {lbl}') for p, lbl in pages)
+    return cuttings[:max_total_pages]
