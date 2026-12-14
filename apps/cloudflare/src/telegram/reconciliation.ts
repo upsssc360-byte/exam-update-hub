@@ -5,6 +5,7 @@
  */
 import type { AtomicDatabase } from '../outbox/create';
 import type { ReviewerVerifier } from '../security/reviewer_identity';
+import { markOneStalePublicationUnknown } from './durable_journal';
 
 export type ObservationResult = 'recorded' | 'already_recorded_or_not_unknown' | 'unauthorized' | 'invalid';
 export async function recordObservedMessage(input: {
@@ -22,4 +23,35 @@ export async function recordObservedMessage(input: {
     .bind(crypto.randomUUID(),String(input.messageId),identity.actorId,input.now.toISOString(),input.publicationId).run();
   // The audit trigger adds a row, so changes can exceed one.
   return result.meta.changes > 0 ? 'recorded' : 'already_recorded_or_not_unknown';
+}
+
+/** Read-only existence indicators. An aged pending intent indicates a backlog,
+ * not proof of message loss; unknown/rejected require operator investigation. */
+export interface PublicationHealth {
+  agedPending: boolean; staleSending: boolean; unknown: boolean; rejected: boolean;
+}
+export async function inspectPublicationHealth(db:AtomicDatabase,now:Date):Promise<PublicationHealth> {
+  const pendingCutoff=new Date(now.getTime()-300_000).toISOString();
+  const sendingCutoff=new Date(now.getTime()-120_000).toISOString();
+  const row=await db.prepare(`SELECT
+    EXISTS(SELECT 1 FROM publication_journal WHERE state='pending' AND created_at<=? LIMIT 1) AS aged_pending,
+    EXISTS(SELECT 1 FROM publication_journal WHERE state='sending' AND claimed_at<=? LIMIT 1) AS stale_sending,
+    EXISTS(SELECT 1 FROM publication_journal WHERE state='unknown' LIMIT 1) AS unknown,
+    EXISTS(SELECT 1 FROM publication_journal WHERE state='rejected' LIMIT 1) AS rejected`)
+    .bind(pendingCutoff,sendingCutoff).first<{aged_pending:number;stale_sending:number;unknown:number;rejected:number}>();
+  if(!row)throw new Error('PUBLICATION_HEALTH_QUERY_FAILED');
+  return {agedPending:row.aged_pending===1,staleSending:row.stale_sending===1,unknown:row.unknown===1,rejected:row.rejected===1};
+}
+
+/** Bounded, opt-in local reconciliation. It never sends or retries any message. */
+export async function reconcilePublications(input:{db?:AtomicDatabase;now:Date;enabled:boolean;deploymentVerified:boolean}):
+  Promise<{executed:boolean;markedUnknown:number;health:PublicationHealth|null}> {
+  if(!input.enabled)return {executed:false,markedUnknown:0,health:null};
+  if(!input.db || !input.deploymentVerified)throw new Error('PUBLICATION_RECONCILIATION_NOT_READY');
+  let markedUnknown=0;
+  for(let n=0;n<10;n++) {
+    if(!await markOneStalePublicationUnknown(input.db,input.now))break;
+    markedUnknown++;
+  }
+  return {executed:true,markedUnknown,health:await inspectPublicationHealth(input.db,input.now)};
 }

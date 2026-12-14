@@ -130,6 +130,7 @@ interface JournalItem {
   id: string; state: string; outcome_code: string | null; external_message_id: string | null;
   updated_at: string; title: string; reviewed_text: string; source_url: string;
 }
+interface JournalHealth { agedPending: boolean; staleSending: boolean; unknown: boolean; rejected: boolean }
 interface JournalObservation { publication_id: string; external_message_id: string; observer_id: string; observed_at: string }
 
 interface AuditItem {
@@ -200,6 +201,8 @@ export function OperationsConsole() {
   const [observations, setObservations] = useState<JournalObservation[]>([]);
   const [journalLoaded, setJournalLoaded] = useState(false);
   const [journalTruncated, setJournalTruncated] = useState(false);
+  const [observationsTruncated, setObservationsTruncated] = useState(false);
+  const [journalHealth, setJournalHealth] = useState<JournalHealth | null>(null);
   const [auditLogs, setAuditLogs] = useState<AuditItem[]>([]);
   const [subsystems, setSubsystems] = useState<SubsystemStatus[]>([]);
 
@@ -216,7 +219,7 @@ export function OperationsConsole() {
       throw new Error(`Unauthorized (${res.status}): check Admin Bearer token or origin.`);
     }
     if (res.status === 503) {
-      throw new Error('Backend unavailable (503): ADMIN_API_TOKEN or DB binding not configured.');
+      throw new Error('Backend unavailable or requested feature is not enabled (503).');
     }
     if (!res.ok) {
       throw new Error(`Request failed (HTTP ${res.status})`);
@@ -308,8 +311,9 @@ export function OperationsConsole() {
     setLoading(true); setErrorMsg(null);
     try {
       const response = await apiFetch('/api/admin/publication-journal');
-      setJournal(response.publications ?? []); setObservations(response.observations ?? []); setJournalTruncated(response.truncated === true); setJournalLoaded(true);
-    } catch (err) { setJournal([]); setObservations([]); setJournalLoaded(false); setJournalTruncated(false); setErrorMsg(err instanceof Error ? err.message : 'Journal unavailable'); }
+      setJournal(response.publications ?? []); setObservations(response.observations ?? []); setJournalTruncated(response.truncated === true);
+      setObservationsTruncated(response.observationsTruncated === true); setJournalHealth(response.health ?? null); setJournalLoaded(true);
+    } catch (err) { setJournal([]); setObservations([]); setJournalLoaded(false); setJournalTruncated(false); setObservationsTruncated(false); setJournalHealth(null); setErrorMsg(err instanceof Error ? err.message : 'Journal unavailable'); }
     finally { setLoading(false); }
   }
   async function observeMessage(item: JournalItem) {
@@ -541,8 +545,17 @@ export function OperationsConsole() {
 
               {tab === 'publication_journal' && (
                 <div>
-                  <p>Unknown means delivery could not be confirmed. Observations are signed human claims, not automated proof; no resend occurs. Showing up to 100 entries, unknown first, and up to 200 latest observations.</p>
+                  <p>Unknown means delivery could not be confirmed. Observations are signed human claims, not automated proof; no resend occurs. Showing up to 100 entries with unresolved states first, and up to 200 latest observations.</p>
                   {journalTruncated && <p role="alert">More journal entries exist than this view displays.</p>}
+                  {observationsTruncated && <p role="alert">More observations exist than this view displays.</p>}
+                  {journalHealth && Object.values(journalHealth).some(Boolean) && <p role="alert">
+                    Attention: {[
+                      journalHealth.agedPending && 'approved publication pending over 5 minutes',
+                      journalHealth.staleSending && 'send in flight over 2 minutes',
+                      journalHealth.unknown && 'unknown delivery',
+                      journalHealth.rejected && 'rejected delivery',
+                    ].filter(Boolean).join(' · ')}. Pending age indicates backlog, not proof of loss; never blindly resend.
+                  </p>}
                   <button type="button" className="nav-console-btn" disabled={mode !== 'connected' || loading} onClick={loadJournal}>Load publication journal</button>
                   {!journalLoaded ? <p>Journal has not been loaded.</p> : journal.length === 0 ? <p>No journal entries found.</p> : journal.map(item => (
                     <article key={item.id} className="metric-card" style={{marginTop:'12px'}}>

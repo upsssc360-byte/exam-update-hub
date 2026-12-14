@@ -5,6 +5,7 @@
  */
 
 import { handleReviewApproval, handlePublicationObservation } from '../security/review_api';
+import { inspectPublicationHealth } from '../telegram/reconciliation';
 import { getOrchestratorState, retryAgentExecution, runMasterOrchestrationCycle, setOrchestratorLifecycle } from '../agents/master_orchestrator';
 import { ensureAll14AgentsRegistered, listRegisteredAgents, type AgentId } from '../agents/registry';
 import { assessCentralEnvironment } from '../config/environment';
@@ -24,6 +25,8 @@ export interface WorkerRuntimeEnv extends Record<string, unknown> {
   SOURCE_POLL_LEASE_RECOVERY_ENABLED?: string;
   SOURCE_POLL_SCHEDULER_ENABLED?: string;
   SOURCE_POLL_DEPLOYMENT_VERIFIED?: string;
+  PUBLICATION_RECONCILIATION_ENABLED?: string;
+  PUBLICATION_RECONCILIATION_DEPLOYMENT_VERIFIED?: string;
   REVIEW_APPROVAL_ENABLED?: string;
   REVIEW_ACCESS_ISSUER?: string;
   REVIEW_ACCESS_AUDIENCE?: string;
@@ -202,11 +205,13 @@ export async function handleAdminRequest(
     try {
       const publications = await listQuery(db, `SELECT j.id,j.state,j.outcome_code,j.external_message_id,j.updated_at,
         u.title,r.reviewed_text,r.source_url FROM publication_journal j JOIN publication_reviews r ON r.id=j.review_id
-        JOIN exam_updates u ON u.id=j.exam_update_id ORDER BY CASE WHEN j.state='unknown' THEN 0 ELSE 1 END,j.updated_at DESC,j.id LIMIT 101`);
+        JOIN exam_updates u ON u.id=j.exam_update_id ORDER BY CASE j.state WHEN 'unknown' THEN 0 WHEN 'sending' THEN 1 WHEN 'rejected' THEN 2 WHEN 'pending' THEN 3 ELSE 4 END,j.updated_at DESC,j.id LIMIT 101`);
       const observations = await listQuery(db, `SELECT o.publication_id,o.external_message_id,o.observer_id,o.observed_at
         FROM publication_observations o WHERE o.publication_id IN
-        (SELECT id FROM publication_journal ORDER BY CASE WHEN state='unknown' THEN 0 ELSE 1 END,updated_at DESC,id LIMIT 100) ORDER BY o.observed_at DESC LIMIT 200`);
-      return Response.json({publications:publications.slice(0,100),truncated:publications.length>100,observations},{headers:{'cache-control':'no-store'}});
+        (SELECT id FROM publication_journal ORDER BY CASE state WHEN 'unknown' THEN 0 WHEN 'sending' THEN 1 WHEN 'rejected' THEN 2 WHEN 'pending' THEN 3 ELSE 4 END,updated_at DESC,id LIMIT 100) ORDER BY o.observed_at DESC LIMIT 201`);
+      const health=await inspectPublicationHealth(db,now);
+      return Response.json({publications:publications.slice(0,100),truncated:publications.length>100,
+        observations:observations.slice(0,200),observationsTruncated:observations.length>200,health},{headers:{'cache-control':'no-store'}});
     } catch { return Response.json({error:'JOURNAL_UNAVAILABLE_OR_MIGRATION_MISSING'},{status:503}); }
   }
   const observation=path.match(/^\/api\/admin\/publications\/([A-Za-z0-9_-]+)\/observe$/);

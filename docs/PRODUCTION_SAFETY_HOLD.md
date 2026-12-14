@@ -34,6 +34,12 @@ The proposed transport validates a bounded Telegram response and destination, en
 
 The failed collector run 49292867258 was inspected with secret-safe log filtering: the morning GNews request returned HTTP 429. The optional provider now returns a sanitized warning and is skipped; a per-process rate-limit circuit prevents additional GNews calls in that run. This is not a persistent budget or rate-limit control.
 
+## Local publication health and reconciliation (not activated)
+
+The journal view reports read-only existence indicators for pending intents older than five minutes, sends in flight older than two minutes, and any unknown or rejected sends. These thresholds signal conditions to investigate, not proof of loss; the journal and observation lists are bounded and indicate truncation. Unknown entries and rejected entries cannot currently be resolved through a complete operator workflow, and a human observation does not resolve them or authorize a resend.
+
+`PUBLICATION_RECONCILIATION_ENABLED` and `PUBLICATION_RECONCILIATION_DEPLOYMENT_VERIFIED` default off. If explicitly enabled with a database and deployment assertion, each scheduled tick moves at most ten stale `sending` records to `unknown`, never sends or retries, then checks health. An enabled but incompletely configured component fails the tick; any outstanding health indicator also fails it. Source scheduling and journal reconciliation are both awaited even when one fails. This is a bounded, local-tested foundation, not a deployed alerting system: actual scheduled execution, D1 and monitoring must be tested in isolated staging. Tick failures alone do not notify an operator, and unresolved unknown/rejected entries will continue to fail subsequent ticks. The deployment assertion is not independent evidence of readiness. Keep the feature disabled until operator resolution and external alerts are in place and verified.
+
 ## Mandatory remaining work before public reactivation
 
 1. Connect a verified, individually approved source registry to actual collectors; verify official ownership, section provenance, access rights, change detection and HTTPS/redirect behavior. Independently test and deploy the default-off reviewer UI with authenticated individual identities and auditable approvals; do not allow collector credentials to impersonate reviewers.

@@ -5,7 +5,8 @@ import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { makeReviewerVerifier } from '../../apps/cloudflare/src/security/reviewer_identity';
 import { handleAdminRequest, resetAdminRateLimitForTests } from '../../apps/cloudflare/src/admin/api';
 import { approveReviewedText } from '../../apps/cloudflare/src/security/reviewer_approval';
-import { recordObservedMessage } from '../../apps/cloudflare/src/telegram/reconciliation';
+import { inspectPublicationHealth, reconcilePublications, recordObservedMessage } from '../../apps/cloudflare/src/telegram/reconciliation';
+import worker from '../../apps/cloudflare/src/index';
 import { createReviewedTextTransport } from '../../apps/cloudflare/src/telegram/reviewed_text_transport';
 import type { AtomicDatabase } from '../../apps/cloudflare/src/outbox/create';
 import { enqueueReviewedPublication, deliverReviewedPublication, markOneStalePublicationUnknown } from '../../apps/cloudflare/src/telegram/durable_journal';
@@ -196,6 +197,84 @@ describe('durable publication journal (local D1 and mock transport only)',()=>{
     const data=await response.json() as {publications:Array<{id:string;state:string;reviewed_text:string}>;truncated:boolean};
     expect(data.publications).toHaveLength(1);expect(data.publications[0]).toMatchObject({id,state:'unknown',reviewed_text:text});
     expect(data.truncated).toBe(false);expect((await row(id))?.state).toBe('unknown');
+  });
+  it('reports backlog, unknown and rejection without claiming delivery loss or resending',async()=>{
+    await seed();await intent();
+    expect(await inspectPublicationHealth(db,new Date(clock.getTime()+300_001))).toEqual({agedPending:true,staleSending:false,unknown:false,rejected:false});
+    await seed(2);const second=await intent('review-2');
+    await deliverReviewedPublication(db,second,{async sendText(){throw Error('timeout');}},clock);
+    await seed(3);const third=await intent('review-3');
+    await deliverReviewedPublication(db,third,{async sendText(){return {kind:'rejected',code:429};}},clock);
+    expect(await inspectPublicationHealth(db,new Date(clock.getTime()+300_001))).toEqual({agedPending:true,staleSending:false,unknown:true,rejected:true});
+  });
+  it('marks stale in-flight publications unknown only behind explicit gates and never resends',async()=>{
+    await seed();const id=await intent();
+    await db.prepare("UPDATE publication_journal SET state='sending',claim_token='fixture-claim',claimed_at=?,claim_day='2026-12-01',updated_at=? WHERE id=?").bind(time,time,id).run();
+    const later=new Date(clock.getTime()+120_001);
+    expect((await reconcilePublications({db,now:later,enabled:false,deploymentVerified:true})).executed).toBe(false);
+    await expect(reconcilePublications({db,now:later,enabled:true,deploymentVerified:false})).rejects.toThrow('PUBLICATION_RECONCILIATION_NOT_READY');
+    expect((await row(id))?.state).toBe('sending');
+    const result=await reconcilePublications({db,now:later,enabled:true,deploymentVerified:true});
+    expect(result).toEqual({executed:true,markedUnknown:1,health:{agedPending:false,staleSending:false,unknown:true,rejected:false}});
+    expect((await row(id))?.state).toBe('unknown');let sends=0;
+    expect(await deliverReviewedPublication(db,id,{async sendText(){sends++;return {kind:'sent',messageId:3};}},later)).toBe('not_claimed');expect(sends).toBe(0);
+    expect((await reconcilePublications({db,now:later,enabled:true,deploymentVerified:true})).markedUnknown).toBe(0);
+  });
+  it('bounds scheduled reconciliation to ten entries and leaves additional stale work visible',async()=>{
+    for(let n=1;n<=11;n++){
+      await seed(n);const id=await intent(`review-${n}`);
+      await db.prepare("UPDATE publication_journal SET state='sending',claim_token=?,claimed_at=?,claim_day='2026-12-01',updated_at=? WHERE id=?")
+        .bind(`fixture-${n}`,time,time,id).run();
+    }
+    const later=new Date(clock.getTime()+120_001);const input={db,now:later,enabled:true,deploymentVerified:true};
+    const first=await reconcilePublications(input);expect(first.markedUnknown).toBe(10);expect(first.health?.staleSending).toBe(true);expect(first.health?.unknown).toBe(true);
+    const second=await reconcilePublications(input);expect(second.markedUnknown).toBe(1);expect(second.health?.staleSending).toBe(false);
+  });
+  it('the Worker reports unresolved publications as a failed scheduled tick, not a green success',async()=>{
+    await seed();const id=await intent();
+    const old=new Date(Date.now()-180_000).toISOString();
+    await db.prepare("UPDATE publication_journal SET state='sending',claim_token='fixture-claim',claimed_at=?,claim_day='2026-12-01',updated_at=? WHERE id=?").bind(old,old,id).run();
+    await worker.scheduled({cron:'0 * * * *'},{DB:db});expect((await row(id))?.state).toBe('sending');
+    await expect(worker.scheduled({cron:'0 * * * *'},{DB:db,PUBLICATION_RECONCILIATION_ENABLED:'true',PUBLICATION_RECONCILIATION_DEPLOYMENT_VERIFIED:'true'}))
+      .rejects.toThrow('PUBLICATION_RECONCILIATION_REQUIRED');
+    expect((await row(id))?.state).toBe('unknown');
+  });
+  it('reports incomplete scheduled configurations as failures rather than a green tick',async()=>{
+    await expect(worker.scheduled({cron:'0 * * * *'},{PUBLICATION_RECONCILIATION_ENABLED:'true'})).rejects.toThrow('SCHEDULED_COMPONENT_FAILED');
+    await expect(worker.scheduled({cron:'0 * * * *'},{DB:db,SOURCE_POLL_SCHEDULER_ENABLED:'true'})).rejects.toThrow('SOURCE_POLL_SAFETY_HOLD');
+  });
+  it('still runs publication reconciliation if source scheduling is blocked',async()=>{
+    await seed();const id=await intent();const old=new Date(Date.now()-180_000).toISOString();
+    await db.prepare("UPDATE publication_journal SET state='sending',claim_token='fixture-claim',claimed_at=?,claim_day='2026-12-01',updated_at=? WHERE id=?").bind(old,old,id).run();
+    await expect(worker.scheduled({cron:'0 * * * *'}, {DB:db,SOURCE_POLL_SCHEDULER_ENABLED:'true',
+      PUBLICATION_RECONCILIATION_ENABLED:'true',PUBLICATION_RECONCILIATION_DEPLOYMENT_VERIFIED:'true'})).rejects.toThrow('SOURCE_POLL_SAFETY_HOLD');
+    expect((await row(id))?.state).toBe('unknown');
+  });
+  it('orders unresolved journal entries ahead of successfully sent entries',async()=>{
+    resetAdminRateLimitForTests();
+    await seed(1);const pending=await intent('review-1');
+    await seed(2);const sending=await intent('review-2');
+    await db.prepare("UPDATE publication_journal SET state='sending',claim_token='fixture',claimed_at=?,claim_day='2026-12-01',updated_at=? WHERE id=?").bind(time,time,sending).run();
+    await seed(3);const rejected=await intent('review-3');await deliverReviewedPublication(db,rejected,{async sendText(){return {kind:'rejected',code:429};}},clock);
+    await seed(4);const unknown=await intent('review-4');await deliverReviewedPublication(db,unknown,{async sendText(){throw Error('timeout');}},clock);
+    await seed(5);await deliverReviewedPublication(db,await intent('review-5'),sender,clock);
+    const response=await handleAdminRequest(new Request('https://staging.test/api/admin/publication-journal',
+      {headers:{Authorization:'Bearer fixture-admin-token'}}),{DB:db,ADMIN_API_TOKEN:'fixture-admin-token',REVIEW_APPROVAL_ENABLED:'true'},clock);
+    const data=await response.json() as {publications:Array<{state:string}>};
+    expect(data.publications.map(item=>item.state)).toEqual(['unknown','sending','rejected','pending','sent']);
+    expect((await row(pending))?.state).toBe('pending');
+  });
+  it('reports when observation results are truncated instead of silently hiding claims',async()=>{
+    resetAdminRateLimitForTests();await seed();const id=await intent();
+    await deliverReviewedPublication(db,id,{async sendText(){throw Error('timeout');}},clock);
+    await db.prepare(`WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<201)
+      INSERT INTO publication_observations(id,publication_id,external_message_id,observer_id,observed_at)
+      SELECT 'obs-' || x,?,CAST(x AS TEXT),'cf-access:fixture',? FROM n`).bind(id,time).run();
+    const response=await handleAdminRequest(new Request('https://staging.test/api/admin/publication-journal',
+      {headers:{Authorization:'Bearer fixture-admin-token'}}),{DB:db,ADMIN_API_TOKEN:'fixture-admin-token',REVIEW_APPROVAL_ENABLED:'true'},clock);
+    expect(response.status).toBe(200);
+    const data=await response.json() as {observations:unknown[];observationsTruncated:boolean;health:{unknown:boolean}};
+    expect(data.observations).toHaveLength(200);expect(data.observationsTruncated).toBe(true);expect(data.health.unknown).toBe(true);
   });
   it('survives database failure after send without sending again',async()=>{
     await seed();const id=await intent();let calls=0;

@@ -9,6 +9,7 @@ import { handleScheduledTick } from './scheduler/orchestrator';
 import { consumeQueueJob } from './queue/consumer';
 import { validateQueueMessage } from './queue/message';
 import { pollReviewedSource } from './collection/source_poll';
+import { reconcilePublications } from './telegram/reconciliation';
 
 export default {
   async fetch(request: Request, env: WorkerRuntimeEnv = {}): Promise<Response> {
@@ -62,9 +63,18 @@ export default {
       reviewedSourcePollingEnabled: env.SOURCE_POLL_SCHEDULER_ENABLED==='true',
       consumerEnabled: env.SOURCE_POLL_CONSUMER_ENABLED==='true',
       deploymentVerified: env.SOURCE_POLL_DEPLOYMENT_VERIFIED==='true' && Boolean(env.JOBS_DLQ) });
-    const observable=work.then(result=>{
-      if(result.issues>0) throw new Error(result.reason);
-      if(!result.executed) console.warn(result.reason); // sanitized, never raw errors or secrets
+    const publications = reconcilePublications({db:env.DB,now:new Date(),
+      enabled:env.PUBLICATION_RECONCILIATION_ENABLED==='true',
+      deploymentVerified:env.PUBLICATION_RECONCILIATION_DEPLOYMENT_VERIFIED==='true'});
+    // Wait for both independent components even if one fails, and expose only
+    // sanitized status codes. No publication send or retry is performed here.
+    const observable=Promise.allSettled([work,publications]).then(([source,journal])=>{
+      if(source.status==='rejected' || journal.status==='rejected')throw new Error('SCHEDULED_COMPONENT_FAILED');
+      if(source.value.issues>0 || (env.SOURCE_POLL_SCHEDULER_ENABLED==='true' && !source.value.executed))
+        throw new Error(source.value.reason);
+      if(journal.value.executed && journal.value.health && Object.values(journal.value.health).some(Boolean))
+        throw new Error('PUBLICATION_RECONCILIATION_REQUIRED');
+      if(!source.value.executed)console.warn(source.value.reason);
     });
     if (ctx) ctx.waitUntil(observable);
     else await observable;
