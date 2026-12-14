@@ -262,19 +262,9 @@ export async function handleAdminRequest(
 
   const replayMatch = path.match(/^\/api\/admin\/jobs\/([A-Za-z0-9_-]+)\/replay$/);
   if (request.method === 'POST' && replayMatch) {
-    const [, jobId] = replayMatch;
-    const job = await db.prepare('SELECT id, job_type, payload_json FROM jobs WHERE id = ?').bind(jobId).first<{ id: string; job_type: string; payload_json: string }>();
-    if (!job) return Response.json({ error: 'JOB_NOT_FOUND' }, { status: 404 });
-    const parsed = JSON.parse(job.payload_json) as { sourceId?: string };
-    const enq = await enqueueSourceIntelligenceJob(db, {
-      jobType: 'source.poll',
-      payload: { sourceId: parsed.sourceId ?? 'ssc', targetId: `replay:${job.id}`, dryRun: true },
-      idempotencyKey: `replay:${job.id}:${timeIso.slice(0, 16).replace(/:/g, '-')}`,
-    }, now);
-    await writeSanitizedAuditLog(db, {
-      actorType: 'admin', actorId, action: 'job_replayed', resourceType: 'job', resourceId: job.id, result: 'success', now,
-    });
-    return Response.json({ ok: true, replayedJobId: enq.job.id });
+    // The old handler made a new source.poll with a synthetic target that the
+    // real consumer rejects. Do not claim a replay succeeded or enqueue junk.
+    return Response.json({ error: 'SAFE_REPLAY_NOT_IMPLEMENTED' }, { status: 503 });
   }
 
   // 5. Deliveries, Audit Logs, Integrations (never expose secrets)
@@ -594,7 +584,7 @@ export async function handleAdminRequest(
     await writeSanitizedAuditLog(db, {
       actorType: 'admin', actorId, action: 'scheduler_tick_triggered', resourceType: 'scheduler', resourceId: 'bounded_cycle', result: tick.executed ? 'success' : 'skipped', now,
     });
-    return Response.json(tick);
+    return Response.json(tick, { status: tick.executed ? 200 : 503 });
   }
 
   return new Response('Not found', { status: 404 });

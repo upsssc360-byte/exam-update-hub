@@ -589,21 +589,16 @@ export function OperationsConsole() {
 
               {(tab === 'job_queue' || tab === 'scheduler') && (
                 <div>
-                  <div style={{ marginBottom: '12px' }}>
-                    <button type="button" className="nav-console-btn" onClick={() => triggerAction('/api/admin/scheduler/tick')}>
-                      Trigger Bounded Scheduler Tick
-                    </button>
-                  </div>
+                  <p>Manual tick and replay are unavailable until safe recovery and staging verification are implemented.</p>
                   <div className="table-wrap">
                     <table className="console-table">
-                      <thead><tr><th>Job ID</th><th>Type</th><th>Status</th><th>Attempts</th><th>Error Code</th><th>Updated</th><th>Replay</th></tr></thead>
+                      <thead><tr><th>Job ID</th><th>Type</th><th>Status</th><th>Attempts</th><th>Error Code</th><th>Updated</th></tr></thead>
                       <tbody>
                         {jobs.length === 0 ? (
-                          <tr><td colSpan={7}>No jobs recorded.</td></tr>
+                          <tr><td colSpan={6}>No jobs recorded.</td></tr>
                         ) : jobs.map(j => (
                           <tr key={j.id}>
                             <td><code>{j.id}</code></td><td>{j.job_type}</td><td>{j.status}</td><td>{j.attempts}/{j.max_attempts}</td><td>{j.error_code ?? '-'}</td><td>{j.updated_at}</td>
-                            <td><button type="button" onClick={() => triggerAction(`/api/admin/jobs/${j.id}/replay`)} title="Replay"><RefreshCw size={14} /></button></td>
                           </tr>
                         ))}
                       </tbody>
