@@ -7,6 +7,7 @@ import re
 import ssl
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
 USER_AGENT = (
@@ -152,18 +153,26 @@ LIVE_PORTAL_SPECS = [
 ]
 
 
+def _collect_one(spec: tuple[str, str, str, bool, str]) -> tuple[list[CollectedNotice], str | None]:
+    source_id, org, url, legacy_tls, parser_kind = spec
+    try:
+        html = fetch_html(url, legacy_tls=legacy_tls, timeout=12)
+        if parser_kind == 'uppsc_table':
+            return parse_uppsc_notifications(html, url), None
+        return parse_anchor_notices(html, source_id=source_id, organization=org, base_url=url), None
+    except (OSError, http.client.HTTPException, ValueError) as exc:
+        return [], f'{source_id}: {type(exc).__name__}'
+
+
 def collect_official_portals(specs=LIVE_PORTAL_SPECS) -> tuple[list[CollectedNotice], list[str]]:
-    """Poll configured verified official portals read-only with error isolation."""
+    """Poll configured verified official portals concurrently with bounded per-portal timeouts."""
     all_notices: list[CollectedNotice] = []
     errors: list[str] = []
-    for source_id, org, url, legacy_tls, parser_kind in specs:
-        try:
-            html = fetch_html(url, legacy_tls=legacy_tls)
-            if parser_kind == 'uppsc_table':
-                parsed = parse_uppsc_notifications(html, url)
-            else:
-                parsed = parse_anchor_notices(html, source_id=source_id, organization=org, base_url=url)
+    if not specs:
+        return all_notices, errors
+    with ThreadPoolExecutor(max_workers=min(8, len(specs))) as pool:
+        for parsed, err in pool.map(_collect_one, specs):
             all_notices.extend(parsed)
-        except (OSError, http.client.HTTPException, ValueError) as exc:
-            errors.append(f'{source_id}: {type(exc).__name__}')
+            if err:
+                errors.append(err)
     return all_notices, errors
