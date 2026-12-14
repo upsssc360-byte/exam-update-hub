@@ -1,7 +1,7 @@
 /**
  * Newspaper Intelligence Rights-Aware Foundation & Hard Publication Gate.
- * Mode A (Licensed Page Distribution) is hard-blocked without explicit written rights evidence.
- * Mode B (Original News Digest) permits only short original summaries + permissible links.
+ * Metadata precheck only: mode A remains blocked until rights and cumulative quotas are enforced.
+ * Mode B eligibility cannot prove originality, relevance, permission, or human approval.
  */
 
 export type NewspaperId = 'the_hindu' | 'dainik_jagran' | 'hindustan';
@@ -68,29 +68,35 @@ export function evaluateNewspaperPublicationGate(
   request: NewspaperPublicationRequest,
   rightsRegistry: readonly WrittenRightsEvidence[]
 ): PublicationGateResult {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(request.editionDate)) {
+  if (request.mode !== 'mode_a_licensed_pages' && request.mode !== 'mode_b_original_digest') {
+    return { allowed: false, mode: request.mode, reason: 'INVALID_MODE' };
+  }
+  const date = request.editionDate;
+  const parsedDate = typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date) ? new Date(`${date}T00:00:00.000Z`) : new Date(NaN);
+  if (!Number.isFinite(parsedDate.getTime()) || parsedDate.toISOString().slice(0,10) !== date) {
     return { allowed: false, mode: request.mode, reason: 'INVALID_EDITION_DATE' };
   }
-
+  if (typeof request.evaluatedAt !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(request.evaluatedAt) || !Number.isFinite(Date.parse(request.evaluatedAt))) {
+    return { allowed: false, mode: request.mode, reason: 'INVALID_EVALUATION_TIME' };
+  }
+  if (!Object.hasOwn(NEWSPAPER_DAILY_TARGETS, request.newspaperId) || !Array.isArray(request.selectedPages) || !Array.isArray(request.digestHeadlines) ||
+      typeof request.includesPageImages !== 'boolean' || typeof request.includesFullArticleText !== 'boolean' || !Array.isArray(rightsRegistry)) {
+    return { allowed: false, mode: request.mode, reason: 'INVALID_REQUEST' };
+  }
   const quota = NEWSPAPER_DAILY_TARGETS[request.newspaperId];
+  if (request.selectedPages.some(p => !Number.isSafeInteger(p) || p < 1) || new Set(request.selectedPages).size !== request.selectedPages.length) {
+    return { allowed: false, mode: request.mode, reason: 'INVALID_PAGE_SELECTION' };
+  }
   if (request.selectedPages.length > quota.maxSelectedPages) {
     return { allowed: false, mode: request.mode, reason: 'EXCEEDS_PER_NEWSPAPER_PAGE_LIMIT' };
   }
-
   if (request.mode === 'mode_a_licensed_pages') {
-    const match = rightsRegistry.find(r =>
-      r.newspaperId === request.newspaperId &&
-      r.explicitRedistributionGranted === true &&
-      r.personalSubscriptionOnly === false &&
-      Boolean(r.evidenceDocumentRef.trim()) &&
-      Date.parse(r.expiresAt) > Date.parse(request.evaluatedAt) &&
-      request.selectedPages.length > 0 &&
-      request.selectedPages.every(p => r.allowedPages.includes(p))
-    );
-    if (!match) {
-      return { allowed: false, mode: request.mode, reason: 'MISSING_OR_EXPIRED_REDISTRIBUTION_RIGHTS' };
-    }
-    return { allowed: true, mode: request.mode, reason: 'LICENSED_REDISTRIBUTION_VERIFIED' };
+    // Caller-supplied evidence is not verified rights, and a per-request count is
+    // not a cumulative daily quota. No image publisher is allowed yet.
+    return { allowed: false, mode: request.mode, reason: 'LICENSE_AND_DAILY_QUOTA_ENFORCEMENT_NOT_IMPLEMENTED' };
+  }
+  if (request.selectedPages.length !== 0) {
+    return { allowed: false, mode: request.mode, reason: 'MODE_B_PROHIBITS_PAGE_SELECTION' };
   }
 
   // Mode B — Original News Digest
@@ -101,12 +107,13 @@ export function evaluateNewspaperPublicationGate(
     return { allowed: false, mode: request.mode, reason: 'DIGEST_HEADLINE_COUNT_OUT_OF_RANGE' };
   }
   for (const item of request.digestHeadlines) {
-    if (!item.headline.trim() || !item.originalSummary.trim() || !item.sourceName.trim()) {
+    if (!item || typeof item.headline !== 'string' || typeof item.originalSummary !== 'string' || typeof item.sourceName !== 'string' ||
+        typeof item.relevanceTopic !== 'string' || !item.headline.trim() || !item.originalSummary.trim() || !item.sourceName.trim() || !item.relevanceTopic.trim()) {
       return { allowed: false, mode: request.mode, reason: 'INCOMPLETE_DIGEST_ATTRIBUTION' };
     }
     try {
       const parsed = new URL(item.sourceUrl);
-      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      if (parsed.protocol !== 'https:' || !parsed.hostname || parsed.username || parsed.password) {
         return { allowed: false, mode: request.mode, reason: 'INVALID_SOURCE_URL' };
       }
     } catch {
@@ -116,5 +123,5 @@ export function evaluateNewspaperPublicationGate(
       return { allowed: false, mode: request.mode, reason: 'SUMMARY_TOO_LONG_RISK_OF_REPRODUCTION' };
     }
   }
-  return { allowed: true, mode: request.mode, reason: 'MODE_B_ORIGINAL_DIGEST_APPROVED' };
+  return { allowed: true, mode: request.mode, reason: 'DIGEST_METADATA_ONLY_REQUIRES_HUMAN_REVIEW' };
 }

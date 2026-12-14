@@ -39,6 +39,13 @@ class ProductionSafetyTests(unittest.TestCase):
                 self.assertEqual(pdf_renderer.fetch_drive_epaper_cuttings(Path('unused'), sa_json='fixture', folder_id=folder), [])
                 token.assert_not_called()
 
+    def test_valid_looking_folder_still_cannot_access_drive_without_acl_implementation(self):
+        with patch.object(pdf_renderer, '_load_drive_access_token') as token, \
+             patch('urllib.request.urlopen') as request:
+            self.assertEqual(pdf_renderer.fetch_drive_epaper_cuttings(Path('unused'), sa_json='fixture', folder_id='valid_folder_123'), [])
+            token.assert_not_called()
+            request.assert_not_called()
+
     def test_collector_cannot_self_approve(self):
         with self.assertRaises(ValueError):
             run_pipeline.sync_notices_to_worker('https://example.invalid', 'synthetic', [], auto_approve=True)

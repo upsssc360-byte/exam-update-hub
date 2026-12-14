@@ -20,6 +20,9 @@ from scripts.collectors.court_and_news import (
 )
 
 DRIVE_SCOPES = ('https://www.googleapis.com/auth/drive.readonly',)
+# An operator flag or folder ID cannot prove principal isolation and ACL denial.
+# Keep Drive e-paper downloads disabled until those controls are implemented and tested.
+DRIVE_EPAPER_ACL_VERIFICATION_IMPLEMENTED = False
 EPAPER_SKIP_KEYWORDS = ('matrimonial', 'astrology', 'horoscope', 'classifieds', 'bollywood', 'obituary', 'राशिफल')
 
 
@@ -136,7 +139,9 @@ def fetch_drive_epaper_cuttings(
     max_pdfs: int = 3,
     max_total_pages: int = 10,
 ) -> list[tuple[Path, str]]:
-    """Fetch owner-dropped newspaper PDFs from Google Drive and extract student page PNGs."""
+    """Fetch owner-dropped PDFs only after independent project-folder ACL enforcement exists."""
+    if not DRIVE_EPAPER_ACL_VERIFICATION_IMPLEMENTED:
+        return []
     # Missing or malformed folder ID must never broaden this query to all accessible files.
     fid = (folder_id if folder_id is not None else os.environ.get('GOOGLE_DRIVE_FOLDER_ID', '')).strip()
     if not fid or not all(c.isascii() and (c.isalnum() or c in '_-') for c in fid):
