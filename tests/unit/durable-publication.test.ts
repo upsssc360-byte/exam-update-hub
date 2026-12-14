@@ -1,6 +1,9 @@
 import { beforeEach, afterEach, describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
+import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose';
+import { makeReviewerVerifier } from '../../apps/cloudflare/src/security/reviewer_identity';
+import { approveReviewedText } from '../../apps/cloudflare/src/security/reviewer_approval';
 import type { AtomicDatabase } from '../../apps/cloudflare/src/outbox/create';
 import { enqueueReviewedPublication, deliverReviewedPublication, markOneStalePublicationUnknown } from '../../apps/cloudflare/src/telegram/durable_journal';
 
@@ -9,6 +12,7 @@ let db: AtomicDatabase;
 const clock = new Date('2026-12-01T00:00:00.000Z');
 const time = clock.toISOString();
 const text = 'परीक्षा सूचना: आधिकारिक वेबसाइट देखें।';
+const expectedContentHash='a'.repeat(64), expectedSourceUrl='https://agency.gov.in/notice';
 async function hash(value:string) {
   const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value));
   return Array.from(new Uint8Array(digest)).map(n=>n.toString(16).padStart(2,'0')).join('');
@@ -34,9 +38,28 @@ async function seed(n=1, url='https://agency.gov.in/notice') {
     .bind(update,url,time,time,`${n}`.padStart(64,'0'),`dedup-${n}`,time,time,time).run();
   await db.prepare(`INSERT INTO approvals(id,resource_type,resource_id,approval_status,approved_by,reviewed_at,created_at)
     VALUES(?,'exam_update',?,'approved','reviewer-1',?,?)`).bind(`a-${n}`,update,time,time).run();
-  await db.prepare(`INSERT INTO publication_reviews(id,exam_update_id,update_content_hash,reviewer_id,reviewed_text,text_sha256,reviewed_at)
-    VALUES(?,?,?,'reviewer-1',?,?,?)`).bind(review,update,`${n}`.padStart(64,'0'),text,await hash(text),time).run();
+  await db.prepare(`INSERT INTO publication_reviews(id,exam_update_id,update_content_hash,source_url,reviewer_id,reviewed_text,text_sha256,reviewed_at)
+    VALUES(?,?,?,?,'reviewer-1',?,?,?)`).bind(review,update,`${n}`.padStart(64,'0'),url,text,await hash(text),time).run();
   return review;
+}
+async function seedPending() {
+  await db.prepare(`INSERT INTO exam_updates(id,source_id,organization,exam_name,category,title,official_source_url,
+    first_detected_at,last_checked_at,verification_status,confidence_score,content_hash,deduplication_key,
+    source_adapter_id,created_at,updated_at)
+    VALUES('pending','agency','Agency','Exam','notice','Exam notice','https://agency.gov.in/notice',
+    ?,?,'VERIFICATION_PENDING',1,?,'pending-dedup','adapter',?,?)`).bind(time,time,'a'.repeat(64),time,time).run();
+  await db.prepare(`INSERT INTO approvals(id,resource_type,resource_id,approval_status,created_at)
+    VALUES('pending-approval','exam_update','pending','pending',?)`).bind(time).run();
+}
+async function verifiedToken() {
+  const keys=await generateKeyPair('RS256',{extractable:true});
+  const pub={...await exportJWK(keys.publicKey),alg:'RS256',kid:'reviewer-key',use:'sig'};
+  const policy={issuer:'https://fixture.cloudflareaccess.com',audience:'a'.repeat(64),humanSubjects:['human-1']};
+  const verifyReviewer=makeReviewerVerifier(policy,createLocalJWKSet({keys:[pub]}));
+  const seconds=Math.floor(clock.getTime()/1000);
+  const assertion=await new SignJWT({type:'app',email:'human@example.invalid'}).setProtectedHeader({alg:'RS256',kid:'reviewer-key'})
+    .setSubject('human-1').setAudience(policy.audience).setIssuer(policy.issuer).setNotBefore(seconds-1).setIssuedAt(seconds-1).setExpirationTime(seconds+60).sign(keys.privateKey);
+  return {verifyReviewer,assertion};
 }
 async function intent(review='review-1') {
   expect(await enqueueReviewedPublication(db,review,clock)).toBe(true);
@@ -58,6 +81,44 @@ describe('durable publication journal (local D1 and mock transport only)',()=>{
         JSON.stringify({notices:{status:'VERIFIED',url:'https://agency.gov.in/notice',evidence:'reviewed fixture'}}),time,time,time).run();
   });
   afterEach(async()=>{if(mf) await mf.dispose();});
+  it('records signed individual approval then sends through a mocked journal path',async()=>{
+    await seedPending();const auth=await verifiedToken();
+    const result=await approveReviewedText({db,updateId:'pending',expectedContentHash,expectedSourceUrl,reviewedText:text,...auth,now:clock});
+    expect(result.kind).toBe('approved');if(result.kind!=='approved') throw Error('unexpected result');
+    expect(await enqueueReviewedPublication(db,result.reviewId,clock)).toBe(true);
+    const journal=await db.prepare('SELECT id FROM publication_journal WHERE review_id=?').bind(result.reviewId).first<{id:string}>();
+    expect(await deliverReviewedPublication(db,journal!.id,sender,clock)).toBe('sent');
+    const audit=await db.prepare("SELECT actor_id FROM audit_logs WHERE action='publication_review_approved'").first<{actor_id:string}>();
+    expect(audit?.actor_id).toBe('cf-access:human-1');
+  });
+  it('rejects approval of a stale source preview and blocks later URL changes',async()=>{
+    await seedPending();const auth=await verifiedToken();
+    const args={db,updateId:'pending',expectedContentHash,expectedSourceUrl,reviewedText:text,...auth,now:clock};
+    expect((await approveReviewedText({...args,expectedSourceUrl:'https://agency.gov.in/old'})).kind).toBe('not_eligible');
+    expect((await approveReviewedText({...args,expectedContentHash:'b'.repeat(64)})).kind).toBe('not_eligible');
+    const result=await approveReviewedText(args);if(result.kind!=='approved') throw Error('unexpected approval');
+    expect(await enqueueReviewedPublication(db,result.reviewId,clock)).toBe(true);
+    const journal=await db.prepare('SELECT id FROM publication_journal WHERE review_id=?').bind(result.reviewId).first<{id:string}>();
+    await db.prepare("UPDATE exam_updates SET official_source_url='https://agency.gov.in/changed' WHERE id='pending'").run();
+    expect(await deliverReviewedPublication(db,journal!.id,sender,clock)).toBe('not_claimed');
+  });
+  it('does not approve invalid or concurrent replayed assertions twice',async()=>{
+    await seedPending();const auth=await verifiedToken();
+    expect((await approveReviewedText({db,updateId:'pending',expectedContentHash,expectedSourceUrl,reviewedText:text,...auth,assertion:'invalid',now:clock})).kind).toBe('unauthorized');
+    const args={db,updateId:'pending',expectedContentHash,expectedSourceUrl,reviewedText:text,...auth,now:clock};
+    const outcomes=await Promise.all([approveReviewedText(args),approveReviewedText(args)]);
+    expect(outcomes.map(x=>x.kind).sort()).toEqual(['approved','not_eligible']);
+    const count=await db.prepare('SELECT count(*) AS n FROM publication_reviews').first<{n:number}>();expect(count?.n).toBe(1);
+  });
+  it('rolls back approval if review insertion fails',async()=>{
+    await seedPending();const auth=await verifiedToken();
+    await db.prepare("CREATE TRIGGER break_review BEFORE INSERT ON publication_reviews BEGIN SELECT RAISE(ABORT,'fixture'); END;").run();
+    await expect(approveReviewedText({db,updateId:'pending',expectedContentHash,expectedSourceUrl,reviewedText:text,...auth,now:clock})).rejects.toThrow();
+    const state=await db.prepare("SELECT verification_status,approved_by FROM exam_updates WHERE id='pending'").first();
+    expect(state).toEqual({verification_status:'VERIFICATION_PENDING',approved_by:null});
+    const pending=await db.prepare("SELECT approval_status FROM approvals WHERE id='pending-approval'").first();
+    expect(pending).toEqual({approval_status:'pending'});
+  });
   it('claims once under concurrency and never resends the same update',async()=>{
     await seed(); const id=await intent(); let calls=0; let release!:()=>void; let entered!:()=>void;
     const started=new Promise<void>(r=>{entered=r;}); const waiting=new Promise<void>(r=>{release=r;});

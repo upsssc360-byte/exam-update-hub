@@ -4,15 +4,17 @@ CREATE TABLE publication_reviews (
   id TEXT PRIMARY KEY NOT NULL,
   exam_update_id TEXT NOT NULL REFERENCES exam_updates(id) ON DELETE RESTRICT,
   update_content_hash TEXT NOT NULL CHECK(length(update_content_hash)=64),
+  source_url TEXT NOT NULL CHECK(length(source_url) BETWEEN 1 AND 2048),
   reviewer_id TEXT NOT NULL CHECK(length(reviewer_id) BETWEEN 1 AND 128 AND reviewer_id <> 'shared-admin'),
   reviewed_text TEXT NOT NULL CHECK(length(reviewed_text) BETWEEN 1 AND 4000),
   text_sha256 TEXT NOT NULL CHECK(length(text_sha256)=64),
   reviewed_at TEXT NOT NULL CHECK(reviewed_at GLOB '????-??-??T??:??:??*Z'),
-  revoked_at TEXT CHECK(revoked_at IS NULL OR revoked_at GLOB '????-??-??T??:??:??*Z')
+  revoked_at TEXT CHECK(revoked_at IS NULL OR revoked_at GLOB '????-??-??T??:??:??*Z'),
+  UNIQUE(exam_update_id,update_content_hash)
 );
 CREATE TRIGGER publication_review_immutable BEFORE UPDATE ON publication_reviews
 WHEN NEW.id<>OLD.id OR NEW.exam_update_id<>OLD.exam_update_id OR NEW.update_content_hash<>OLD.update_content_hash
- OR NEW.reviewer_id<>OLD.reviewer_id OR NEW.reviewed_text<>OLD.reviewed_text OR NEW.text_sha256<>OLD.text_sha256
+ OR NEW.source_url<>OLD.source_url OR NEW.reviewer_id<>OLD.reviewer_id OR NEW.reviewed_text<>OLD.reviewed_text OR NEW.text_sha256<>OLD.text_sha256
  OR NEW.reviewed_at<>OLD.reviewed_at OR OLD.revoked_at IS NOT NULL OR NEW.revoked_at IS NULL
 BEGIN SELECT RAISE(ABORT,'review immutable except one-way revocation'); END;
 CREATE TABLE publication_journal (
@@ -55,4 +57,14 @@ BEGIN
   INSERT INTO audit_logs(id,actor_type,actor_id,action,resource_type,resource_id,result,metadata_json,created_at)
   VALUES(lower(hex(randomblob(16))),'system','publication_journal','publication_' || NEW.state,'publication',NEW.id,
     CASE WHEN NEW.state IN ('unknown','rejected') THEN 'failed' ELSE 'success' END,'{}',NEW.updated_at);
+END;
+CREATE TRIGGER publication_review_audit_created AFTER INSERT ON publication_reviews
+BEGIN
+  INSERT INTO audit_logs(id,actor_type,actor_id,action,resource_type,resource_id,result,metadata_json,created_at)
+  VALUES(lower(hex(randomblob(16))),'admin',NEW.reviewer_id,'publication_review_approved','exam_update',NEW.exam_update_id,'success','{}',NEW.reviewed_at);
+END;
+CREATE TRIGGER publication_review_audit_revoked AFTER UPDATE OF revoked_at ON publication_reviews
+BEGIN
+  INSERT INTO audit_logs(id,actor_type,actor_id,action,resource_type,resource_id,result,metadata_json,created_at)
+  VALUES(lower(hex(randomblob(16))),'system','database','publication_review_revoked','exam_update',NEW.exam_update_id,'success','{}',NEW.revoked_at);
 END;

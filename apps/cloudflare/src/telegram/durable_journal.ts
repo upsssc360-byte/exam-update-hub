@@ -58,7 +58,7 @@ export async function enqueueReviewedPublication(db: AtomicDatabase, reviewId: s
     SELECT ?,r.exam_update_id,r.id,?,'pending',?,? FROM publication_reviews r
     JOIN exam_updates u ON u.id=r.exam_update_id
     WHERE r.id=? AND r.revoked_at IS NULL AND u.verification_status='VERIFIED'
-      AND u.content_hash=r.update_content_hash AND u.approved_by=r.reviewer_id AND u.approved_at IS NOT NULL
+      AND u.content_hash=r.update_content_hash AND u.official_source_url=r.source_url AND u.approved_by=r.reviewer_id AND u.approved_at IS NOT NULL
       AND r.reviewed_at>=u.approved_at
       AND json_array_length(u.conflict_flags_json)=0
       AND EXISTS (SELECT 1 FROM approvals a WHERE a.resource_type='exam_update' AND a.resource_id=u.id
@@ -75,7 +75,7 @@ export async function deliverReviewedPublication(db: AtomicDatabase, intentId: s
     JOIN publication_reviews r ON r.id=j.review_id AND r.exam_update_id=j.exam_update_id
     JOIN exam_updates u ON u.id=j.exam_update_id JOIN source_profiles s ON s.id=u.source_id
     WHERE j.id=? AND j.state='pending' AND j.destination=? AND r.revoked_at IS NULL
-    AND u.verification_status='VERIFIED' AND u.content_hash=r.update_content_hash
+    AND u.verification_status='VERIFIED' AND u.content_hash=r.update_content_hash AND u.official_source_url=r.source_url
     AND u.approved_by=r.reviewer_id AND u.approved_at IS NOT NULL AND r.reviewed_at>=u.approved_at AND json_array_length(u.conflict_flags_json)=0
     AND s.enabled=1 AND s.verification_status='VERIFIED' AND s.official_domain IS NOT NULL AND s.last_verified_at IS NOT NULL
     AND EXISTS (SELECT 1 FROM approvals a WHERE a.resource_type='exam_update' AND a.resource_id=u.id
@@ -93,7 +93,7 @@ export async function deliverReviewedPublication(db: AtomicDatabase, intentId: s
       WHERE r.id=publication_journal.review_id AND r.exam_update_id=publication_journal.exam_update_id
       AND r.revoked_at IS NULL AND r.reviewed_text=? AND r.text_sha256=? AND u.official_source_url=?
       AND s.official_domain=? AND s.sections_json=? AND s.last_verified_at=? AND s.enabled=1 AND s.verification_status='VERIFIED'
-      AND u.verification_status='VERIFIED' AND u.content_hash=r.update_content_hash
+      AND u.verification_status='VERIFIED' AND u.content_hash=r.update_content_hash AND u.official_source_url=r.source_url
       AND u.approved_by=r.reviewer_id AND u.approved_at IS NOT NULL AND r.reviewed_at>=u.approved_at AND json_array_length(u.conflict_flags_json)=0
       AND EXISTS(SELECT 1 FROM approvals a WHERE a.resource_type='exam_update' AND a.resource_id=u.id
         AND a.approval_status='approved' AND a.approved_by=r.reviewer_id AND a.reviewed_at=u.approved_at))`)
