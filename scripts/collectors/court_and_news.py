@@ -21,6 +21,30 @@ STUDENT_SECTION_RULES = (
 
 POLITICAL_NOISE = ('slam', 'taunt', 'traitor', 'rally', 'bjp vs', 'congress slams', 'actor ', 'celebrity', 'box office')
 
+OFFICIAL_DOMAIN_SUFFIXES = ('.gov.in', '.nic.in', '.res.in', '.ac.in', '.org.in')
+OFFICIAL_EXACT_DOMAINS = ('ibps.in', 'sbi.co.in', 'sbi.bank.in', 'nabard.org', 'allahabadhighcourt.in')
+BLOCKED_AGGREGATORS = (
+    'careers360.com', 'shiksha.com', 'jagranjosh.com', 'testbook.com',
+    'adda247.com', 'freejobalert.com', 'sarkariresult.com', 'collegedunia.com',
+    'embibe.com', 'prepp.in', 'byjus.com', 'toppr.com',
+)
+SKIP_NAV_TITLES = {'login to your account', 'home', 'notice boards', 'skip to main content'}
+
+
+def _host_matches(host: str, domain: str) -> bool:
+    return host == domain or host.endswith(f'.{domain}')
+
+
+def is_official_exam_url(url: str) -> bool:
+    """Allow ONLY official Indian government, court, and verified exam authority domains."""
+    parsed = urllib.parse.urlparse((url or '').strip())
+    host = (parsed.hostname or '').lower().rstrip('.')
+    if parsed.scheme not in {'http', 'https'} or not host:
+        return False
+    if any(_host_matches(host, blocked) for blocked in BLOCKED_AGGREGATORS):
+        return False
+    return host.endswith(OFFICIAL_DOMAIN_SUFFIXES) or any(_host_matches(host, dom) for dom in OFFICIAL_EXACT_DOMAINS)
+
 
 @dataclass(frozen=True)
 class NewsDigestItem:
@@ -104,6 +128,9 @@ def fetch_gnews_student_items(api_key: str | None = None, *, lang: str = 'en', q
         pub = (art.get('publishedAt') or '').strip()
         if not title or not link or not is_exam_relevant_news(f'{title} {desc}'):
             continue
+        parsed_host = (urllib.parse.urlparse(link).hostname or '').lower().rstrip('.')
+        if any(_host_matches(parsed_host, blocked) for blocked in BLOCKED_AGGREGATORS):
+            continue
         out.append(NewsDigestItem(
             section=classify_student_section(f'{title} {desc}'),
             language=lang,
@@ -117,19 +144,31 @@ def fetch_gnews_student_items(api_key: str | None = None, *, lang: str = 'en', q
     return out
 
 
+def _is_valid_official_title(title: str) -> bool:
+    low = title.lower()
+    if not title or len(title) < 22:
+        return False
+    return not (any(bad in low for bad in SKIP_NAV_TITLES) or low.startswith(('home |', 'notice boards |')))
+
+
 def fetch_serper_court_and_exam_updates(api_key: str | None = None, limit: int = 6) -> list[NewsDigestItem]:
-    """Query Serper.dev for Indian High Court / Supreme Court recruitment & exam updates."""
+    """Query Serper.dev ONLY on official Indian court and government domains."""
     key = (api_key or os.environ.get('SERPER_API_KEY') or '').strip()
     if not key:
         return []
     payload = json.dumps({
-        'q': '(UPPSC OR UPSSSC OR SSC OR "UP Police" OR UPSC OR NTA) ("High Court" OR "Supreme Court" OR notification OR admit card) India',
+        'q': (
+            '(site:gov.in OR site:nic.in OR site:sci.gov.in OR site:ecourts.gov.in '
+            'OR site:allahabadhighcourt.in OR site:patnahighcourt.gov.in) '
+            '(UPPSC OR UPSSSC OR SSC OR UPSC OR "UP Police" OR NTA) '
+            '("High Court" OR "Supreme Court" OR recruitment OR notification)'
+        ),
         'gl': 'in',
         'num': limit,
-        'tbs': 'qdr:d',
+        'tbs': 'qdr:w',
     }).encode('utf-8')
     req = urllib.request.Request(
-        'https://google.serper.dev/news',
+        'https://google.serper.dev/search',
         data=payload,
         headers={'X-API-KEY': key, 'Content-Type': 'application/json', 'User-Agent': USER_AGENT},
         method='POST',
@@ -137,34 +176,34 @@ def fetch_serper_court_and_exam_updates(api_key: str | None = None, limit: int =
     with urllib.request.urlopen(req, timeout=15) as resp:
         data = json.loads(resp.read().decode('utf-8'))
     out: list[NewsDigestItem] = []
-    for art in data.get('news', []):
+    for art in data.get('organic', []):
         title = (art.get('title') or '').strip()
         snippet = (art.get('snippet') or title).strip()
-        src = (art.get('source') or 'News').strip()
         link = (art.get('link') or '').strip()
         pub = (art.get('date') or '').strip()
-        if not title or not link:
+        if not _is_valid_official_title(title) or not is_official_exam_url(link):
             continue
+        host = (urllib.parse.urlparse(link).hostname or 'Official').lower()
         out.append(NewsDigestItem(
             section='COURT & EXAMS / कोर्ट व परीक्षा',
             language='hi' if re.search(r'[\u0900-\u097F]', title) else 'en',
             headline=title[:180],
             summary=snippet[:260],
-            source_name=src,
+            source_name=host,
             source_url=link,
             published_at=pub,
-            content_hash=_hash_item(src, title),
+            content_hash=_hash_item(host, title),
         ))
     return out
 
 
 def fetch_spa_portal_updates_via_serper(api_key: str | None = None, limit: int = 5) -> list[NewsDigestItem]:
-    """Fallback index check for JS-SPA exam portals (ssc.gov.in, sbi.bank.in) via Serper."""
+    """Fallback index check for JS-SPA official exam portals (ssc.gov.in, sbi.bank.in) via Serper."""
     key = (api_key or os.environ.get('SERPER_API_KEY') or '').strip()
     if not key:
         return []
     payload = json.dumps({
-        'q': '(site:ssc.gov.in OR site:sbi.bank.in/web/careers) (notice OR result OR admit OR recruitment)',
+        'q': '(site:ssc.gov.in OR site:sbi.bank.in/web/careers OR site:sbi.co.in/web/careers) (notice OR result OR admit OR recruitment OR advertisement)',
         'gl': 'in',
         'num': limit,
         'tbs': 'qdr:w',
@@ -182,14 +221,14 @@ def fetch_spa_portal_updates_via_serper(api_key: str | None = None, limit: int =
         title = (item.get('title') or '').strip()
         snippet = (item.get('snippet') or title).strip()
         link = (item.get('link') or '').strip()
-        if not title or not link:
+        if not _is_valid_official_title(title) or not is_official_exam_url(link):
             continue
         out.append(NewsDigestItem(
             section='CENTRAL EXAMS (SSC/SBI)',
             language='en',
             headline=title[:180],
             summary=snippet[:260],
-            source_name='Official Portal Index',
+            source_name='Official Portal (SSC/SBI)',
             source_url=link,
             published_at='',
             content_hash=_hash_item('SPA_INDEX', title),

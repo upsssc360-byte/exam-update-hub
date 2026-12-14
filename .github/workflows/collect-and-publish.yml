@@ -22,6 +22,11 @@ on:
           - admin
           - monitor
           - public
+      force_initial:
+        description: One-time manual override to send latest official batch ignoring D1 prior state
+        type: boolean
+        required: false
+        default: false
   schedule:
     # 08:30 IST daily morning student news burst (03:00 UTC)
     - cron: '0 3 * * *'
@@ -71,6 +76,7 @@ jobs:
           STAGING_WORKER_URL: ${{ vars.STAGING_WORKER_URL }}
           INPUT_MODE: ${{ inputs.mode }}
           INPUT_TARGET: ${{ inputs.target }}
+          INPUT_FORCE_INITIAL: ${{ inputs.force_initial }}
           SCHEDULE_CRON: ${{ github.event.schedule }}
           VAR_PUBLIC_ENABLE: ${{ vars.PUBLISH_PUBLIC_CHANNEL }}
         run: |
@@ -86,4 +92,8 @@ jobs:
               TARGET="monitor"
             fi
           fi
-          python -m scripts.collectors.run_pipeline --mode "${MODE}" --morning-style burst --target "${TARGET}"
+          EXTRA_FLAG=""
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ] && [ "${INPUT_FORCE_INITIAL}" = "true" ]; then
+            EXTRA_FLAG="--force-initial --limit 5"
+          fi
+          python -m scripts.collectors.run_pipeline --mode "${MODE}" --morning-style burst --target "${TARGET}" ${EXTRA_FLAG}

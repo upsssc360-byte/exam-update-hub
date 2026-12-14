@@ -24,6 +24,7 @@ from scripts.collectors.court_and_news import (
     fetch_pib_rss,
     fetch_serper_court_and_exam_updates,
     fetch_spa_portal_updates_via_serper,
+    is_official_exam_url,
 )
 from scripts.collectors.official_sites import CollectedNotice, collect_official_portals
 from scripts.collectors.telegram_sender import (
@@ -213,6 +214,8 @@ def main() -> int:
     parser.add_argument('--target', choices=['dry-run', 'admin', 'monitor', 'public'], default='dry-run')
     parser.add_argument('--fallback-target', choices=['none', 'admin'], default='admin')
     parser.add_argument('--worker-url', default=os.environ.get('STAGING_WORKER_URL', ''))
+    parser.add_argument('--force-initial', action='store_true')
+    parser.add_argument('--limit', type=int, default=8)
     parser.add_argument('--state-file', type=Path, default=Path('data/collector_state.json'))
     parser.add_argument('--out-dir', type=Path, default=Path('data/generated_cards'))
     args = parser.parse_args()
@@ -255,7 +258,7 @@ def main() -> int:
         notices, site_errors = collect_official_portals()
         court_items = _news_items_to_notices(fetch_serper_court_and_exam_updates(limit=4), 'court_cases', 'official_clarification')
         spa_items = _news_items_to_notices(fetch_spa_portal_updates_via_serper(limit=4), 'ssc_sbi_index', 'recruitment_announcement')
-        combined = notices + court_items + spa_items
+        combined = [n for n in (notices + court_items + spa_items) if is_official_exam_url(n.source_url)]
 
         worker_inserted = sync_notices_to_worker(
             worker_url,
@@ -263,7 +266,9 @@ def main() -> int:
             combined,
             auto_approve=(effective_target == 'public'),
         )
-        if worker_inserted is not None:
+        if args.force_initial:
+            new_notices = combined
+        elif worker_inserted is not None:
             new_notices = [n for n in combined if n.content_hash in worker_inserted]
         elif effective_target == 'public' and not seen:
             print('WARN: Skipping public site dispatch because Worker D1 dedup is unavailable and local state is empty.')
@@ -271,8 +276,8 @@ def main() -> int:
         else:
             new_notices = [n for n in combined if n.content_hash not in seen]
 
-        print(f'Collected {len(combined)} items ({len(new_notices)} unseen), errors={site_errors}, court={len(court_items)}, spa={len(spa_items)}')
-        for idx, notice in enumerate(new_notices[:8], start=1):
+        print(f'Collected {len(combined)} official items ({len(new_notices)} queued), errors={site_errors}, court={len(court_items)}, spa={len(spa_items)}')
+        for idx, notice in enumerate(new_notices[: max(1, args.limit)], start=1):
             caption = format_notice_caption(notice)
             pdf_path = _try_download_official_pdf(notice.source_url, args.out_dir / f'notice_{idx:02d}.pdf')
             card_path = render_notice_card(notice, args.out_dir / f'notice_{idx:02d}.png', today)

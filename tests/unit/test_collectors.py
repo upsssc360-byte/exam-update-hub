@@ -5,7 +5,14 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 from scripts.collectors.card_renderer import render_morning_digest_pack, render_notice_card
-from scripts.collectors.court_and_news import NewsDigestItem, classify_student_section, is_exam_relevant_news
+from scripts.collectors.court_and_news import (
+    NewsDigestItem,
+    classify_student_section,
+    fetch_serper_court_and_exam_updates,
+    fetch_spa_portal_updates_via_serper,
+    is_exam_relevant_news,
+    is_official_exam_url,
+)
 from scripts.collectors.official_sites import CollectedNotice, LIVE_PORTAL_SPECS, parse_anchor_notices, parse_uppsc_notifications
 from scripts.collectors.run_pipeline import (
     _try_download_official_pdf,
@@ -101,6 +108,29 @@ class CollectorsAndCardTests(unittest.TestCase):
             self.assertEqual(inserted, {'h-sync-1'})
             req = mock_open.call_args[0][0]
             self.assertEqual(req.full_url, 'https://staging.example.workers.dev/api/admin/ingest')
+
+    def test_official_domain_allowlist_blocks_careers360_and_aggregators(self):
+        self.assertTrue(is_official_exam_url('https://uppsc.up.nic.in/CandidatePages/Notifications.aspx'))
+        self.assertTrue(is_official_exam_url('https://ssc.gov.in/'))
+        self.assertTrue(is_official_exam_url('https://allahabadhighcourt.in/'))
+        self.assertFalse(is_official_exam_url('https://www.careers360.com/exams/ssc-chsl'))
+        self.assertFalse(is_official_exam_url('https://www.shiksha.com/news/ssc'))
+        self.assertFalse(is_official_exam_url('https://www.sarkariresult.com/'))
+
+        mock_resp = MagicMock()
+        mock_resp.read.return_value = b'''{
+            "organic": [
+                {"title": "SSC CGL 2026 Tier 1 Notice", "link": "https://www.careers360.com/exams/ssc-cgl", "snippet": "unofficial"},
+                {"title": "Login to your Account", "link": "https://ssc.gov.in/login", "snippet": "nav"},
+                {"title": "Official Recruitment Notification 2026 PDF", "link": "https://ssc.gov.in/notice.pdf", "snippet": "official"}
+            ]
+        }'''
+        mock_resp.__enter__.return_value = mock_resp
+        with patch('urllib.request.urlopen', return_value=mock_resp):
+            court = fetch_serper_court_and_exam_updates('k-test')
+            self.assertEqual([c.source_url for c in court], ['https://ssc.gov.in/notice.pdf'])
+            spa = fetch_spa_portal_updates_via_serper('k-test')
+            self.assertEqual([s.source_url for s in spa], ['https://ssc.gov.in/notice.pdf'])
 
     def test_resolve_worker_url_from_cloudflare_api(self):
         mock_resp = MagicMock()
