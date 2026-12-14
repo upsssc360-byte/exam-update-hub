@@ -137,16 +137,56 @@ describe('source.poll local D1 and mock HTTP transport',()=>{
     await worker.queue({messages:[message]},env);await worker.queue({messages:[message]},env);
     expect({acks,retries,fetches,dlqCalls}).toEqual({acks:1,retries:1,fetches:1,dlqCalls:2});
   });
-  it('recovers an expired source.poll lease and safely executes the next attempt',async()=>{
+  it('does not recover an expired processing lease or change the existing job',async()=>{
     const job=await enqueueSourceIntelligenceJob(db,{jobType:'source.poll',payload:{sourceId:'agency',targetId:'latest_notices'},idempotencyKey:'poll-expired'},now);
     const messages:QueueMessage[]=[];await dispatchOne(db,{async send(m){messages.push(m);}},()=>now);
     await db.prepare("INSERT INTO job_processing_leases(job_id,lease_token,lease_expires_at,created_at) VALUES(?,?,?,?)")
       .bind(job.job.id,'expired-token',new Date(now.getTime()+60_000).toISOString(),time).run();
     await db.prepare("UPDATE jobs SET status='processing',attempts=1,started_at=?,updated_at=? WHERE id=?").bind(time,time,job.job.id).run();
-    const later=new Date(now.getTime()+61_000);
-    const result=await consumeQueueJob(db,messages[0],later,{'source.poll':{async run(payload){await pollReviewedSource(db,payload,later,okay);}}});
-    expect(result).toBe('ack');expect(await db.prepare('SELECT status,attempts FROM jobs WHERE id=?').bind(job.job.id).first()).toEqual({status:'completed',attempts:2});
-    expect(await count('exam_updates')).toBe(1);
+    const later=new Date(now.getTime()+61_000);let executions=0;
+    const result=await consumeQueueJob(db,messages[0],later,{'source.poll':{async run(){executions++;}}});
+    expect(result).toBe('retry');expect(executions).toBe(0);
+    expect(await db.prepare('SELECT status,attempts FROM jobs WHERE id=?').bind(job.job.id).first()).toEqual({status:'processing',attempts:1});
+    expect(await db.prepare('SELECT lease_token FROM job_processing_leases WHERE job_id=?').bind(job.job.id).first()).toEqual({lease_token:'expired-token'});
+    expect(await count('exam_updates')).toBe(0);
+  });
+  it('does not start an overlapping handler when the first survives lease expiry',async()=>{
+    await enqueueSourceIntelligenceJob(db,{jobType:'source.poll',payload:{...valid},idempotencyKey:'poll-overlap'},now);
+    const messages:QueueMessage[]=[];await dispatchOne(db,{async send(m){messages.push(m);}},()=>now);
+    let release!:()=>void,started!:()=>void;
+    const running=new Promise<void>(resolve=>{started=resolve;});
+    const blocked=new Promise<void>(resolve=>{release=resolve;});
+    let executions=0;
+    const handlers={'source.poll':{async run(payload:string){executions++;started();await blocked;await pollReviewedSource(db,payload,now,okay);}}};
+    const first=consumeQueueJob(db,messages[0],now,handlers);
+    await running;
+    const second=await consumeQueueJob(db,messages[0],new Date(now.getTime()+61_000),handlers);
+    expect(second).toBe('retry');expect(executions).toBe(1);
+    // A distinct later job for the same source must not run either.
+    const later=new Date(now.getTime()+3_600_000);
+    await enqueueSourceIntelligenceJob(db,{jobType:'source.poll',payload:{...valid},idempotencyKey:'poll-next-hour'},later);
+    await dispatchOne(db,{async send(m){messages.push(m);}},()=>later);
+    expect(await consumeQueueJob(db,messages[1],later,handlers)).toBe('retry');expect(executions).toBe(1);
+    release();expect(await first).toBe('ack');
+    expect(await consumeQueueJob(db,messages[1],later,handlers)).toBe('ack');expect(executions).toBe(2);
+    expect(await count('exam_updates')).toBe(1);expect(await count('approvals')).toBe(1);
+  });
+  it('serializes simultaneous claims of distinct source jobs',async()=>{
+    const messages:QueueMessage[]=[];
+    for(const key of ['parallel-a','parallel-b'])
+      await enqueueSourceIntelligenceJob(db,{jobType:'source.poll',payload:{...valid},idempotencyKey:key},now);
+    await dispatchOne(db,{async send(m){messages.push(m);}},()=>now);
+    await dispatchOne(db,{async send(m){messages.push(m);}},()=>now);
+    let release!:()=>void,started!:()=>void;const blocked=new Promise<void>(resolve=>{release=resolve;});
+    const running=new Promise<void>(resolve=>{started=resolve;});
+    let executions=0;
+    const handlers={'source.poll':{async run(){executions++;started();await blocked;}}};
+    const one=consumeQueueJob(db,messages[0],now,handlers);
+    const two=consumeQueueJob(db,messages[1],now,handlers);
+    const early=await Promise.race([one,two]);await running;
+    expect(early).toBe('retry');expect(executions).toBe(1);
+    release();expect((await Promise.all([one,two])).sort()).toEqual(['ack','retry']);
+    expect(executions).toBe(1);
   });
   it('stores only official links pending approval and deduplicates retries',async()=>{
     let requests=0;const fetcher=async(req:Request)=>{requests++;expect(req.url).toBe(section.url);expect(req.redirect).toBe('manual');return okay();};

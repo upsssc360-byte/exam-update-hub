@@ -20,38 +20,26 @@ export async function consumeQueueJob(db: AtomicDatabase, raw: unknown, now: Dat
   const timestamp = now.toISOString();
   const message = validateQueueMessage(raw);
   if (!message) { await auditRejection(db,timestamp,'INVALID_MESSAGE'); return 'ack'; }
-  let job = await db.prepare(`SELECT j.* FROM jobs j JOIN outbox_events e ON e.job_id=j.id
+  const job = await db.prepare(`SELECT j.* FROM jobs j JOIN outbox_events e ON e.job_id=j.id
     WHERE j.id=? AND e.id=? AND e.event_type=? AND e.correlation_id=? AND e.created_at=?`)
     .bind(message.jobId,message.eventId,message.eventType,message.correlationId,message.createdAt).first<JobView>();
   if (!job) { await auditRejection(db,timestamp,'EVENT_NOT_FOUND'); return 'ack'; }
   if (job.status === 'dead_letter') return 'dead_letter';
   if (['completed','cancelled'].includes(job.status)) return 'ack';
-  // Only source.poll can recover an expired processing lease automatically: its
-  // bounded read-only network access and insert-by-hash effects are idempotent.
-  if (job.status === 'processing' && job.job_type === 'source.poll') {
-    await db.batch([
-      db.prepare(`UPDATE jobs SET status=CASE WHEN attempts>=max_attempts THEN 'dead_letter' ELSE 'failed' END,
-        error_code='PROCESSING_LEASE_EXPIRED',updated_at=? WHERE id=? AND job_type='source.poll' AND status='processing'
-        AND EXISTS(SELECT 1 FROM job_processing_leases l WHERE l.job_id=jobs.id AND l.lease_expires_at<=?)`)
-        .bind(timestamp,job.id,timestamp),
-      db.prepare(`UPDATE jobs SET status='pending',updated_at=? WHERE id=? AND job_type='source.poll' AND status='failed'
-        AND EXISTS(SELECT 1 FROM job_processing_leases l WHERE l.job_id=jobs.id AND l.lease_expires_at<=?)`)
-        .bind(timestamp,job.id,timestamp),
-      db.prepare(`DELETE FROM job_processing_leases WHERE job_id=? AND lease_expires_at<=?
-        AND EXISTS(SELECT 1 FROM jobs WHERE id=? AND job_type='source.poll' AND status IN ('pending','dead_letter'))`)
-        .bind(job.id,timestamp,job.id),
-    ]);
-    const refreshed=await db.prepare('SELECT * FROM jobs WHERE id=?').bind(job.id).first<JobView>();
-    if (!refreshed) return 'retry';
-    job=refreshed;
-    if (job.status === 'dead_letter') return 'dead_letter';
-    if (['completed','cancelled'].includes(job.status)) return 'ack';
-  }
+  // A timed-out handler may still be executing. Automatically taking over its
+  // expired lease would allow two source handlers to mutate D1 concurrently.
+  // Leave processing jobs untouched until a fenced recovery protocol exists.
+  // Queue retry exhaustion must be routed to a native DLQ in deployment.
   if (job.status !== 'pending' && job.status !== 'scheduled') return 'retry';
   const token = crypto.randomUUID(); const expires = new Date(now.getTime()+60_000).toISOString();
+  // Serialize source.poll claims across jobs as well: a later hourly job must
+  // not overlap a possibly stuck earlier one. D1 batch serializes this claim.
   const lease = db.prepare(`INSERT INTO job_processing_leases(job_id,lease_token,lease_expires_at,created_at)
     SELECT id,?,?,? FROM jobs WHERE id=? AND status IN ('pending','scheduled') AND attempts<max_attempts
-    AND (scheduled_at IS NULL OR scheduled_at<=?) ON CONFLICT(job_id) DO NOTHING`)
+    AND (scheduled_at IS NULL OR scheduled_at<=?)
+    AND (job_type<>'source.poll' OR NOT EXISTS
+      (SELECT 1 FROM jobs active WHERE active.job_type='source.poll' AND active.status='processing'))
+    ON CONFLICT(job_id) DO NOTHING`)
     .bind(token,expires,timestamp,job.id,timestamp);
   const start = db.prepare(`UPDATE jobs SET status='processing', attempts=attempts+1,started_at=?,updated_at=?
     WHERE id=? AND status IN ('pending','scheduled') AND attempts<max_attempts
