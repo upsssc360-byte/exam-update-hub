@@ -81,6 +81,16 @@ async function snapshot(db:AtomicDatabase,profile:ProfileRow,section:string,now:
     VALUES(?,?,?,?,?,?,?,NULL,?)`).bind(crypto.randomUUID(),profile.id,section,now,http,status,reason,count).run();
 }
 
+/** Disable only the unchanged reviewed configuration; do not undo a concurrent re-review. */
+async function degrade(db:AtomicDatabase,profile:ProfileRow,section:string,now:string,reason:string,http:number|null):Promise<void> {
+  const record=db.prepare(`INSERT INTO source_snapshots(id,source_id,section_key,checked_at,http_status,extraction_status,degraded_reason,snapshot_hash,items_discovered)
+    VALUES(?,?,?,?,?,'degraded',?,NULL,0)`).bind(crypto.randomUUID(),profile.id,section,now,http,reason);
+  const disable=db.prepare(`UPDATE source_profiles SET enabled=0,verification_status='DEGRADED',degraded_reason=?,updated_at=?
+    WHERE id=? AND enabled=1 AND verification_status='VERIFIED' AND official_domain=? AND sections_json=? AND last_verified_at=?`)
+    .bind(reason,now,profile.id,profile.official_domain,profile.sections_json,profile.last_verified_at);
+  await db.batch([record,disable]);
+}
+
 /** At-least-once safe data ingest: stable content hash and atomic notice+pending approval. */
 export async function pollReviewedSource(db:AtomicDatabase,payloadJson:string,now:Date,fetcher:Fetcher = request=>fetch(request)):Promise<void> {
   let payload:unknown;try{payload=JSON.parse(payloadJson);}catch{throw new PermanentJobError();}
@@ -104,18 +114,23 @@ export async function pollReviewedSource(db:AtomicDatabase,payloadJson:string,no
   if(response.status!==200) {
     const status=response.status;
     await response.body?.cancel().catch(()=>{});
-    await snapshot(db,profile,sectionKey,time,'failed',status>=300&&status<400?'REDIRECT_BLOCKED':`HTTP_${status}`,0,status);
-    if(status>=300&&status<500&&status!==408&&status!==429)throw new PermanentJobError();
+    if(status>=300&&status<500&&status!==408) {
+      // Rate limiting and access/redirect changes require manual re-review; do
+      // not ignore Retry-After by automatically probing on the next schedule.
+      await degrade(db,profile,sectionKey,time,status>=300&&status<400?'REDIRECT_BLOCKED':`HTTP_${status}`,status);
+      throw new PermanentJobError();
+    }
+    await snapshot(db,profile,sectionKey,time,'failed',`HTTP_${status}`,0,status);
     throw new Error('SOURCE_HTTP_FAILURE');
   }
   if(!/^text\/html(?:\s*;|$)/i.test(response.headers.get('content-type')??'')) {
     await response.body?.cancel().catch(()=>{});
-    await snapshot(db,profile,sectionKey,time,'failed','NON_HTML_RESPONSE',0,200);throw new PermanentJobError();
+    await degrade(db,profile,sectionKey,time,'NON_HTML_RESPONSE',200);throw new PermanentJobError();
   }
   let html:string;
   try{html=await boundedText(response);}catch{await snapshot(db,profile,sectionKey,time,'failed','BODY_READ_FAILED',0,200);throw new Error('BODY_READ_FAILED');}
   if(!html.includes(section.expectedMarker)) {
-    await snapshot(db,profile,sectionKey,time,'degraded','STRUCTURE_MARKER_MISSING',0,200);throw new PermanentJobError();
+    await degrade(db,profile,sectionKey,time,'STRUCTURE_MARKER_MISSING',200);throw new PermanentJobError();
   }
   const parsed=extract(html,section.url,profile.official_domain);
   for(const candidate of parsed.items) {

@@ -65,7 +65,7 @@ describe('source.poll local D1 and mock HTTP transport',()=>{
   it('records repeated transient failures then dead-letters the job in D1',async()=>{
     const job=await enqueueSourceIntelligenceJob(db,{jobType:'source.poll',payload:{sourceId:'agency',targetId:'latest_notices'},idempotencyKey:'poll-fail'},now);
     const messages:QueueMessage[]=[];await dispatchOne(db,{async send(m){messages.push(m);}},()=>now);
-    vi.stubGlobal('fetch',async()=>new Response(null,{status:429}));let acks=0,retries=0;const deadLetters:unknown[]=[];
+    vi.stubGlobal('fetch',async()=>new Response(null,{status:503}));let acks=0,retries=0;const deadLetters:unknown[]=[];
     const message={body:messages[0],ack(){acks++;},retry(){retries++;}};
     const env={DB:db,SOURCE_POLL_CONSUMER_ENABLED:'true',JOBS_DLQ:{async send(x:unknown){deadLetters.push(x);}}};
     for(let n=0;n<3;n++)await worker.queue({messages:[message]},env);
@@ -78,7 +78,7 @@ describe('source.poll local D1 and mock HTTP transport',()=>{
   it('retries rather than losing a D1 dead letter when the DLQ binding is missing',async()=>{
     await enqueueSourceIntelligenceJob(db,{jobType:'source.poll',payload:{sourceId:'agency',targetId:'latest_notices'},idempotencyKey:'poll-missing-dlq',maxAttempts:1},now);
     const messages:QueueMessage[]=[];await dispatchOne(db,{async send(m){messages.push(m);}},()=>now);
-    vi.stubGlobal('fetch',async()=>new Response(null,{status:429}));let acks=0,retries=0;
+    vi.stubGlobal('fetch',async()=>new Response(null,{status:503}));let acks=0,retries=0;
     const message={body:messages[0],ack(){acks++;},retry(){retries++;}};
     await worker.queue({messages:[message]},{DB:db,SOURCE_POLL_CONSUMER_ENABLED:'true'});
     await worker.queue({messages:[message]},{DB:db,SOURCE_POLL_CONSUMER_ENABLED:'true'});
@@ -87,7 +87,7 @@ describe('source.poll local D1 and mock HTTP transport',()=>{
   it('retries failed DLQ forwarding without polling the source again',async()=>{
     await enqueueSourceIntelligenceJob(db,{jobType:'source.poll',payload:{sourceId:'agency',targetId:'latest_notices'},idempotencyKey:'poll-dlq-retry',maxAttempts:1},now);
     const messages:QueueMessage[]=[];await dispatchOne(db,{async send(m){messages.push(m);}},()=>now);
-    let fetches=0;vi.stubGlobal('fetch',async()=>{fetches++;return new Response(null,{status:429});});let acks=0,retries=0,dlqCalls=0;
+    let fetches=0;vi.stubGlobal('fetch',async()=>{fetches++;return new Response(null,{status:503});});let acks=0,retries=0,dlqCalls=0;
     const message={body:messages[0],ack(){acks++;},retry(){retries++;}};
     const env={DB:db,SOURCE_POLL_CONSUMER_ENABLED:'true',JOBS_DLQ:{async send(){if(++dlqCalls===1)throw Error('unavailable');}}};
     await worker.queue({messages:[message]},env);await worker.queue({messages:[message]},env);
@@ -127,9 +127,25 @@ describe('source.poll local D1 and mock HTTP transport',()=>{
     expect(calls).toBe(1);expect(await db.prepare('SELECT degraded_reason FROM source_snapshots').first()).toEqual({degraded_reason:'REDIRECT_BLOCKED'});
   });
   it('does not ingest source structure drift or provider 429 as success',async()=>{
+    await expect(pollReviewedSource(db,JSON.stringify(valid),now,async()=>new Response('',{status:429,headers:{'Retry-After':'3600'}}))).rejects.toBeInstanceOf(PermanentJobError);
+    expect(await db.prepare("SELECT enabled,verification_status,degraded_reason FROM source_profiles WHERE id='agency'").first())
+      .toEqual({enabled:0,verification_status:'DEGRADED',degraded_reason:'HTTP_429'});
+    let calls=0;await expect(pollReviewedSource(db,JSON.stringify(valid),now,async()=>{calls++;return okay();})).rejects.toBeInstanceOf(PermanentJobError);
+    expect(calls).toBe(0);expect(await count('exam_updates')).toBe(0);expect(await count('source_snapshots')).toBe(1);
+  });
+  it('does not overwrite a new source review when an old request gets rate-limited',async()=>{
+    await expect(pollReviewedSource(db,JSON.stringify(valid),now,async()=>{
+      await db.prepare('UPDATE source_profiles SET sections_json=? WHERE id=?')
+        .bind(JSON.stringify({latest_notices:{...section,evidence:'new independent review'}}),'agency').run();
+      return new Response(null,{status:429});
+    })).rejects.toBeInstanceOf(PermanentJobError);
+    expect(await db.prepare("SELECT enabled,verification_status FROM source_profiles WHERE id='agency'").first())
+      .toEqual({enabled:1,verification_status:'VERIFIED'});
+  });
+  it('disables a source whose approved structure has drifted',async()=>{
     await expect(pollReviewedSource(db,JSON.stringify(valid),now,async()=>new Response('unexpected',{headers:{'content-type':'text/html'}}))).rejects.toBeInstanceOf(PermanentJobError);
-    await expect(pollReviewedSource(db,JSON.stringify(valid),now,async()=>new Response('',{status:429}))).rejects.toThrow('SOURCE_HTTP_FAILURE');
-    expect(await count('exam_updates')).toBe(0);expect(await count('source_snapshots')).toBe(2);
+    expect(await db.prepare("SELECT enabled,verification_status,degraded_reason FROM source_profiles WHERE id='agency'").first())
+      .toEqual({enabled:0,verification_status:'DEGRADED',degraded_reason:'STRUCTURE_MARKER_MISSING'});
   });
   it('rejects oversized content and degrades when source settings change during fetch',async()=>{
     await expect(pollReviewedSource(db,JSON.stringify(valid),now,async()=>new Response('x'.repeat(524289),{headers:{'content-type':'text/html'}}))).rejects.toThrow('BODY_READ_FAILED');
