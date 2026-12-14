@@ -12,6 +12,7 @@ from scripts.collectors.run_pipeline import (
     format_digest_caption,
     format_morning_card_caption,
     format_notice_caption,
+    resolve_worker_url_from_cloudflare,
     sync_notices_to_worker,
 )
 
@@ -100,3 +101,11 @@ class CollectorsAndCardTests(unittest.TestCase):
             self.assertEqual(inserted, {'h-sync-1'})
             req = mock_open.call_args[0][0]
             self.assertEqual(req.full_url, 'https://staging.example.workers.dev/api/admin/ingest')
+
+    def test_resolve_worker_url_from_cloudflare_api(self):
+        mock_resp = MagicMock()
+        mock_resp.read.return_value = b'{"success":true,"result":{"subdomain":"examhub-sub"}}'
+        mock_resp.__enter__.return_value = mock_resp
+        with patch('urllib.request.urlopen', return_value=mock_resp):
+            url = resolve_worker_url_from_cloudflare('acc123', 'cf-tok')
+            self.assertEqual(url, 'https://exam-update-hub-staging-worker.examhub-sub.workers.dev')

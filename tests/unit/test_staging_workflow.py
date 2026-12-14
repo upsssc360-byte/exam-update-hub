@@ -14,12 +14,13 @@ class DeployStagingWorkflowTests(unittest.TestCase):
         self.raw = WORKFLOW_PATH.read_text(encoding='utf-8')
         self.data = yaml.safe_load(self.raw)
 
-    def test_manual_workflow_dispatch_only_with_safe_defaults(self):
+    def test_safe_triggers_and_queue_defaults(self):
         triggers = self.data.get('on', self.data.get(True))
         self.assertIsInstance(triggers, dict)
-        self.assertEqual(set(triggers.keys()), {'workflow_dispatch'})
+        self.assertEqual(set(triggers.keys()), {'push', 'workflow_dispatch'})
+        self.assertEqual(triggers['push']['branches'], ['feat/phase-2-central-backend'])
         inputs = triggers['workflow_dispatch']['inputs']
-        self.assertIs(inputs['provision_d1']['default'], False)
+        self.assertIs(inputs['provision_d1']['default'], True)
         self.assertIs(inputs['enable_queue']['default'], False)
         self.assertIs(inputs['cloudflare_queue_entitled']['default'], False)
 
@@ -45,9 +46,10 @@ class DeployStagingWorkflowTests(unittest.TestCase):
         ):
             self.assertNotIn(forbidden, self.raw)
 
-    def test_staging_only_wrangler_commands_and_cleanup(self):
+    def test_staging_only_wrangler_commands_assets_and_cleanup(self):
         self.assertIn('wrangler d1 migrations apply exam-update-hub-staging-db --env staging --remote', self.raw)
         self.assertIn('secret", "bulk", "--env", "staging"', self.raw)
         self.assertIn('wrangler deploy --env staging', self.raw)
+        self.assertIn('../dashboard/dist', self.raw)
         self.assertIn('rm -f apps/cloudflare/wrangler.jsonc', self.raw)
         self.assertTrue(re.search(r'^\s*if:\s*always\(\)\s*$', self.raw, re.MULTILINE))

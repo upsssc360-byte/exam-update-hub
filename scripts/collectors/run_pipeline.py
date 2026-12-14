@@ -22,6 +22,7 @@ from scripts.collectors.court_and_news import (
 )
 from scripts.collectors.official_sites import CollectedNotice, collect_official_portals
 from scripts.collectors.telegram_sender import (
+    is_chat_writable,
     send_telegram_document,
     send_telegram_media_group,
     send_telegram_photo,
@@ -178,11 +179,30 @@ def sync_notices_to_worker(
         return None
 
 
+def resolve_worker_url_from_cloudflare(account_id: str, api_token: str, worker_name: str = 'exam-update-hub-staging-worker') -> str:
+    """Auto-discover the deployed *.workers.dev URL using Cloudflare API when STAGING_WORKER_URL is unset."""
+    acc = account_id.strip()
+    tok = api_token.strip()
+    if not acc or not tok:
+        return ''
+    req = urllib.request.Request(
+        f'https://api.cloudflare.com/client/v4/accounts/{acc}/workers/subdomain',
+        headers={'Authorization': f'Bearer {tok}', 'Content-Type': 'application/json'},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            sub = ((json.loads(resp.read().decode('utf-8')).get('result') or {}).get('subdomain') or '').strip()
+        return f'https://{worker_name}.{sub}.workers.dev' if sub else ''
+    except Exception:
+        return ''
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description='Exam Update Hub Live Collector & Digest Runner')
     parser.add_argument('--mode', choices=['sites', 'morning', 'all'], default='all')
     parser.add_argument('--morning-style', choices=['burst', 'album'], default='burst')
     parser.add_argument('--target', choices=['dry-run', 'admin', 'monitor', 'public'], default='dry-run')
+    parser.add_argument('--fallback-target', choices=['none', 'admin'], default='admin')
     parser.add_argument('--worker-url', default=os.environ.get('STAGING_WORKER_URL', ''))
     parser.add_argument('--state-file', type=Path, default=Path('data/collector_state.json'))
     parser.add_argument('--out-dir', type=Path, default=Path('data/generated_cards'))
@@ -193,14 +213,27 @@ def main() -> int:
     token = os.environ.get('TELEGRAM_EXAM_ALERT_BOT_TOKEN', '').strip()
     admin_token = os.environ.get('ADMIN_API_TOKEN', '').strip()
 
+    worker_url = (args.worker_url or '').strip()
+    if not worker_url:
+        worker_url = resolve_worker_url_from_cloudflare(
+            os.environ.get('CLOUDFLARE_ACCOUNT_ID', ''),
+            os.environ.get('CLOUDFLARE_API_TOKEN', ''),
+        )
+
     chat_map = {
         'admin': os.environ.get('TELEGRAM_ADMIN_CHAT_ID', '').strip(),
         'monitor': os.environ.get('TELEGRAM_MONITOR_CHAT_ID', '').strip(),
         'public': os.environ.get('TELEGRAM_EXAM_CHAT_ID', '@examupdatehub1').strip(),
     }
-    target_chat = chat_map.get(args.target, '')
-    if args.target != 'dry-run' and (not token or not target_chat):
-        print(f'ERROR: Missing bot token or target chat ID for target={args.target}')
+    effective_target = args.target
+    target_chat = chat_map.get(effective_target, '')
+    if effective_target == 'monitor' and token and target_chat and not is_chat_writable(token, target_chat):
+        if args.fallback_target == 'admin' and chat_map['admin']:
+            print('INFO: Monitor group not yet writable by bot; falling back to admin DM target.')
+            effective_target = 'admin'
+            target_chat = chat_map['admin']
+    if effective_target != 'dry-run' and (not token or not target_chat):
+        print(f'ERROR: Missing bot token or target chat ID for target={effective_target}')
         return 1
 
     if args.mode in {'sites', 'all'}:
@@ -210,10 +243,10 @@ def main() -> int:
         combined = notices + court_items + spa_items
 
         worker_inserted = sync_notices_to_worker(
-            args.worker_url,
+            worker_url,
             admin_token,
             combined,
-            auto_approve=(args.target == 'public'),
+            auto_approve=(effective_target == 'public'),
         )
         if worker_inserted is not None:
             new_notices = [n for n in combined if n.content_hash in worker_inserted]
@@ -225,7 +258,7 @@ def main() -> int:
             caption = format_notice_caption(notice)
             pdf_path = _try_download_official_pdf(notice.source_url, args.out_dir / f'notice_{idx:02d}.pdf')
             card_path = render_notice_card(notice, args.out_dir / f'notice_{idx:02d}.png', today)
-            if args.target != 'dry-run':
+            if effective_target != 'dry-run':
                 if pdf_path:
                     res = send_telegram_document(token, target_chat, pdf_path, caption)
                 else:
@@ -243,14 +276,14 @@ def main() -> int:
         en_pack = _pad_items(gnews_en, pib_en, 4)
         all_items = hi_pack + en_pack
         sync_notices_to_worker(
-            args.worker_url,
+            worker_url,
             admin_token,
             _news_items_to_notices(all_items, 'morning_digest', 'official_clarification'),
             auto_approve=False,
         )
         cards = render_morning_digest_pack(hi_pack, en_pack, args.out_dir / 'morning', today)
         print(f'Rendered {len(cards)} morning digest PNG cards in {args.out_dir / "morning"}')
-        if args.target != 'dry-run' and cards:
+        if effective_target != 'dry-run' and cards:
             if args.morning_style == 'album':
                 caption = format_digest_caption(today, len(hi_pack), len(en_pack))
                 res = send_telegram_media_group(token, target_chat, cards, caption)
@@ -265,7 +298,7 @@ def main() -> int:
                         seen.add(item.content_hash)
                     time.sleep(1.0)
 
-    if args.target != 'dry-run':
+    if effective_target != 'dry-run':
         save_seen_hashes(args.state_file, seen)
     return 0
 

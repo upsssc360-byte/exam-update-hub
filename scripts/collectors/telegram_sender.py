@@ -4,12 +4,37 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 
 
 def _redact(text: str, token: str) -> str:
     return text.replace(token, '[REDACTED]') if token else text
+
+
+def is_chat_writable(bot_token: str, chat_id: str) -> bool:
+    """Return True if the bot can send messages into target chat (or private DM)."""
+    cid = chat_id.strip()
+    if not cid or not bot_token.strip():
+        return False
+    if not cid.startswith('-'):
+        return True
+    token = bot_token.strip()
+    try:
+        with urllib.request.urlopen(f'https://api.telegram.org/bot{token}/getMe', timeout=15) as r:
+            bot_id = json.loads(r.read().decode('utf-8'))['result']['id']
+        url = f'https://api.telegram.org/bot{token}/getChatMember?chat_id={urllib.parse.quote(cid)}&user_id={bot_id}'
+        with urllib.request.urlopen(url, timeout=15) as r:
+            cm = json.loads(r.read().decode('utf-8')).get('result') or {}
+        status = cm.get('status')
+        if status in {'creator', 'administrator'}:
+            return cm.get('can_post_messages', True) is not False
+        if status == 'member':
+            return cm.get('can_send_messages', True) is not False
+        return False
+    except Exception:
+        return False
 
 
 def send_telegram_message(bot_token: str, chat_id: str, html_text: str) -> dict:
