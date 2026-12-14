@@ -1,7 +1,9 @@
 """Secret-safe Telegram multipart & JSON dispatcher (sendMessage, sendPhoto, sendMediaGroup)."""
 from __future__ import annotations
 
+import http.client
 import json
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -37,6 +39,40 @@ def is_chat_writable(bot_token: str, chat_id: str) -> bool:
         return False
 
 
+def _post_telegram(
+    token: str,
+    method: str,
+    data: bytes,
+    content_type: str,
+    *,
+    timeout: int = 30,
+    attempts: int = 3,
+) -> dict:
+    """POST to Telegram Bot API with bounded retries on transient resets or 429/5xx."""
+    req = urllib.request.Request(
+        f'https://api.telegram.org/bot{token}/{method}',
+        data=data,
+        headers={'Content-Type': content_type},
+        method='POST',
+    )
+    last_err: dict = {'ok': False, 'error_code': 500, 'description': 'UNKNOWN_TELEGRAM_ERROR'}
+    for attempt in range(attempts):
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return json.loads(resp.read().decode('utf-8'))
+        except urllib.error.HTTPError as exc:
+            body = _redact(exc.read().decode('utf-8', errors='ignore'), token)[:200]
+            last_err = {'ok': False, 'error_code': exc.code, 'description': body}
+            if exc.code not in {429, 500, 502, 503, 504} or attempt + 1 >= attempts:
+                return last_err
+        except (OSError, urllib.error.URLError, http.client.HTTPException, json.JSONDecodeError, ValueError) as exc:
+            last_err = {'ok': False, 'error_code': 503, 'description': _redact(type(exc).__name__, token)}
+            if attempt + 1 >= attempts:
+                return last_err
+        time.sleep(1.5 * (attempt + 1))
+    return last_err
+
+
 def send_telegram_message(bot_token: str, chat_id: str, html_text: str) -> dict:
     """Send an HTML Telegram message safely without leaking the bot token."""
     token = bot_token.strip()
@@ -46,18 +82,7 @@ def send_telegram_message(bot_token: str, chat_id: str, html_text: str) -> dict:
         'parse_mode': 'HTML',
         'disable_web_page_preview': True,
     }).encode('utf-8')
-    req = urllib.request.Request(
-        f'https://api.telegram.org/bot{token}/sendMessage',
-        data=payload,
-        headers={'Content-Type': 'application/json'},
-        method='POST',
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=20) as resp:
-            return json.loads(resp.read().decode('utf-8'))
-    except urllib.error.HTTPError as exc:
-        body = _redact(exc.read().decode('utf-8', errors='ignore'), token)
-        return {'ok': False, 'error_code': exc.code, 'description': body[:200]}
+    return _post_telegram(token, 'sendMessage', payload, 'application/json', timeout=20)
 
 
 def _build_multipart(fields: dict[str, str], files: list[tuple[str, Path]], content_type: str = 'image/png') -> tuple[bytes, str]:
@@ -85,17 +110,7 @@ def send_telegram_document(bot_token: str, chat_id: str, doc_path: Path, caption
         [('document', doc_path)],
         content_type='application/pdf',
     )
-    req = urllib.request.Request(
-        f'https://api.telegram.org/bot{token}/sendDocument',
-        data=body,
-        headers={'Content-Type': ctype},
-        method='POST',
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=45) as resp:
-            return json.loads(resp.read().decode('utf-8'))
-    except urllib.error.HTTPError as exc:
-        return {'ok': False, 'error_code': exc.code, 'description': _redact(exc.read().decode('utf-8', errors='ignore'), token)[:200]}
+    return _post_telegram(token, 'sendDocument', body, ctype, timeout=45)
 
 
 def send_telegram_quiz_poll(
@@ -117,17 +132,7 @@ def send_telegram_quiz_poll(
         'explanation': explanation[:200],
         'is_anonymous': True,
     }).encode('utf-8')
-    req = urllib.request.Request(
-        f'https://api.telegram.org/bot{token}/sendPoll',
-        data=payload,
-        headers={'Content-Type': 'application/json'},
-        method='POST',
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=20) as resp:
-            return json.loads(resp.read().decode('utf-8'))
-    except urllib.error.HTTPError as exc:
-        return {'ok': False, 'error_code': exc.code, 'description': _redact(exc.read().decode('utf-8', errors='ignore'), token)[:200]}
+    return _post_telegram(token, 'sendPoll', payload, 'application/json', timeout=20)
 
 
 def send_telegram_photo(bot_token: str, chat_id: str, photo_path: Path, caption_html: str) -> dict:
@@ -137,17 +142,7 @@ def send_telegram_photo(bot_token: str, chat_id: str, photo_path: Path, caption_
         {'chat_id': chat_id, 'caption': caption_html[:1024], 'parse_mode': 'HTML'},
         [('photo', photo_path)],
     )
-    req = urllib.request.Request(
-        f'https://api.telegram.org/bot{token}/sendPhoto',
-        data=body,
-        headers={'Content-Type': ctype},
-        method='POST',
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            return json.loads(resp.read().decode('utf-8'))
-    except urllib.error.HTTPError as exc:
-        return {'ok': False, 'error_code': exc.code, 'description': _redact(exc.read().decode('utf-8', errors='ignore'), token)[:200]}
+    return _post_telegram(token, 'sendPhoto', body, ctype, timeout=30)
 
 
 def send_telegram_media_group(bot_token: str, chat_id: str, photo_paths: list[Path], caption_html: str) -> dict:
@@ -171,14 +166,4 @@ def send_telegram_media_group(bot_token: str, chat_id: str, photo_paths: list[Pa
         {'chat_id': chat_id, 'media': json.dumps(media_entries, ensure_ascii=False)},
         files,
     )
-    req = urllib.request.Request(
-        f'https://api.telegram.org/bot{token}/sendMediaGroup',
-        data=body,
-        headers={'Content-Type': ctype},
-        method='POST',
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=45) as resp:
-            return json.loads(resp.read().decode('utf-8'))
-    except urllib.error.HTTPError as exc:
-        return {'ok': False, 'error_code': exc.code, 'description': _redact(exc.read().decode('utf-8', errors='ignore'), token)[:200]}
+    return _post_telegram(token, 'sendMediaGroup', body, ctype, timeout=45)
