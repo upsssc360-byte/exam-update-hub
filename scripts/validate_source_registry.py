@@ -148,7 +148,7 @@ def validate_source_intelligence(documents):
                 raise ValueError('pending source must not claim last_verified_at')
             for sec_name, sec in sections.items():
                 if not isinstance(sec, dict):
-                    raise ValueError(f'invalid section {sec_name}')
+                    raise TypeError(f'invalid section {sec_name}')
                 sec_status = sec.get('status')
                 sec_url = sec.get('url')
                 if sec_status == 'VERIFIED':

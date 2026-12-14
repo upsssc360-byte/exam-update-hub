@@ -1,12 +1,13 @@
 """Controlled live collectors for verified Indian government exam portals."""
 from __future__ import annotations
 
-from dataclasses import dataclass
 import hashlib
+import http.client
 import re
 import ssl
 import urllib.parse
 import urllib.request
+from dataclasses import dataclass
 
 USER_AGENT = (
     'Mozilla/5.0 (Windows NT 10.0; Win64; x64) '
@@ -57,10 +58,10 @@ def fetch_html(url: str, *, legacy_tls: bool = False, timeout: int = 20) -> str:
 def parse_uppsc_notifications(html: str, base_url: str = 'https://uppsc.up.nic.in/CandidatePages/Notifications.aspx') -> list[CollectedNotice]:
     """Extract live recruitment table entries from UPPSC Notifications.aspx."""
     results: list[CollectedNotice] = []
-    for row in re.findall(r'<tr[^>]*>(.*?)</tr>', html, re.I | re.S):
+    for row in re.findall(r'<tr[^>]*>(.*?)</tr>', html, re.IGNORECASE | re.DOTALL):
         cells = [
             re.sub(r'\s+', ' ', re.sub(r'<[^>]+>', ' ', c)).strip()
-            for c in re.findall(r'<t[dh][^>]*>(.*?)</t[dh]>', row, re.I | re.S)
+            for c in re.findall(r'<t[dh][^>]*>(.*?)</t[dh]>', row, re.IGNORECASE | re.DOTALL)
         ]
         if len(cells) < 6 or 'Examination Name' in ' '.join(cells):
             continue
@@ -97,7 +98,7 @@ def parse_anchor_notices(
     results: list[CollectedNotice] = []
     seen: set[str] = set()
     skip = {'active examinations', 'examinations', 'all notifications', 'recruitment', 'exam calendar', 'skip to main content'}
-    for href, raw_text in re.findall(r'<a\b[^>]*href=["\']([^"\']+)["\'][^>]*>(.*?)</a>', html, re.I | re.S):
+    for href, raw_text in re.findall(r'<a\b[^>]*href=["\']([^"\']+)["\'][^>]*>(.*?)</a>', html, re.IGNORECASE | re.DOTALL):
         clean = re.sub(r'\s+', ' ', re.sub(r'<[^>]+>', ' ', raw_text)).strip()
         low = clean.lower()
         if len(clean) < 22 or low in skip or clean in seen:
@@ -163,6 +164,6 @@ def collect_official_portals(specs=LIVE_PORTAL_SPECS) -> tuple[list[CollectedNot
             else:
                 parsed = parse_anchor_notices(html, source_id=source_id, organization=org, base_url=url)
             all_notices.extend(parsed)
-        except Exception as exc:
+        except (OSError, http.client.HTTPException, ValueError) as exc:
             errors.append(f'{source_id}: {type(exc).__name__}')
     return all_notices, errors

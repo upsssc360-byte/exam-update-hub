@@ -2,17 +2,22 @@
 from __future__ import annotations
 
 import argparse
-from datetime import UTC, datetime
 import html
+import http.client
 import json
 import os
-from pathlib import Path
 import ssl
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import UTC, datetime
+from pathlib import Path
 
-from scripts.collectors.card_renderer import render_morning_digest_pack, render_notice_card
+from scripts.collectors.card_renderer import (
+    render_morning_digest_pack,
+    render_notice_card,
+)
 from scripts.collectors.court_and_news import (
     NewsDigestItem,
     fetch_gnews_student_items,
@@ -36,7 +41,7 @@ def load_seen_hashes(state_path: Path) -> set[str]:
     try:
         data = json.loads(state_path.read_text(encoding='utf-8'))
         return set(data.get('seen_hashes', []))
-    except Exception:
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return set()
 
 
@@ -80,9 +85,8 @@ def _try_download_official_pdf(url: str, dest_path: Path, max_bytes: int = 15 * 
     """Safely download an official .pdf document if size and %PDF- header validate."""
     parsed = urllib.parse.urlparse(url)
     host = (parsed.hostname or '').lower()
-    if parsed.scheme not in {'http', 'https'} or not (
-        host.endswith('.gov.in') or host.endswith('.nic.in') or host.endswith('.res.in')
-        or host.endswith('.ac.in') or host.endswith('.ibps.in') or host.endswith('.org.in')
+    if parsed.scheme not in {'http', 'https'} or not host.endswith(
+        ('.gov.in', '.nic.in', '.res.in', '.ac.in', '.ibps.in', '.org.in')
     ):
         return None
     if '.pdf' not in parsed.path.lower():
@@ -98,7 +102,7 @@ def _try_download_official_pdf(url: str, dest_path: Path, max_bytes: int = 15 * 
         dest_path.parent.mkdir(parents=True, exist_ok=True)
         dest_path.write_bytes(data)
         return dest_path
-    except Exception:
+    except (OSError, urllib.error.URLError, http.client.HTTPException, ValueError):
         return None
 
 
@@ -174,7 +178,7 @@ def sync_notices_to_worker(
         inserted_hashes = {item['contentHash'] for item in body.get('inserted', []) if 'contentHash' in item}
         print(f'Worker D1 ingest synced: inserted={len(inserted_hashes)}, deduplicated={body.get("deduplicatedCount", 0)}')
         return inserted_hashes
-    except Exception as exc:
+    except (OSError, urllib.error.URLError, http.client.HTTPException, json.JSONDecodeError, ValueError) as exc:
         print(f'WARN: Worker D1 ingest skipped ({type(exc).__name__}); continuing with local dedup.')
         return None
 
@@ -193,7 +197,7 @@ def resolve_worker_url_from_cloudflare(account_id: str, api_token: str, worker_n
         with urllib.request.urlopen(req, timeout=15) as resp:
             sub = ((json.loads(resp.read().decode('utf-8')).get('result') or {}).get('subdomain') or '').strip()
         return f'https://{worker_name}.{sub}.workers.dev' if sub else ''
-    except Exception:
+    except (OSError, urllib.error.URLError, http.client.HTTPException, json.JSONDecodeError, ValueError):
         return ''
 
 
@@ -227,11 +231,17 @@ def main() -> int:
     }
     effective_target = args.target
     target_chat = chat_map.get(effective_target, '')
-    if effective_target == 'monitor' and token and target_chat and not is_chat_writable(token, target_chat):
-        if args.fallback_target == 'admin' and chat_map['admin']:
-            print('INFO: Monitor group not yet writable by bot; falling back to admin DM target.')
-            effective_target = 'admin'
-            target_chat = chat_map['admin']
+    if (
+        effective_target == 'monitor'
+        and token
+        and target_chat
+        and not is_chat_writable(token, target_chat)
+        and args.fallback_target == 'admin'
+        and chat_map['admin']
+    ):
+        print('INFO: Monitor group not yet writable by bot; falling back to admin DM target.')
+        effective_target = 'admin'
+        target_chat = chat_map['admin']
     if effective_target != 'dry-run' and (not token or not target_chat):
         print(f'ERROR: Missing bot token or target chat ID for target={effective_target}')
         return 1

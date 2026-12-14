@@ -292,20 +292,32 @@ jobs:
           ADMIN_API_TOKEN: ${{ secrets.ADMIN_API_TOKEN }}
         run: |
           node -e '
+          async function fetchWithRetry(url, init = {}, attempts = 8) {
+            const headers = { "User-Agent": "ExamUpdateHubCI/1.0", ...(init.headers || {}) };
+            for (let i = 1; i <= attempts; i++) {
+              const res = await fetch(url, { ...init, headers });
+              if (res.ok || (res.status !== 404 && res.status !== 502 && res.status !== 503)) {
+                return res;
+              }
+              if (i < attempts) await new Promise((r) => setTimeout(r, 3000));
+            }
+            return fetch(url, { ...init, headers });
+          }
+
           (async () => {
             const base = (process.env.DEPLOYED_URL || process.env.FALLBACK_URL || "").trim();
             if (!base) {
               console.error("ERROR: Unable to determine staging Worker URL for verification.");
               process.exit(1);
             }
-            const dashRes = await fetch(`${base}/`);
+            const dashRes = await fetchWithRetry(`${base}/`);
             if (!dashRes.ok) {
               console.error(`Dashboard / failed with HTTP ${dashRes.status}`);
               process.exit(1);
             }
             console.log("PASS: GET / served Dashboard UI (HTTP 200).");
 
-            const healthRes = await fetch(`${base}/health`);
+            const healthRes = await fetchWithRetry(`${base}/health`);
             if (!healthRes.ok) {
               console.error(`Health check failed with HTTP ${healthRes.status}`);
               process.exit(1);
@@ -313,7 +325,7 @@ jobs:
             console.log("PASS: GET /health returned HTTP 200.");
 
             const hdr = { Authorization: `Bearer ${process.env.ADMIN_API_TOKEN.trim()}` };
-            const agentsRes = await fetch(`${base}/api/admin/agents`, { headers: hdr });
+            const agentsRes = await fetchWithRetry(`${base}/api/admin/agents`, { headers: hdr });
             if (!agentsRes.ok) {
               console.error(`GET /api/admin/agents failed with HTTP ${agentsRes.status}`);
               process.exit(1);

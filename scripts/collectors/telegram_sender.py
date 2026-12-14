@@ -2,11 +2,11 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from pathlib import Path
 
 
 def _redact(text: str, token: str) -> str:
@@ -33,7 +33,7 @@ def is_chat_writable(bot_token: str, chat_id: str) -> bool:
         if status == 'member':
             return cm.get('can_send_messages', True) is not False
         return False
-    except Exception:
+    except (OSError, urllib.error.URLError, json.JSONDecodeError, KeyError, TypeError, ValueError):
         return False
 
 
@@ -64,16 +64,16 @@ def _build_multipart(fields: dict[str, str], files: list[tuple[str, Path]], cont
     boundary = f'----ExamHub{uuid.uuid4().hex}'
     parts: list[bytes] = []
     for key, val in fields.items():
-        parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{key}"\r\n\r\n{val}\r\n'.encode('utf-8'))
+        parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{key}"\r\n\r\n{val}\r\n'.encode())
     for field_name, path in files:
         data = path.read_bytes()
         header = (
             f'--{boundary}\r\n'
             f'Content-Disposition: form-data; name="{field_name}"; filename="{path.name}"\r\n'
             f'Content-Type: {content_type}\r\n\r\n'
-        ).encode('utf-8')
+        ).encode()
         parts.append(header + data + b'\r\n')
-    parts.append(f'--{boundary}--\r\n'.encode('utf-8'))
+    parts.append(f'--{boundary}--\r\n'.encode())
     return b''.join(parts), f'multipart/form-data; boundary={boundary}'
 
 

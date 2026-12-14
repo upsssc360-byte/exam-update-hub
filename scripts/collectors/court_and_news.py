@@ -1,7 +1,6 @@
 """Authorized news, PIB RSS, and exam court-update collectors (Mode B compliant)."""
 from __future__ import annotations
 
-from dataclasses import dataclass
 import hashlib
 import json
 import os
@@ -9,6 +8,7 @@ import re
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
+from dataclasses import dataclass
 
 USER_AGENT = 'ExamUpdateHubCollector/1.0'
 

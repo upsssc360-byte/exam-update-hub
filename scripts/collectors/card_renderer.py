@@ -1,7 +1,9 @@
 """Render student-oriented PNG visual cards for Telegram notices and morning digests."""
 from __future__ import annotations
 
+import contextlib
 from pathlib import Path
+
 from PIL import Image, ImageDraw, ImageFont
 
 from scripts.collectors.court_and_news import NewsDigestItem
@@ -28,14 +30,11 @@ def _load_font(size: int, *, bold: bool = False) -> ImageFont.FreeTypeFont | Ima
     candidates = BOLD_FONT_CANDIDATES if bold else FONT_CANDIDATES
     for path in candidates:
         if Path(path).exists():
-            try:
-                index = 1 if (bold and path.endswith('.ttc')) else 0
+            index = 1 if (bold and path.endswith('.ttc')) else 0
+            with contextlib.suppress(OSError, ValueError):
                 return ImageFont.truetype(path, size=size, index=index)
-            except Exception:
-                try:
-                    return ImageFont.truetype(path, size=size)
-                except Exception:
-                    continue
+            with contextlib.suppress(OSError, ValueError):
+                return ImageFont.truetype(path, size=size)
     return ImageFont.load_default()
 
 
