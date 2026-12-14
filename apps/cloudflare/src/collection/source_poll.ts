@@ -4,13 +4,13 @@
  */
 import type { AtomicDatabase } from '../outbox/create';
 import { PermanentJobError } from '../queue/consumer';
+import { fetchSourcePage, type Fetcher } from './source_http';
+export type { Fetcher } from './source_http';
 
-const MAX_BYTES = 512 * 1024;
 const MAX_ITEMS = 20;
 const KEYWORD = /exam|recruit|advertis|vacanc|admit|answer|result|notice|notification|schedule|calendar|परीक्षा|भर्ती|परिणाम|सूचना|प्रवेश/i;
 interface ProfileRow { id:string; organization:string; official_domain:string; sections_json:string; last_verified_at:string }
 interface ApprovedSection { url:string; expectedMarker:string }
-export type Fetcher = (request: Request) => Promise<Response>;
 
 function trustedUrl(value:string, domain:string):boolean {
   try {
@@ -31,22 +31,6 @@ export function sectionFor(raw:string,key:string,domain:string):ApprovedSection|
       v.expectedMarker.length<3 || v.expectedMarker.length>160 || typeof v.url!=='string' || !trustedUrl(v.url,domain)) return null;
     return {url:v.url,expectedMarker:v.expectedMarker};
   } catch { return null; }
-}
-async function boundedText(response:Response):Promise<string> {
-  const header=response.headers.get('content-length');
-  if (header && /^\d+$/.test(header) && Number(header)>MAX_BYTES) throw new Error('BODY_TOO_LARGE');
-  if (!response.body) throw new Error('EMPTY_BODY');
-  const reader=response.body.getReader();const parts:Uint8Array[]=[];let size=0;
-  try {
-    for (;;) {
-      const chunk=await reader.read();if(chunk.done) break;
-      size+=chunk.value.byteLength;if(size>MAX_BYTES) throw new Error('BODY_TOO_LARGE');parts.push(chunk.value);
-    }
-  } catch (error) { await reader.cancel().catch(()=>{}); throw error; }
-  finally { reader.releaseLock(); }
-  const body=new Uint8Array(size);let offset=0;
-  for(const part of parts){body.set(part,offset);offset+=part.byteLength;}
-  return new TextDecoder('utf-8').decode(body);
 }
 function categoryFor(title:string):string {
   const value=title.toLowerCase();
@@ -82,9 +66,9 @@ async function snapshot(db:AtomicDatabase,profile:ProfileRow,section:string,now:
 }
 
 /** Disable only the unchanged reviewed configuration; do not undo a concurrent re-review. */
-async function degrade(db:AtomicDatabase,profile:ProfileRow,section:string,now:string,reason:string,http:number|null):Promise<void> {
+async function degrade(db:AtomicDatabase,profile:ProfileRow,section:string,now:string,reason:string,http:number|null,count=0):Promise<void> {
   const record=db.prepare(`INSERT INTO source_snapshots(id,source_id,section_key,checked_at,http_status,extraction_status,degraded_reason,snapshot_hash,items_discovered)
-    VALUES(?,?,?,?,?,'degraded',?,NULL,0)`).bind(crypto.randomUUID(),profile.id,section,now,http,reason);
+    VALUES(?,?,?,?,?,'degraded',?,NULL,?)`).bind(crypto.randomUUID(),profile.id,section,now,http,reason,count);
   const disable=db.prepare(`UPDATE source_profiles SET enabled=0,verification_status='DEGRADED',degraded_reason=?,updated_at=?
     WHERE id=? AND enabled=1 AND verification_status='VERIFIED' AND official_domain=? AND sections_json=? AND last_verified_at=?`)
     .bind(reason,now,profile.id,profile.official_domain,profile.sections_json,profile.last_verified_at);
@@ -106,14 +90,13 @@ export async function pollReviewedSource(db:AtomicDatabase,payloadJson:string,no
   if(!profile) throw new PermanentJobError();
   const section=sectionFor(profile.sections_json,sectionKey,profile.official_domain);
   if(!section){await snapshot(db,profile,sectionKey,time,'failed','SECTION_NOT_REVIEWED',0,null);throw new PermanentJobError();}
-  let response:Response;
-  try {
-    response=await fetcher(new Request(section.url,{method:'GET',redirect:'manual',
-      headers:{'Accept':'text/html','User-Agent':'ExamUpdateHub-SourceMonitor/1.0'},signal:AbortSignal.timeout(8_000)}));
-  } catch { await snapshot(db,profile,sectionKey,time,'failed','NETWORK_ERROR',0,null);throw new Error('SOURCE_NETWORK_ERROR'); }
+  const fetched=await fetchSourcePage(section.url,fetcher);
+  if(fetched.kind==='network_failure') { await snapshot(db,profile,sectionKey,time,'failed','NETWORK_ERROR',0,null);throw new Error('SOURCE_NETWORK_ERROR'); }
+  if(fetched.kind==='body_failure') { await snapshot(db,profile,sectionKey,time,'failed','BODY_READ_FAILED',0,200);throw new Error('BODY_READ_FAILED'); }
+  const {response,html}=fetched;
   if(response.status!==200) {
     const status=response.status;
-    await response.body?.cancel().catch(()=>{});
+    if(response.body) void response.body.cancel().catch(()=>{});
     if(status>=300&&status<500&&status!==408) {
       // Rate limiting and access/redirect changes require manual re-review; do
       // not ignore Retry-After by automatically probing on the next schedule.
@@ -123,12 +106,10 @@ export async function pollReviewedSource(db:AtomicDatabase,payloadJson:string,no
     await snapshot(db,profile,sectionKey,time,'failed',`HTTP_${status}`,0,status);
     throw new Error('SOURCE_HTTP_FAILURE');
   }
-  if(!/^text\/html(?:\s*;|$)/i.test(response.headers.get('content-type')??'')) {
-    await response.body?.cancel().catch(()=>{});
+  if(html===null) {
+    if(response.body) void response.body.cancel().catch(()=>{});
     await degrade(db,profile,sectionKey,time,'NON_HTML_RESPONSE',200);throw new PermanentJobError();
   }
-  let html:string;
-  try{html=await boundedText(response);}catch{await snapshot(db,profile,sectionKey,time,'failed','BODY_READ_FAILED',0,200);throw new Error('BODY_READ_FAILED');}
   if(!html.includes(section.expectedMarker)) {
     await degrade(db,profile,sectionKey,time,'STRUCTURE_MARKER_MISSING',200);throw new PermanentJobError();
   }
@@ -152,6 +133,12 @@ export async function pollReviewedSource(db:AtomicDatabase,payloadJson:string,no
   const stillCurrent=await db.prepare(`SELECT id FROM source_profiles WHERE id=? AND enabled=1 AND verification_status='VERIFIED'
     AND official_domain=? AND sections_json=? AND last_verified_at=?`).bind(sourceId,profile.official_domain,profile.sections_json,profile.last_verified_at).first<{id:string}>();
   if (!stillCurrent) {await snapshot(db,profile,sectionKey,time,'degraded','SOURCE_CHANGED_DURING_FETCH',parsed.items.length,200);throw new PermanentJobError();}
-  await snapshot(db,profile,sectionKey,time,parsed.truncated?'degraded':'ok',parsed.truncated?'ITEM_LIMIT_REACHED':null,parsed.items.length,200);
+  if (parsed.truncated) {
+    // Paging is not implemented. Re-polling the same first 20 can silently miss
+    // all later entries; preserve the first batch but pause for human re-review.
+    await degrade(db,profile,sectionKey,time,'ITEM_LIMIT_REACHED',200,parsed.items.length);
+    throw new PermanentJobError();
+  }
+  await snapshot(db,profile,sectionKey,time,'ok',null,parsed.items.length,200);
   // Snapshot counts discovered items, not only new inserts; duplicates are expected.
 }

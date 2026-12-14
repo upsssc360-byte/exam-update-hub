@@ -147,6 +147,17 @@ describe('source.poll local D1 and mock HTTP transport',()=>{
     expect(await db.prepare("SELECT enabled,verification_status,degraded_reason FROM source_profiles WHERE id='agency'").first())
       .toEqual({enabled:0,verification_status:'DEGRADED',degraded_reason:'STRUCTURE_MARKER_MISSING'});
   });
+  it('pauses a truncated source rather than silently losing results after the first twenty',async()=>{
+    const body='<h1>Notice Board</h1>'+Array.from({length:21},(_,i)=>`<a href="/notice-${i}.pdf">Recruitment examination notification number ${i} for 2026</a>`).join('');
+    await expect(pollReviewedSource(db,JSON.stringify(valid),now,async()=>new Response(body,{headers:{'content-type':'text/html'}}))).rejects.toBeInstanceOf(PermanentJobError);
+    expect(await count('exam_updates')).toBe(20);expect(await count('approvals')).toBe(20);
+    expect(await db.prepare("SELECT enabled,verification_status,degraded_reason FROM source_profiles WHERE id='agency'").first())
+      .toEqual({enabled:0,verification_status:'DEGRADED',degraded_reason:'ITEM_LIMIT_REACHED'});
+    expect(await db.prepare('SELECT extraction_status,degraded_reason,items_discovered FROM source_snapshots').first())
+      .toEqual({extraction_status:'degraded',degraded_reason:'ITEM_LIMIT_REACHED',items_discovered:20});
+    let calls=0;await expect(pollReviewedSource(db,JSON.stringify(valid),now,async()=>{calls++;return okay();})).rejects.toBeInstanceOf(PermanentJobError);
+    expect(calls).toBe(0);
+  });
   it('rejects oversized content and degrades when source settings change during fetch',async()=>{
     await expect(pollReviewedSource(db,JSON.stringify(valid),now,async()=>new Response('x'.repeat(524289),{headers:{'content-type':'text/html'}}))).rejects.toThrow('BODY_READ_FAILED');
     await expect(pollReviewedSource(db,JSON.stringify(valid),now,async()=>{await db.prepare("UPDATE source_profiles SET enabled=0 WHERE id='agency'").run();return okay();})).rejects.toBeInstanceOf(PermanentJobError);
