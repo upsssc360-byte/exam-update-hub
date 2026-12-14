@@ -1,0 +1,144 @@
+import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
+import type { AtomicDatabase } from '../../apps/cloudflare/src/outbox/create';
+import { pollReviewedSource } from '../../apps/cloudflare/src/collection/source_poll';
+import { consumeQueueJob, PermanentJobError } from '../../apps/cloudflare/src/queue/consumer';
+import { enqueueSourceIntelligenceJob } from '../../apps/cloudflare/src/outbox/source_jobs';
+import { dispatchOne } from '../../apps/cloudflare/src/outbox/dispatcher';
+import type { QueueMessage } from '../../apps/cloudflare/src/queue/message';
+import worker from '../../apps/cloudflare/src/index';
+import { handleScheduledTick } from '../../apps/cloudflare/src/scheduler/orchestrator';
+import { createJobWithOutbox } from '../../apps/cloudflare/src/outbox/create';
+let mf:Miniflare;let db:AtomicDatabase;
+const time='2026-12-01T00:00:00.000Z';const now=new Date(time);
+const valid={sourceId:'agency',targetId:'latest_notices',dryRun:true};
+const section={status:'VERIFIED',url:'https://agency.gov.in/notices',evidence:'fixture review',extractionMethod:'html',crawlAllowed:true,expectedMarker:'Notice Board'};
+const html='<html><h1>Notice Board</h1><a href="/exam-2026.pdf">Recruitment examination notification for 2026</a><a href="https://evil.invalid/x">Recruitment exam notification from another site</a><a href="/foo?token=private">Recruitment examination notification another</a></html>';
+function statements(source:string):string[]{let cur='',trigger=false;const result:string[]=[];for(const line of source.split('\n')){if(line.trim().startsWith('--'))continue;cur+=line+'\n';if(/^\s*CREATE TRIGGER\b/i.test(cur))trigger=true;if((!trigger&&/;\s*$/.test(line))||(trigger&&/END;\s*$/.test(line))){if(cur.trim())result.push(cur.trim());cur='';trigger=false;}}if(cur.trim())throw Error('bad migration');return result;}
+async function count(table:string){return (await db.prepare(`SELECT count(*) AS n FROM ${table}`).first<{n:number}>())!.n;}
+const okay=async()=>new Response(html,{status:200,headers:{'content-type':'text/html; charset=utf-8'}});
+describe('source.poll local D1 and mock HTTP transport',()=>{
+  beforeEach(async()=>{
+    mf=new Miniflare(convertV4MiniflareOptions({modules:true,script:'export default {fetch(){return new Response("local")}}',d1Databases:['DB']}));
+    db=await mf.getD1Database('DB') as unknown as AtomicDatabase;
+    for(const file of ['0001_initial_schema.sql','0002_job_indexes.sql','0003_approval_system.sql','0004_transactional_outbox.sql','0005_source_intelligence.sql','0006_orchestration_and_telegram.sql'])
+      for(const s of statements(readFileSync(`apps/cloudflare/migrations/${file}`,'utf8')))await db.prepare(s).run();
+    await db.prepare(`INSERT INTO source_profiles(id,organization,jurisdiction,official_domain,sections_json,verification_status,last_verified_at,enabled,created_at,updated_at)
+      VALUES('agency','Agency','central','agency.gov.in',?,'VERIFIED',?,1,?,?)`).bind(JSON.stringify({latest_notices:section}),time,time,time).run();
+  });
+  afterEach(async()=>{vi.unstubAllGlobals();if(mf)await mf.dispose();});
+  it('schedules reviewed sections once per hour and does not dispatch unrelated jobs',async()=>{
+    await createJobWithOutbox(db,{jobType:'foundation.noop',payload:{},idempotencyKey:'unrelated'},now);
+    const messages:QueueMessage[]=[];const queue={async send(m:QueueMessage){messages.push(m);}};
+    const gate={db,queue,now,reviewedSourcePollingEnabled:true,consumerEnabled:true,deploymentVerified:true};
+    const first=await handleScheduledTick(gate);expect(first.executed).toBe(true);expect(first.dispatched).toBe(1);
+    const second=await handleScheduledTick(gate);expect(second.dispatched).toBe(0);expect(messages).toHaveLength(1);
+    const job=await db.prepare('SELECT job_type FROM jobs WHERE id=?').bind(messages[0].jobId).first();expect(job).toEqual({job_type:'source.poll'});
+    const pending=await db.prepare("SELECT count(*) AS n FROM outbox_events e JOIN jobs j ON e.job_id=j.id WHERE j.job_type='foundation.noop' AND e.status='pending'").first<{n:number}>();expect(pending?.n).toBe(1);
+  });
+  it('records no reviewed sources as a failed tick instead of a green success',async()=>{
+    await db.prepare("UPDATE source_profiles SET enabled=0 WHERE id='agency'").run();
+    const result=await handleScheduledTick({db,queue:{async send(){}},now,reviewedSourcePollingEnabled:true,consumerEnabled:true,deploymentVerified:true});
+    expect(result).toMatchObject({executed:false,reason:'NO_REVIEWED_SOURCES',issues:1});
+    expect(await db.prepare('SELECT status FROM scheduler_runs').first()).toEqual({status:'failed'});
+  });
+  it('does not schedule while any runtime safety gate is missing',async()=>{
+    const result=await handleScheduledTick({db,queue:{async send(){}},now,reviewedSourcePollingEnabled:true,consumerEnabled:true});
+    expect(result).toMatchObject({executed:false,reason:'SOURCE_POLL_SAFETY_HOLD'});expect(await count('jobs')).toBe(0);
+  });
+  it('consumes the actual Worker Queue event once and acknowledges duplicates',async()=>{
+    const job=await enqueueSourceIntelligenceJob(db,{jobType:'source.poll',payload:{sourceId:'agency',targetId:'latest_notices'},idempotencyKey:'poll-queue-test'},now);
+    const messages:QueueMessage[]=[];await dispatchOne(db,{async send(m){messages.push(m);}},()=>now);
+    let sends=0;vi.stubGlobal('fetch',async()=>{sends++;return okay();});let acks=0,retries=0;
+    const message={body:messages[0],ack(){acks++;},retry(){retries++;}};
+    await worker.queue({messages:[message]},{DB:db,SOURCE_POLL_CONSUMER_ENABLED:'true'});
+    await worker.queue({messages:[message]},{DB:db,SOURCE_POLL_CONSUMER_ENABLED:'true'});
+    expect({acks,retries,sends}).toEqual({acks:2,retries:0,sends:1});
+    const state=await db.prepare('SELECT status FROM jobs WHERE id=?').bind(job.job.id).first();expect(state).toEqual({status:'completed'});
+    expect(await count('approvals')).toBe(1);
+  });
+  it('fails closed if consumer is not explicitly enabled',async()=>{
+    let retries=0,acks=0;const msg={body:{},ack(){acks++;},retry(){retries++;}};
+    await worker.queue({messages:[msg]},{DB:db});expect({acks,retries}).toEqual({acks:0,retries:1});
+  });
+  it('records repeated transient failures then dead-letters the job in D1',async()=>{
+    const job=await enqueueSourceIntelligenceJob(db,{jobType:'source.poll',payload:{sourceId:'agency',targetId:'latest_notices'},idempotencyKey:'poll-fail'},now);
+    const messages:QueueMessage[]=[];await dispatchOne(db,{async send(m){messages.push(m);}},()=>now);
+    vi.stubGlobal('fetch',async()=>new Response(null,{status:429}));let acks=0,retries=0;const deadLetters:unknown[]=[];
+    const message={body:messages[0],ack(){acks++;},retry(){retries++;}};
+    const env={DB:db,SOURCE_POLL_CONSUMER_ENABLED:'true',JOBS_DLQ:{async send(x:unknown){deadLetters.push(x);}}};
+    for(let n=0;n<3;n++)await worker.queue({messages:[message]},env);
+    expect({acks,retries}).toEqual({acks:1,retries:2});
+    expect(deadLetters).toEqual([{schemaVersion:1,kind:'job.dead_letter',jobId:job.job.id,eventId:messages[0].eventId}]);
+    expect(await db.prepare('SELECT status,attempts,error_code FROM jobs WHERE id=?').bind(job.job.id).first())
+      .toEqual({status:'dead_letter',attempts:3,error_code:'HANDLER_RETRIES_EXHAUSTED'});
+    expect(await count('source_snapshots')).toBe(3);
+  });
+  it('retries rather than losing a D1 dead letter when the DLQ binding is missing',async()=>{
+    await enqueueSourceIntelligenceJob(db,{jobType:'source.poll',payload:{sourceId:'agency',targetId:'latest_notices'},idempotencyKey:'poll-missing-dlq',maxAttempts:1},now);
+    const messages:QueueMessage[]=[];await dispatchOne(db,{async send(m){messages.push(m);}},()=>now);
+    vi.stubGlobal('fetch',async()=>new Response(null,{status:429}));let acks=0,retries=0;
+    const message={body:messages[0],ack(){acks++;},retry(){retries++;}};
+    await worker.queue({messages:[message]},{DB:db,SOURCE_POLL_CONSUMER_ENABLED:'true'});
+    await worker.queue({messages:[message]},{DB:db,SOURCE_POLL_CONSUMER_ENABLED:'true'});
+    expect({acks,retries}).toEqual({acks:0,retries:2});
+  });
+  it('retries failed DLQ forwarding without polling the source again',async()=>{
+    await enqueueSourceIntelligenceJob(db,{jobType:'source.poll',payload:{sourceId:'agency',targetId:'latest_notices'},idempotencyKey:'poll-dlq-retry',maxAttempts:1},now);
+    const messages:QueueMessage[]=[];await dispatchOne(db,{async send(m){messages.push(m);}},()=>now);
+    let fetches=0;vi.stubGlobal('fetch',async()=>{fetches++;return new Response(null,{status:429});});let acks=0,retries=0,dlqCalls=0;
+    const message={body:messages[0],ack(){acks++;},retry(){retries++;}};
+    const env={DB:db,SOURCE_POLL_CONSUMER_ENABLED:'true',JOBS_DLQ:{async send(){if(++dlqCalls===1)throw Error('unavailable');}}};
+    await worker.queue({messages:[message]},env);await worker.queue({messages:[message]},env);
+    expect({acks,retries,fetches,dlqCalls}).toEqual({acks:1,retries:1,fetches:1,dlqCalls:2});
+  });
+  it('recovers an expired source.poll lease and safely executes the next attempt',async()=>{
+    const job=await enqueueSourceIntelligenceJob(db,{jobType:'source.poll',payload:{sourceId:'agency',targetId:'latest_notices'},idempotencyKey:'poll-expired'},now);
+    const messages:QueueMessage[]=[];await dispatchOne(db,{async send(m){messages.push(m);}},()=>now);
+    await db.prepare("INSERT INTO job_processing_leases(job_id,lease_token,lease_expires_at,created_at) VALUES(?,?,?,?)")
+      .bind(job.job.id,'expired-token',new Date(now.getTime()+60_000).toISOString(),time).run();
+    await db.prepare("UPDATE jobs SET status='processing',attempts=1,started_at=?,updated_at=? WHERE id=?").bind(time,time,job.job.id).run();
+    const later=new Date(now.getTime()+61_000);
+    const result=await consumeQueueJob(db,messages[0],later,{'source.poll':{async run(payload){await pollReviewedSource(db,payload,later,okay);}}});
+    expect(result).toBe('ack');expect(await db.prepare('SELECT status,attempts FROM jobs WHERE id=?').bind(job.job.id).first()).toEqual({status:'completed',attempts:2});
+    expect(await count('exam_updates')).toBe(1);
+  });
+  it('stores only official links pending approval and deduplicates retries',async()=>{
+    let requests=0;const fetcher=async(req:Request)=>{requests++;expect(req.url).toBe(section.url);expect(req.redirect).toBe('manual');return okay();};
+    await pollReviewedSource(db,JSON.stringify(valid),now,fetcher);await pollReviewedSource(db,JSON.stringify(valid),now,fetcher);
+    expect(requests).toBe(2);expect(await count('exam_updates')).toBe(1);expect(await count('approvals')).toBe(1);
+    expect(await db.prepare('SELECT verification_status,approved_by,official_source_url FROM exam_updates').first())
+      .toEqual({verification_status:'VERIFICATION_PENDING',approved_by:null,official_source_url:'https://agency.gov.in/exam-2026.pdf'});
+    expect((await db.prepare('SELECT approval_status FROM approvals').first<{approval_status:string}>())?.approval_status).toBe('pending');
+  });
+  it('does not mislabel a result notice as recruitment',async()=>{
+    const resultHtml='<h1>Notice Board</h1><a href="/result.pdf">Examination result for all candidates 2026</a>';
+    await pollReviewedSource(db,JSON.stringify(valid),now,async()=>new Response(resultHtml,{headers:{'content-type':'text/html'}}));
+    expect(await db.prepare('SELECT category FROM exam_updates').first()).toEqual({category:'result'});
+  });
+  it('rejects missing explicit crawl permission before any fetch',async()=>{
+    await db.prepare('UPDATE source_profiles SET sections_json=? WHERE id=?').bind(JSON.stringify({latest_notices:{...section,crawlAllowed:false}}),'agency').run();
+    let calls=0;await expect(pollReviewedSource(db,JSON.stringify(valid),now,async()=>{calls++;return okay();})).rejects.toBeInstanceOf(PermanentJobError);
+    expect(calls).toBe(0);expect(await count('exam_updates')).toBe(0);
+  });
+  it('blocks redirects and marks failures without following',async()=>{
+    let calls=0;await expect(pollReviewedSource(db,JSON.stringify(valid),now,async()=>{calls++;return new Response(null,{status:302,headers:{location:'https://evil.invalid/'}});})).rejects.toBeInstanceOf(PermanentJobError);
+    expect(calls).toBe(1);expect(await db.prepare('SELECT degraded_reason FROM source_snapshots').first()).toEqual({degraded_reason:'REDIRECT_BLOCKED'});
+  });
+  it('does not ingest source structure drift or provider 429 as success',async()=>{
+    await expect(pollReviewedSource(db,JSON.stringify(valid),now,async()=>new Response('unexpected',{headers:{'content-type':'text/html'}}))).rejects.toBeInstanceOf(PermanentJobError);
+    await expect(pollReviewedSource(db,JSON.stringify(valid),now,async()=>new Response('',{status:429}))).rejects.toThrow('SOURCE_HTTP_FAILURE');
+    expect(await count('exam_updates')).toBe(0);expect(await count('source_snapshots')).toBe(2);
+  });
+  it('rejects oversized content and degrades when source settings change during fetch',async()=>{
+    await expect(pollReviewedSource(db,JSON.stringify(valid),now,async()=>new Response('x'.repeat(524289),{headers:{'content-type':'text/html'}}))).rejects.toThrow('BODY_READ_FAILED');
+    await expect(pollReviewedSource(db,JSON.stringify(valid),now,async()=>{await db.prepare("UPDATE source_profiles SET enabled=0 WHERE id='agency'").run();return okay();})).rejects.toBeInstanceOf(PermanentJobError);
+    expect(await count('exam_updates')).toBe(0);const snapshot=await db.prepare('SELECT degraded_reason FROM source_snapshots ORDER BY rowid DESC LIMIT 1').first();expect(snapshot).toEqual({degraded_reason:'SOURCE_CHANGED_DURING_FETCH'});
+  });
+  it('does not run unexpected payload or live mode',async()=>{
+    for(const payload of [{...valid,dryRun:false},{...valid,targetId:'../../bad'},{...valid,extra:true}])
+      await expect(pollReviewedSource(db,JSON.stringify(payload),now,okay)).rejects.toBeInstanceOf(PermanentJobError);
+    expect(await count('source_snapshots')).toBe(0);
+  });
+});

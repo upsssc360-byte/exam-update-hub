@@ -1,12 +1,13 @@
 import type { AtomicDatabase } from '../outbox/create';
 import { validateQueueMessage } from './message';
 
-type Decision = 'ack' | 'retry';
-interface JobView { id: string; job_type: string; status: string; attempts: number; max_attempts: number }
+type Decision = 'ack' | 'retry' | 'dead_letter';
+interface JobView { id: string; job_type: string; payload_json: string; status: string; attempts: number; max_attempts: number }
 export class PermanentJobError extends Error {}
 export interface NoopHandler { run(): Promise<void> }
 export type HandlerRegistry = { 'foundation.noop': NoopHandler };
 const defaultHandlers: HandlerRegistry = { 'foundation.noop': { async run() {} } };
+export type QueueHandlers = Record<string, {run(payloadJson: string): Promise<void>}>;
 
 async function auditRejection(db: AtomicDatabase, now: string, code: string): Promise<void> {
   // No raw input or exception is ever persisted.
@@ -15,15 +16,37 @@ async function auditRejection(db: AtomicDatabase, now: string, code: string): Pr
     .bind(crypto.randomUUID(),code,now).run();
 }
 /** Caller must call ack/retry only after this promise resolves; never log raw errors. */
-export async function consumeNoop(db: AtomicDatabase, raw: unknown, now: Date, handlers: HandlerRegistry = defaultHandlers): Promise<Decision> {
+export async function consumeQueueJob(db: AtomicDatabase, raw: unknown, now: Date, handlers: QueueHandlers): Promise<Decision> {
   const timestamp = now.toISOString();
   const message = validateQueueMessage(raw);
   if (!message) { await auditRejection(db,timestamp,'INVALID_MESSAGE'); return 'ack'; }
-  const job = await db.prepare(`SELECT j.* FROM jobs j JOIN outbox_events e ON e.job_id=j.id
+  let job = await db.prepare(`SELECT j.* FROM jobs j JOIN outbox_events e ON e.job_id=j.id
     WHERE j.id=? AND e.id=? AND e.event_type=? AND e.correlation_id=? AND e.created_at=?`)
     .bind(message.jobId,message.eventId,message.eventType,message.correlationId,message.createdAt).first<JobView>();
   if (!job) { await auditRejection(db,timestamp,'EVENT_NOT_FOUND'); return 'ack'; }
-  if (['completed','cancelled','dead_letter'].includes(job.status)) return 'ack';
+  if (job.status === 'dead_letter') return 'dead_letter';
+  if (['completed','cancelled'].includes(job.status)) return 'ack';
+  // Only source.poll can recover an expired processing lease automatically: its
+  // bounded read-only network access and insert-by-hash effects are idempotent.
+  if (job.status === 'processing' && job.job_type === 'source.poll') {
+    await db.batch([
+      db.prepare(`UPDATE jobs SET status=CASE WHEN attempts>=max_attempts THEN 'dead_letter' ELSE 'failed' END,
+        error_code='PROCESSING_LEASE_EXPIRED',updated_at=? WHERE id=? AND job_type='source.poll' AND status='processing'
+        AND EXISTS(SELECT 1 FROM job_processing_leases l WHERE l.job_id=jobs.id AND l.lease_expires_at<=?)`)
+        .bind(timestamp,job.id,timestamp),
+      db.prepare(`UPDATE jobs SET status='pending',updated_at=? WHERE id=? AND job_type='source.poll' AND status='failed'
+        AND EXISTS(SELECT 1 FROM job_processing_leases l WHERE l.job_id=jobs.id AND l.lease_expires_at<=?)`)
+        .bind(timestamp,job.id,timestamp),
+      db.prepare(`DELETE FROM job_processing_leases WHERE job_id=? AND lease_expires_at<=?
+        AND EXISTS(SELECT 1 FROM jobs WHERE id=? AND job_type='source.poll' AND status IN ('pending','dead_letter'))`)
+        .bind(job.id,timestamp,job.id),
+    ]);
+    const refreshed=await db.prepare('SELECT * FROM jobs WHERE id=?').bind(job.id).first<JobView>();
+    if (!refreshed) return 'retry';
+    job=refreshed;
+    if (job.status === 'dead_letter') return 'dead_letter';
+    if (['completed','cancelled'].includes(job.status)) return 'ack';
+  }
   if (job.status !== 'pending' && job.status !== 'scheduled') return 'retry';
   const token = crypto.randomUUID(); const expires = new Date(now.getTime()+60_000).toISOString();
   const lease = db.prepare(`INSERT INTO job_processing_leases(job_id,lease_token,lease_expires_at,created_at)
@@ -43,14 +66,15 @@ export async function consumeNoop(db: AtomicDatabase, raw: unknown, now: Date, h
   if (!current) return 'retry';
   let failure: 'permanent' | 'retryable' | null = null;
   try {
-    if (job.job_type !== 'foundation.noop') throw new PermanentJobError();
-    await handlers['foundation.noop'].run();
+    const handler=handlers[job.job_type];
+    if (!handler) throw new PermanentJobError();
+    await handler.run(job.payload_json);
   } catch (err) { failure = err instanceof PermanentJobError ? 'permanent' : 'retryable'; }
   const terminal = failure === 'permanent' || (failure === 'retryable' && current.attempts >= current.max_attempts);
   const next = !failure ? 'completed' : terminal ? 'dead_letter' : 'failed';
   const finalize = db.prepare(`UPDATE jobs SET status=?,completed_at=?,error_code=?,error_message=NULL,updated_at=?
     WHERE id=? AND status='processing' AND EXISTS(SELECT 1 FROM job_processing_leases WHERE job_id=? AND lease_token=?)`)
-    .bind(next, !failure ? timestamp : null, failure ? (terminal?'HANDLER_PERMANENT':'HANDLER_RETRYABLE') : null,
+    .bind(next, !failure ? timestamp : null, failure ? (failure==='permanent'?'HANDLER_PERMANENT':terminal?'HANDLER_RETRIES_EXHAUSTED':'HANDLER_RETRYABLE') : null,
       timestamp, job.id,job.id,token);
   const toPending = db.prepare(`UPDATE jobs SET status='pending',updated_at=? WHERE id=? AND status='failed'
     AND EXISTS(SELECT 1 FROM job_processing_leases WHERE job_id=? AND lease_token=?)`)
@@ -58,5 +82,11 @@ export async function consumeNoop(db: AtomicDatabase, raw: unknown, now: Date, h
   const release = db.prepare('DELETE FROM job_processing_leases WHERE job_id=? AND lease_token=?').bind(job.id,token);
   const result = await db.batch(failure && !terminal ? [finalize,toPending,release] : [finalize,release]);
   if (result[0].meta.changes === 0) return 'retry';
-  return failure && !terminal ? 'retry' : 'ack';
+  return failure ? (terminal ? 'dead_letter' : 'retry') : 'ack';
+}
+
+/** Compatibility wrapper for the local noop tests. */
+export async function consumeNoop(db: AtomicDatabase, raw: unknown, now: Date, handlers: HandlerRegistry = defaultHandlers): Promise<Decision> {
+  const result=await consumeQueueJob(db,raw,now,handlers);
+  return result==='dead_letter'?'ack':result;
 }

@@ -4,6 +4,7 @@
  * Telegram delivery, and reconciliation directly onto the Phase 2A outbox/D1 tables.
  */
 
+import { scheduleReviewedSourcePolls } from './reviewed_source_scheduler';
 import { verifyNoticeWithOptionalAi, type AiCompletionTransport } from '../ai/verifier';
 import { extractPdfContent } from '../extraction/pdf_extractor';
 import { buildDeduplicationKey, computeContentHash, type ExamUpdateRecord } from '../models/exam_update';
@@ -89,23 +90,42 @@ export async function runBoundedSchedulerCycle(params: {
 }
 
 /**
- * Worker scheduled() entrypoint helper: runs bounded scheduler, dispatches up to
- * 5 outbox events, recovers expired leases, and performs read-only reconciliation.
- * Supports Queue-less Cloudflare Free tier deployments by using a bounded no-op fallback.
+ * Worker scheduled() helper: opt-in reviewed-source scheduling and bounded
+ * source.poll outbox dispatch. Defaults to a safety hold; no no-op Queue fallback.
  */
 export async function handleScheduledTick(params: {
   db?: AtomicDatabase;
   queue?: QueueProducer;
   profiles?: readonly SourceProfile[];
   now?: Date;
+  reviewedSourcePollingEnabled?: boolean;
+  consumerEnabled?: boolean;
+  deploymentVerified?: boolean;
 }): Promise<{ executed: boolean; reason: string; dispatched: number; recovered: number; issues: number }> {
   const now = params.now ?? new Date();
   if (!params.db) {
     return { executed: false, reason: 'BINDINGS_NOT_CONFIGURED', dispatched: 0, recovered: 0, issues: 0 };
   }
-  // Worker has no production Queue consumer for source.poll yet. Never enqueue
-  // or dispatch jobs until a separately reviewed consumer is wired and tested.
-  return { executed: false, reason: 'QUEUE_CONSUMER_NOT_IMPLEMENTED', dispatched: 0, recovered: 0, issues: 0 };
+  // Explicit deploymentVerified must be set only after DLQ, budgets, reviewed
+  // source config and staging are independently verified. It is not evidence itself.
+  if (!params.queue || !params.reviewedSourcePollingEnabled || !params.consumerEnabled || !params.deploymentVerified) {
+    return { executed: false, reason: 'SOURCE_POLL_SAFETY_HOLD', dispatched: 0, recovered: 0, issues: 0 };
+  }
+  const runId=crypto.randomUUID(), timestamp=now.toISOString();
+  await params.db.prepare(`INSERT INTO scheduler_runs(id,correlation_id,started_at,sources_scanned,jobs_enqueued,status)
+    VALUES(?,?,?,0,0,'running')`).bind(runId,crypto.randomUUID(),timestamp).run();
+  try {
+    const result=await scheduleReviewedSourcePolls(params.db,params.queue,now);
+    const failed=result.degraded || result.eligible===0;
+    await params.db.prepare(`UPDATE scheduler_runs SET completed_at=?,sources_scanned=?,jobs_enqueued=?,status=? WHERE id=? AND status='running'`)
+      .bind(new Date().toISOString(),result.eligible,result.enqueued,failed?'failed':'completed',runId).run();
+    return {executed:!failed,reason:result.eligible===0?'NO_REVIEWED_SOURCES':result.degraded?'QUEUE_DISPATCH_DEGRADED':'SOURCE_POLL_TICK_COMPLETE',
+      dispatched:result.dispatched,recovered:result.recovered,issues:failed?1:0};
+  } catch(error) {
+    await params.db.prepare("UPDATE scheduler_runs SET completed_at=?,status='failed' WHERE id=? AND status='running'")
+      .bind(new Date().toISOString(),runId).run();
+    throw error;
+  }
 }
 
 export interface PipelineFixtureInput {

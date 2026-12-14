@@ -142,7 +142,7 @@ describe('Agents 7, 8 & 9: Telegram templates, permission checks, delivery guard
 
     const tick = await worker.fetch(new Request('https://example.test/api/admin/scheduler/tick', { method: 'POST', headers: { Authorization: 'Bearer secret-admin-token-123' } }), { DB: db, JOBS_QUEUE: { async send() {} }, ADMIN_API_TOKEN: 'secret-admin-token-123' });
     expect(tick.status).toBe(200);
-    expect((await tick.json()) as { executed: boolean; reason: string }).toMatchObject({ executed: false, reason: 'QUEUE_CONSUMER_NOT_IMPLEMENTED' });
+    expect((await tick.json()) as { executed: boolean; reason: string }).toMatchObject({ executed: false, reason: 'SOURCE_POLL_SAFETY_HOLD' });
   });
 
   it('bounds Telegram message length <= 4096 and records ambiguous_unknown on timeout and retryable_failed on 429', async () => {

@@ -6,6 +6,9 @@
 
 import { handleAdminRequest, type WorkerRuntimeEnv } from './admin/api';
 import { handleScheduledTick } from './scheduler/orchestrator';
+import { consumeQueueJob } from './queue/consumer';
+import { validateQueueMessage } from './queue/message';
+import { pollReviewedSource } from './collection/source_poll';
 
 export default {
   async fetch(request: Request, env: WorkerRuntimeEnv = {}): Promise<Response> {
@@ -25,13 +28,44 @@ export default {
     return new Response('Not found', { status: 404 });
   },
 
+  /** Queue delivery is opt-in and fails closed without database binding. */
+  async queue(
+    batch: { messages: readonly {body: unknown; ack(): void; retry(options?: {delaySeconds: number}): void}[] },
+    env: WorkerRuntimeEnv = {},
+  ): Promise<void> {
+    for (const message of batch.messages) {
+      if (env.SOURCE_POLL_CONSUMER_ENABLED !== 'true' || !env.DB) { message.retry({delaySeconds: 300}); continue; }
+      try {
+        const decision=await consumeQueueJob(env.DB,message.body,new Date(),{
+          'source.poll': {run: payload=>pollReviewedSource(env.DB!,payload,new Date())},
+        });
+        if(decision==='ack') message.ack();
+        else if(decision==='dead_letter') {
+          const original=validateQueueMessage(message.body);
+          // D1 failure state is durable; forward only sanitized identifiers to a
+          // separately bound dead-letter Queue. Duplicate DLQ copies are possible.
+          if(!original || !env.JOBS_DLQ) {message.retry({delaySeconds:60});continue;}
+          await env.JOBS_DLQ.send({schemaVersion:1,kind:'job.dead_letter',jobId:original.jobId,eventId:original.eventId});
+          message.ack();
+        } else message.retry({delaySeconds:60});
+      } catch { message.retry({delaySeconds:60}); }
+    }
+  },
+
   async scheduled(
     _controller: { scheduledTime?: number; cron?: string },
     env: WorkerRuntimeEnv = {},
     ctx?: { waitUntil(promise: Promise<unknown>): void }
   ): Promise<void> {
-    const work = handleScheduledTick({ db: env.DB, queue: env.JOBS_QUEUE });
-    if (ctx) ctx.waitUntil(work);
-    else await work;
+    const work = handleScheduledTick({ db: env.DB, queue: env.JOBS_QUEUE,
+      reviewedSourcePollingEnabled: env.SOURCE_POLL_SCHEDULER_ENABLED==='true',
+      consumerEnabled: env.SOURCE_POLL_CONSUMER_ENABLED==='true',
+      deploymentVerified: env.SOURCE_POLL_DEPLOYMENT_VERIFIED==='true' && Boolean(env.JOBS_DLQ) });
+    const observable=work.then(result=>{
+      if(result.issues>0) throw new Error(result.reason);
+      if(!result.executed) console.warn(result.reason); // sanitized, never raw errors or secrets
+    });
+    if (ctx) ctx.waitUntil(observable);
+    else await observable;
   },
 };

@@ -18,6 +18,10 @@ import { createHttpTelegramTransport, DEFAULT_EXAM_ALERT_CHANNEL, publishUpdateT
 export interface WorkerRuntimeEnv extends Record<string, unknown> {
   DB?: AtomicDatabase;
   JOBS_QUEUE?: { send(msg: unknown): Promise<void> };
+  JOBS_DLQ?: { send(msg: unknown): Promise<void> };
+  SOURCE_POLL_CONSUMER_ENABLED?: string;
+  SOURCE_POLL_SCHEDULER_ENABLED?: string;
+  SOURCE_POLL_DEPLOYMENT_VERIFIED?: string;
   ADMIN_API_TOKEN?: string;
   EXAM_HUB_ENV?: string;
   ALLOWED_ADMIN_ORIGIN?: string;
