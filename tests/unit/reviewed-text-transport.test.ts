@@ -48,6 +48,14 @@ describe('reviewed text Telegram transport (mock only; no live calls)',()=>{
       expect(mock).toHaveBeenCalledOnce();
     }
   });
+  it('cancels a stalled response body at the deadline without retrying',async()=>{
+    vi.useFakeTimers();let cancels=0;
+    const body=new ReadableStream<Uint8Array>({pull(){return new Promise<void>(()=>{});},cancel(){cancels++;}});
+    const mock=vi.fn(async()=>new Response(body));
+    const pending=createReviewedTextTransport(token,mock as typeof fetch).sendText(PUBLIC_DESTINATION,message);
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(await pending).toEqual({kind:'unknown'});expect(mock).toHaveBeenCalledOnce();expect(cancels).toBe(1);
+  });
   it('times out even when fetch does not honor abort, without retry',async()=>{
     vi.useFakeTimers();
     const mock=vi.fn(()=>new Promise<Response>(()=>{}));

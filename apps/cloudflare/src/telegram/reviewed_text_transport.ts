@@ -9,11 +9,14 @@ import { PUBLIC_DESTINATION, type TextSender } from './durable_journal';
 const MAX_REPLY_BYTES = 16_384;
 const REQUEST_TIMEOUT_MS = 10_000; // well below the journal's 120-second stale threshold
 
-async function readLimited(response: Response): Promise<unknown> {
+async function readLimited(response: Response, signal: AbortSignal): Promise<unknown> {
   if (!response.body) throw new Error('INVALID_RESPONSE');
   const reader = response.body.getReader();
   const parts: Uint8Array[] = [];
   let length = 0;
+  const cancel = () => { void reader.cancel().catch(() => {}); };
+  signal.addEventListener('abort', cancel, { once: true });
+  if (signal.aborted) cancel();
   try {
     while (true) {
       const next = await reader.read();
@@ -26,6 +29,7 @@ async function readLimited(response: Response): Promise<unknown> {
     void reader.cancel().catch(() => {});
     throw error;
   } finally {
+    signal.removeEventListener('abort', cancel);
     reader.releaseLock();
   }
   const bytes = new Uint8Array(length);
@@ -55,7 +59,7 @@ export function createReviewedTextTransport(token: string, fetchImpl: typeof fet
             body: JSON.stringify({ chat_id: PUBLIC_DESTINATION, text, link_preview_options: { is_disabled: true } }),
           });
           // Do not trust an HTTP error without a matching well-formed API error.
-          const data = await readLimited(response);
+          const data = await readLimited(response, controller.signal);
           if (!data || typeof data !== 'object' || Array.isArray(data)) return { kind: 'unknown' } as const;
           const obj = data as Record<string, unknown>;
           if (response.ok && obj.ok === true && obj.result && typeof obj.result === 'object' && !Array.isArray(obj.result)) {

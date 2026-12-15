@@ -4,10 +4,14 @@
  * No automatic retry: an ambiguous send needs human reconciliation.
  */
 import type { AtomicDatabase } from '../outbox/create';
+import { isOfficialDomainUrl } from '../sources/registry';
 
 export const PUBLIC_DESTINATION = '@examupdatehub1';
 const DAILY_ATTEMPT_CAP = 20;
 const STALE_AFTER_MS = 120_000;
+// Conservative local policy; stale reviews need a new, not-yet-implemented
+// re-review flow. A runtime caller must supply a trusted server-side clock.
+const MAX_REVIEW_AGE_MS = 24 * 60 * 60 * 1000;
 
 interface ReviewCandidate {
   id: string; exam_update_id: string; reviewed_text: string; text_sha256: string;
@@ -31,7 +35,7 @@ export function matchesOfficialDomain(rawUrl: string, rawDomain: string): boolea
     const url = new URL(rawUrl);
     const domain = rawDomain.toLowerCase().replace(/\.$/, '');
     const host = url.hostname.toLowerCase().replace(/\.$/, '');
-    return url.protocol === 'https:' && !url.username && !url.password && !url.port &&
+    return isOfficialDomainUrl(rawUrl, rawDomain) && url.protocol === 'https:' && !url.username && !url.password && !url.port &&
       /^[a-z0-9.-]+$/.test(domain) && domain.includes('.') && (host === domain || host.endsWith('.' + domain));
   } catch { return false; }
 }
@@ -70,35 +74,39 @@ export async function enqueueReviewedPublication(db: AtomicDatabase, reviewId: s
 
 /** Claim at most once and conservatively reserve one UTC-day attempt before sending. */
 export async function deliverReviewedPublication(db: AtomicDatabase, intentId: string, sender: TextSender, now: Date): Promise<DeliveryResult> {
+  const timestamp=now.toISOString();
+  const reviewCutoff=new Date(now.getTime()-MAX_REVIEW_AGE_MS).toISOString();
   const candidate = await db.prepare(`SELECT r.id,r.exam_update_id,r.reviewed_text,r.text_sha256,
     u.official_source_url AS source_url,s.official_domain,s.sections_json,s.last_verified_at FROM publication_journal j
     JOIN publication_reviews r ON r.id=j.review_id AND r.exam_update_id=j.exam_update_id
     JOIN exam_updates u ON u.id=j.exam_update_id JOIN source_profiles s ON s.id=u.source_id
     WHERE j.id=? AND j.state='pending' AND j.destination=? AND r.revoked_at IS NULL
+    AND julianday(r.reviewed_at)>=julianday(?) AND julianday(r.reviewed_at)<=julianday(?)
     AND u.verification_status='VERIFIED' AND u.content_hash=r.update_content_hash AND u.official_source_url=r.source_url
     AND u.approved_by=r.reviewer_id AND u.approved_at IS NOT NULL AND r.reviewed_at>=u.approved_at AND json_array_length(u.conflict_flags_json)=0
     AND s.enabled=1 AND s.verification_status='VERIFIED' AND s.official_domain IS NOT NULL AND s.last_verified_at IS NOT NULL
     AND EXISTS (SELECT 1 FROM approvals a WHERE a.resource_type='exam_update' AND a.resource_id=u.id
       AND a.approval_status='approved' AND a.approved_by=r.reviewer_id AND a.reviewed_at=u.approved_at)`)
-    .bind(intentId,PUBLIC_DESTINATION).first<ReviewCandidate>();
+    .bind(intentId,PUBLIC_DESTINATION,reviewCutoff,timestamp).first<ReviewCandidate>();
   if (!candidate || !matchesOfficialDomain(candidate.source_url,candidate.official_domain) ||
       !hasReviewedSection(candidate.sections_json,candidate.official_domain) ||
       await hashText(candidate.reviewed_text) !== candidate.text_sha256) return 'not_claimed';
-  const token=crypto.randomUUID(); const timestamp=now.toISOString(); const day=timestamp.slice(0,10);
+  const token=crypto.randomUUID(); const day=timestamp.slice(0,10);
   const claimed = await db.prepare(`UPDATE publication_journal SET state='sending',claim_token=?,claimed_at=?,claim_day=?,updated_at=?
     WHERE id=? AND state='pending' AND destination=?
     AND (SELECT count(*) FROM publication_journal WHERE destination=? AND claim_day=?) < ?
     AND EXISTS (SELECT 1 FROM publication_reviews r JOIN exam_updates u ON u.id=r.exam_update_id
       JOIN source_profiles s ON s.id=u.source_id
       WHERE r.id=publication_journal.review_id AND r.exam_update_id=publication_journal.exam_update_id
-      AND r.revoked_at IS NULL AND r.reviewed_text=? AND r.text_sha256=? AND u.official_source_url=?
+      AND r.revoked_at IS NULL AND julianday(r.reviewed_at)>=julianday(?) AND julianday(r.reviewed_at)<=julianday(?)
+      AND r.reviewed_text=? AND r.text_sha256=? AND u.official_source_url=?
       AND s.official_domain=? AND s.sections_json=? AND s.last_verified_at=? AND s.enabled=1 AND s.verification_status='VERIFIED'
       AND u.verification_status='VERIFIED' AND u.content_hash=r.update_content_hash AND u.official_source_url=r.source_url
       AND u.approved_by=r.reviewer_id AND u.approved_at IS NOT NULL AND r.reviewed_at>=u.approved_at AND json_array_length(u.conflict_flags_json)=0
       AND EXISTS(SELECT 1 FROM approvals a WHERE a.resource_type='exam_update' AND a.resource_id=u.id
         AND a.approval_status='approved' AND a.approved_by=r.reviewer_id AND a.reviewed_at=u.approved_at))`)
     .bind(token,timestamp,day,timestamp,intentId,PUBLIC_DESTINATION,PUBLIC_DESTINATION,day,DAILY_ATTEMPT_CAP,
-      candidate.reviewed_text,candidate.text_sha256,candidate.source_url,candidate.official_domain,candidate.sections_json,candidate.last_verified_at).run();
+      reviewCutoff,timestamp,candidate.reviewed_text,candidate.text_sha256,candidate.source_url,candidate.official_domain,candidate.sections_json,candidate.last_verified_at).run();
   if (claimed.meta.changes < 1) return 'not_claimed';
   let state: 'sent' | 'rejected' | 'unknown' = 'unknown';
   let messageId: string | null = null; let outcomeCode = 'AMBIGUOUS_SEND';

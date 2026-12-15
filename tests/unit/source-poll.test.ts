@@ -2,7 +2,7 @@ import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import type { AtomicDatabase } from '../../apps/cloudflare/src/outbox/create';
-import { pollReviewedSource } from '../../apps/cloudflare/src/collection/source_poll';
+import { pollReviewedSource, sectionFor } from '../../apps/cloudflare/src/collection/source_poll';
 import { consumeQueueJob, PermanentJobError } from '../../apps/cloudflare/src/queue/consumer';
 import { enqueueSourceIntelligenceJob } from '../../apps/cloudflare/src/outbox/source_jobs';
 import { dispatchOne } from '../../apps/cloudflare/src/outbox/dispatcher';
@@ -39,6 +39,17 @@ describe('source.poll local D1 and mock HTTP transport',()=>{
       VALUES('agency','Agency','central','agency.gov.in',?,'VERIFIED',?,1,?,?)`).bind(JSON.stringify({latest_notices:section}),time,time,time).run();
   });
   afterEach(async()=>{vi.unstubAllGlobals();if(mf)await mf.dispose();});
+  it('rejects loopback and numeric IP source configurations before any source request',async()=>{
+    for(const host of ['127.0.0.1','10.1.2.3','169.254.169.254','localhost']) {
+      const bad={...section,url:`https://${host}/notices`};
+      expect(sectionFor(JSON.stringify({latest_notices:bad}),'latest_notices',host)).toBeNull();
+    }
+    await db.prepare("UPDATE source_profiles SET official_domain=?,sections_json=? WHERE id='agency'")
+      .bind('127.0.0.1',JSON.stringify({latest_notices:{...section,url:'https://127.0.0.1/notices'}})).run();
+    let calls=0;
+    await expect(fixturePoll(db,JSON.stringify(valid),now,async()=>{calls++;return okay();})).rejects.toThrow();
+    expect(calls).toBe(0);expect(await count('exam_updates')).toBe(0);
+  });
   it('schedules reviewed sections once per hour and does not dispatch unrelated jobs',async()=>{
     await createJobWithOutbox(db,{jobType:'foundation.noop',payload:{},idempotencyKey:'unrelated'},now);
     const messages:QueueMessage[]=[];const queue={async send(m:QueueMessage){messages.push(m);}};

@@ -10,7 +10,7 @@ import worker from '../../apps/cloudflare/src/index';
 import { handleSafetyProbe } from '../../apps/cloudflare/src/monitoring/safety_probe';
 import { createReviewedTextTransport } from '../../apps/cloudflare/src/telegram/reviewed_text_transport';
 import type { AtomicDatabase } from '../../apps/cloudflare/src/outbox/create';
-import { enqueueReviewedPublication, deliverReviewedPublication, markOneStalePublicationUnknown } from '../../apps/cloudflare/src/telegram/durable_journal';
+import { enqueueReviewedPublication, deliverReviewedPublication, markOneStalePublicationUnknown, matchesOfficialDomain } from '../../apps/cloudflare/src/telegram/durable_journal';
 
 let mf: Miniflare;
 let db: AtomicDatabase;
@@ -358,6 +358,20 @@ describe('durable publication journal (local D1 and mock transport only)',()=>{
     expect(await deliverReviewedPublication(db,id3,sender,clock)).toBe('not_claimed');
     await seed(4);const id4=await intent('review-4');await db.prepare("UPDATE source_profiles SET enabled=0 WHERE id='agency'").run();
     expect(await deliverReviewedPublication(db,id4,sender,clock)).toBe('not_claimed');
+  });
+  it('does not send on expired or future-dated reviews and preserves the pending record',async()=>{
+    await seed();const id=await intent();let calls=0;
+    const never={async sendText(){calls++;return {kind:'sent' as const,messageId:71};}};
+    expect(await deliverReviewedPublication(db,id,never,new Date(clock.getTime()+24*60*60*1000+1000))).toBe('not_claimed');
+    expect(await deliverReviewedPublication(db,id,never,new Date(clock.getTime()-1000))).toBe('not_claimed');
+    expect(calls).toBe(0);expect((await row(id))?.state).toBe('pending');
+    expect(await deliverReviewedPublication(db,id,never,new Date(clock.getTime()+24*60*60*1000))).toBe('sent');
+    expect(calls).toBe(1);
+  });
+  it('does not treat loopback or literal IP addresses as reviewed official domains',()=>{
+    for(const host of ['127.0.0.1','10.0.0.1','169.254.169.254','localhost'])
+      expect(matchesOfficialDomain(`https://${host}/notice`,host)).toBe(false);
+    expect(matchesOfficialDomain('https://agency.gov.in/notice','agency.gov.in')).toBe(true);
   });
   it('rejects a deceptive official domain and a shared unauthenticated identity',async()=>{
     await seed(1,'https://agency.gov.in.attacker.invalid/notice');const id=await intent();

@@ -146,15 +146,15 @@ describe('Agents 7, 8 & 9: Telegram templates, permission checks, delivery guard
     const original = await enqueueSourceIntelligenceJob(db, {
       jobType: 'update.publish_dryrun', payload: { sourceId: 'ssc' }, idempotencyKey: 'replay-test',
     }, new Date('2026-01-01T00:00:00Z'));
-    const jobsBefore = await db.prepare('SELECT * FROM jobs ORDER BY id').all();
-    const outboxBefore = await db.prepare('SELECT * FROM outbox_events ORDER BY id').all();
+    const jobsBefore = (await db.prepare('SELECT * FROM jobs ORDER BY id').all()).results;
+    const outboxBefore = (await db.prepare('SELECT * FROM outbox_events ORDER BY id').all()).results;
     const replay = await worker.fetch(new Request(`https://example.test/api/admin/jobs/${original.job.id}/replay`, {
       method: 'POST', headers: { Authorization: 'Bearer secret-admin-token-123' },
     }), { DB: db, ADMIN_API_TOKEN: 'secret-admin-token-123' });
     expect(replay.status).toBe(503);
     expect(await replay.json()).toEqual({ error: 'SAFE_REPLAY_NOT_IMPLEMENTED' });
-    expect(await db.prepare('SELECT * FROM jobs ORDER BY id').all()).toEqual(jobsBefore);
-    expect(await db.prepare('SELECT * FROM outbox_events ORDER BY id').all()).toEqual(outboxBefore);
+    expect((await db.prepare('SELECT * FROM jobs ORDER BY id').all()).results).toEqual(jobsBefore);
+    expect((await db.prepare('SELECT * FROM outbox_events ORDER BY id').all()).results).toEqual(outboxBefore);
   });
 
   it('bounds Telegram message length <= 4096 and records ambiguous_unknown on timeout and retryable_failed on 429', async () => {

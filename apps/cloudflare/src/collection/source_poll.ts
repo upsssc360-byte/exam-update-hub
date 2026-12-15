@@ -5,6 +5,7 @@
 import type { AtomicDatabase } from '../outbox/create';
 import { PermanentJobError, type ProcessingLease } from '../queue/consumer';
 import { fetchSourcePage, type Fetcher } from './source_http';
+import { isOfficialDomainUrl } from '../sources/registry';
 export type { Fetcher } from './source_http';
 
 const MAX_ITEMS = 20;
@@ -16,7 +17,7 @@ function trustedUrl(value:string, domain:string):boolean {
   try {
     const url=new URL(value);const host=url.hostname.toLowerCase().replace(/\.$/,'');
     const base=domain.toLowerCase().replace(/\.$/,'');
-    return url.protocol==='https:' && !url.username && !url.password && !url.port && !url.search && !url.hash &&
+    return isOfficialDomainUrl(value,domain) && url.protocol==='https:' && !url.username && !url.password && !url.port && !url.search && !url.hash &&
       /^[a-z0-9.-]+$/.test(base) && base.includes('.') && (host===base || host.endsWith('.'+base));
   } catch { return false; }
 }
