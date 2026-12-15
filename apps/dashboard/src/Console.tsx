@@ -10,7 +10,6 @@ import {
   FileCheck2,
   Lock,
   PauseCircle,
-  PlayCircle,
   RefreshCw,
   Send,
   Settings,
@@ -588,7 +587,7 @@ export function OperationsConsole() {
                           <td>{s.enabled === 1 ? 'Active' : 'Disabled'}</td>
                           <td className="row-actions">
                             <button type="button" onClick={() => triggerAction(`/api/admin/sources/${s.id}/pause`)} title="Pause"><PauseCircle size={14} /></button>
-                            <button type="button" onClick={() => triggerAction(`/api/admin/sources/${s.id}/resume`)} title="Resume"><PlayCircle size={14} /></button>
+                            <span title="Controlled egress and source rights are not verified">Resume held</span>
                           </td>
                         </tr>
                       ))}

@@ -83,7 +83,7 @@ describe('durable publication journal (local D1 and mock transport only)',()=>{
   beforeEach(async()=>{
     mf=new Miniflare(convertV4MiniflareOptions({modules:true,script:'export default {fetch(){return new Response("local")}}',d1Databases:['DB']}));
     db=await mf.getD1Database('DB') as unknown as AtomicDatabase;
-    for (const file of ['0001_initial_schema.sql','0002_job_indexes.sql','0003_approval_system.sql','0004_transactional_outbox.sql','0005_source_intelligence.sql','0008_publication_journal.sql','0009_publication_observations.sql','0011_publication_cancellations.sql','0012_publication_resolutions.sql','0014_publication_rereviews.sql','0015_publication_successors.sql'])
+    for (const file of ['0001_initial_schema.sql','0002_job_indexes.sql','0003_approval_system.sql','0004_transactional_outbox.sql','0005_source_intelligence.sql','0008_publication_journal.sql','0009_publication_observations.sql','0011_publication_cancellations.sql','0012_publication_resolutions.sql','0014_publication_rereviews.sql','0015_publication_successors.sql','0016_source_lifecycle_and_audit.sql'])
       for (const statement of statements(readFileSync(`apps/cloudflare/migrations/${file}`,'utf8'))) await db.prepare(statement).run();
     await db.prepare(`INSERT INTO source_profiles(id,organization,jurisdiction,official_domain,verification_status,enabled,sections_json,last_verified_at,created_at,updated_at)
       VALUES('agency','Agency','central','agency.gov.in','VERIFIED',1,?,?,?,?)`).bind(
@@ -404,7 +404,7 @@ describe('publication cancellation (local D1 only)',()=>{
   beforeEach(async()=>{
     mf=new Miniflare(convertV4MiniflareOptions({modules:true,script:'export default {fetch(){return new Response("local")}}',d1Databases:['DB']}));
     db=await mf.getD1Database('DB') as unknown as AtomicDatabase;
-    for(const file of ['0001_initial_schema.sql','0002_job_indexes.sql','0003_approval_system.sql','0004_transactional_outbox.sql','0005_source_intelligence.sql','0008_publication_journal.sql','0009_publication_observations.sql','0011_publication_cancellations.sql','0012_publication_resolutions.sql','0014_publication_rereviews.sql','0015_publication_successors.sql'])
+    for(const file of ['0001_initial_schema.sql','0002_job_indexes.sql','0003_approval_system.sql','0004_transactional_outbox.sql','0005_source_intelligence.sql','0008_publication_journal.sql','0009_publication_observations.sql','0011_publication_cancellations.sql','0012_publication_resolutions.sql','0014_publication_rereviews.sql','0015_publication_successors.sql','0016_source_lifecycle_and_audit.sql'])
       for(const sql of statements(readFileSync(`apps/cloudflare/migrations/${file}`,'utf8')))await db.prepare(sql).run();
     await db.prepare(`INSERT INTO source_profiles(id,organization,jurisdiction,official_domain,verification_status,enabled,sections_json,last_verified_at,created_at,updated_at)
       VALUES('agency','Agency','central','agency.gov.in','VERIFIED',1,?,?,?,?)`).bind(JSON.stringify({notices:{status:'VERIFIED',url:'https://agency.gov.in/notice',evidence:'fixture'}}),time,time,time).run();
@@ -617,6 +617,29 @@ describe('publication cancellation (local D1 only)',()=>{
     expect((await handleAdminRequest(post({Origin:'https://staging.test'}),env,clock)).status).toBe(503);
     expect((await handleAdminRequest(post({Origin:'https://evil.invalid'}),{...env,REVIEW_APPROVAL_ENABLED:'true'},clock)).status).toBe(403);
     expect((await handleAdminRequest(post({Origin:'https://staging.test'}),{...env,REVIEW_APPROVAL_ENABLED:'true'},clock)).status).toBe(401);
+  });
+  it('cannot resume a source via admin API despite verified status or deployment flags',async()=>{
+    await db.prepare("UPDATE source_profiles SET enabled=0 WHERE id='agency'").run();
+    const response=await handleAdminRequest(new Request('https://staging.test/api/admin/sources/agency/resume',{method:'POST',headers:{Authorization:'Bearer fixture-admin-token'}}),
+      {DB:db,ADMIN_API_TOKEN:'fixture-admin-token',SOURCE_POLL_DEPLOYMENT_VERIFIED:'true',SOURCE_POLL_CONSUMER_ENABLED:'true'},clock);
+    expect(response.status).toBe(503);expect(await response.json()).toEqual({error:'SOURCE_COLLECTION_HARD_HOLD'});
+    expect(await db.prepare("SELECT enabled FROM source_profiles WHERE id='agency'").first()).toEqual({enabled:0});
+  });
+  it('invalidates pending approval before publication when a source version changes',async()=>{
+    await seed();const id=await intent();
+    await db.prepare(`INSERT INTO source_version_events(id,source_id,update_id,event_type,previous_hash,observed_hash,evidence_ref,actor_id,observed_at) VALUES('event-1','agency','update-1','modified',?,?, 'CASE-1111','cf-access:reviewer',?)`).bind('a'.repeat(64),'b'.repeat(64),time).run();
+    let calls=0;expect(await deliverReviewedPublication(db,id,{async sendText(){calls++;return {kind:'sent' as const,messageId:22};}},clock)).toBe('not_claimed');
+    expect(calls).toBe(0);expect((await row(id))?.state).toBe('pending');
+    expect(await db.prepare("SELECT verification_status FROM exam_updates WHERE id='update-1'").first()).toEqual({verification_status:'DEGRADED'});
+  });
+  it('serializes withdrawal against a claim; never treats a later withdrawal as proof a send stopped',async()=>{
+    await seed();const id=await intent();let calls=0;
+    const [_,result]=await Promise.all([
+      db.prepare(`INSERT INTO source_version_events(id,source_id,update_id,event_type,evidence_ref,actor_id,observed_at) VALUES('event-2','agency','update-1','withdrawn','CASE-2222','cf-access:reviewer',?)`).bind(time).run(),
+      deliverReviewedPublication(db,id,{async sendText(){calls++;return {kind:'sent' as const,messageId:22};}},clock),
+    ]);
+    expect((result==='not_claimed' && calls===0)||(result==='sent' && calls===1)).toBe(true);
+    expect(await deliverReviewedPublication(db,id,sender,clock)).toBe('not_claimed');
   });
   it('shares the twenty-attempt daily cap atomically between original and successor claims',async()=>{
     await seed(1);const parentId=await intent();const auth={assertion:'fixture',verifyReviewer:async()=>({actorId:'cf-access:reviewer-2'})};

@@ -191,11 +191,8 @@ export async function handleAdminRequest(
     } else if (action === 'degrade') {
       await db.prepare("UPDATE source_profiles SET enabled = 0, verification_status = 'DEGRADED', degraded_reason = 'MANUAL_ADMIN_DEGRADE', updated_at = ? WHERE id = ?").bind(timeIso, sourceId).run();
     } else {
-      const row = await db.prepare('SELECT verification_status FROM source_profiles WHERE id = ?').bind(sourceId).first<{ verification_status: string }>();
-      if (!row || (row.verification_status !== 'VERIFIED' && row.verification_status !== 'PARTIAL')) {
-        return Response.json({ error: 'SOURCE_REQUIRES_VERIFICATION_BEFORE_RESUME' }, { status: 400 });
-      }
-      await db.prepare('UPDATE source_profiles SET enabled = 1, degraded_reason = NULL, updated_at = ? WHERE id = ?').bind(timeIso, sourceId).run();
+      // Do not allow an allowlist/status flag to bypass the egress and rights hold.
+      return Response.json({error:'SOURCE_COLLECTION_HARD_HOLD'}, {status:503});
     }
     await writeSanitizedAuditLog(db, {
       actorType: 'admin', actorId, action: `source_${action}`, resourceType: 'source', resourceId: sourceId, result: 'success', now,
