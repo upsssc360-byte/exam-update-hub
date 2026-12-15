@@ -75,7 +75,8 @@ describe('source.poll local D1 and mock HTTP transport',()=>{
     expect(await count('deliveries')).toBe(0);
   });
   it('links scheduled discovery, authenticated-review fixture and journal delivery without duplicate sends',async()=>{
-    for(const sql of statements(readFileSync('apps/cloudflare/migrations/0008_publication_journal.sql','utf8')))await db.prepare(sql).run();
+    for(const file of ['0008_publication_journal.sql','0011_publication_cancellations.sql'])
+      for(const sql of statements(readFileSync(`apps/cloudflare/migrations/${file}`,'utf8')))await db.prepare(sql).run();
     const messages:QueueMessage[]=[];const queue={async send(m:QueueMessage){messages.push(m);}};
     expect((await handleScheduledTick({db,queue,now,reviewedSourcePollingEnabled:true,consumerEnabled:true,deploymentVerified:true})).executed).toBe(true);
     vi.stubGlobal('fetch',async()=>okay());let acks=0;

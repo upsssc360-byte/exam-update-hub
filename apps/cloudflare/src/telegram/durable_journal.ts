@@ -81,6 +81,7 @@ export async function deliverReviewedPublication(db: AtomicDatabase, intentId: s
     JOIN publication_reviews r ON r.id=j.review_id AND r.exam_update_id=j.exam_update_id
     JOIN exam_updates u ON u.id=j.exam_update_id JOIN source_profiles s ON s.id=u.source_id
     WHERE j.id=? AND j.state='pending' AND j.destination=? AND r.revoked_at IS NULL
+    AND NOT EXISTS(SELECT 1 FROM publication_cancellations c WHERE c.publication_id=j.id)
     AND julianday(r.reviewed_at)>=julianday(?) AND julianday(r.reviewed_at)<=julianday(?)
     AND u.verification_status='VERIFIED' AND u.content_hash=r.update_content_hash AND u.official_source_url=r.source_url
     AND u.approved_by=r.reviewer_id AND u.approved_at IS NOT NULL AND r.reviewed_at>=u.approved_at AND json_array_length(u.conflict_flags_json)=0
@@ -94,6 +95,7 @@ export async function deliverReviewedPublication(db: AtomicDatabase, intentId: s
   const token=crypto.randomUUID(); const day=timestamp.slice(0,10);
   const claimed = await db.prepare(`UPDATE publication_journal SET state='sending',claim_token=?,claimed_at=?,claim_day=?,updated_at=?
     WHERE id=? AND state='pending' AND destination=?
+    AND NOT EXISTS(SELECT 1 FROM publication_cancellations c WHERE c.publication_id=publication_journal.id)
     AND (SELECT count(*) FROM publication_journal WHERE destination=? AND claim_day=?) < ?
     AND EXISTS (SELECT 1 FROM publication_reviews r JOIN exam_updates u ON u.id=r.exam_update_id
       JOIN source_profiles s ON s.id=u.source_id

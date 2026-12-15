@@ -34,7 +34,7 @@ export async function inspectPublicationHealth(db:AtomicDatabase,now:Date):Promi
   const pendingCutoff=new Date(now.getTime()-300_000).toISOString();
   const sendingCutoff=new Date(now.getTime()-120_000).toISOString();
   const row=await db.prepare(`SELECT
-    EXISTS(SELECT 1 FROM publication_journal WHERE state='pending' AND created_at<=? LIMIT 1) AS aged_pending,
+    EXISTS(SELECT 1 FROM publication_journal WHERE state='pending' AND created_at<=? AND NOT EXISTS(SELECT 1 FROM publication_cancellations c WHERE c.publication_id=publication_journal.id) LIMIT 1) AS aged_pending,
     EXISTS(SELECT 1 FROM publication_journal WHERE state='sending' AND claimed_at<=? LIMIT 1) AS stale_sending,
     EXISTS(SELECT 1 FROM publication_journal WHERE state='unknown' LIMIT 1) AS unknown,
     EXISTS(SELECT 1 FROM publication_journal WHERE state='rejected' LIMIT 1) AS rejected`)
@@ -54,4 +54,17 @@ export async function reconcilePublications(input:{db?:AtomicDatabase;now:Date;e
     markedUnknown++;
   }
   return {executed:true,markedUnknown,health:await inspectPublicationHealth(input.db,input.now)};
+}
+
+/** Irreversibly stop a pending intent. Never reopens an update or resolves a send. */
+export async function cancelPendingPublication(input:{db:AtomicDatabase;publicationId:string;reason:string;assertion:string;verifyReviewer:ReviewerVerifier;now:Date}):
+  Promise<'cancelled'|'not_pending_or_already_cancelled'|'unauthorized'|'invalid'> {
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(input.publicationId) ||
+      !['expired_review','incorrect_content','source_changed','other_safety_hold'].includes(input.reason)) return 'invalid';
+  const identity=await input.verifyReviewer(input.assertion,input.now);
+  if(!identity || !/^cf-access:[A-Za-z0-9:_-]{1,110}$/.test(identity.actorId))return 'unauthorized';
+  const result=await input.db.prepare(`INSERT INTO publication_cancellations(publication_id,actor_id,reason,cancelled_at)
+    SELECT id,?,?,? FROM publication_journal WHERE id=? AND state='pending' ON CONFLICT DO NOTHING`)
+    .bind(identity.actorId,input.reason,input.now.toISOString(),input.publicationId).run();
+  return result.meta.changes>0?'cancelled':'not_pending_or_already_cancelled';
 }

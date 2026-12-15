@@ -5,7 +5,7 @@ import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { makeReviewerVerifier } from '../../apps/cloudflare/src/security/reviewer_identity';
 import { handleAdminRequest, resetAdminRateLimitForTests } from '../../apps/cloudflare/src/admin/api';
 import { approveReviewedText } from '../../apps/cloudflare/src/security/reviewer_approval';
-import { inspectPublicationHealth, reconcilePublications, recordObservedMessage } from '../../apps/cloudflare/src/telegram/reconciliation';
+import { inspectPublicationHealth, reconcilePublications, recordObservedMessage, cancelPendingPublication } from '../../apps/cloudflare/src/telegram/reconciliation';
 import worker from '../../apps/cloudflare/src/index';
 import { handleSafetyProbe } from '../../apps/cloudflare/src/monitoring/safety_probe';
 import { createReviewedTextTransport } from '../../apps/cloudflare/src/telegram/reviewed_text_transport';
@@ -79,7 +79,7 @@ describe('durable publication journal (local D1 and mock transport only)',()=>{
   beforeEach(async()=>{
     mf=new Miniflare(convertV4MiniflareOptions({modules:true,script:'export default {fetch(){return new Response("local")}}',d1Databases:['DB']}));
     db=await mf.getD1Database('DB') as unknown as AtomicDatabase;
-    for (const file of ['0001_initial_schema.sql','0002_job_indexes.sql','0003_approval_system.sql','0004_transactional_outbox.sql','0005_source_intelligence.sql','0008_publication_journal.sql','0009_publication_observations.sql'])
+    for (const file of ['0001_initial_schema.sql','0002_job_indexes.sql','0003_approval_system.sql','0004_transactional_outbox.sql','0005_source_intelligence.sql','0008_publication_journal.sql','0009_publication_observations.sql','0011_publication_cancellations.sql'])
       for (const statement of statements(readFileSync(`apps/cloudflare/migrations/${file}`,'utf8'))) await db.prepare(statement).run();
     await db.prepare(`INSERT INTO source_profiles(id,organization,jurisdiction,official_domain,verification_status,enabled,sections_json,last_verified_at,created_at,updated_at)
       VALUES('agency','Agency','central','agency.gov.in','VERIFIED',1,?,?,?,?)`).bind(
@@ -392,5 +392,53 @@ describe('durable publication journal (local D1 and mock transport only)',()=>{
   it('enforces a conservative global cap of 20 attempts per UTC day',async()=>{
     for(let n=1;n<=21;n++){await seed(n);const id=await intent(`review-${n}`);
       expect(await deliverReviewedPublication(db,id,sender,clock)).toBe(n<=20?'sent':'not_claimed');}
+  });
+});
+
+describe('publication cancellation (local D1 only)',()=>{
+  // Reuse the same isolated D1 setup and fixtures as journal tests below.
+  beforeEach(async()=>{
+    mf=new Miniflare(convertV4MiniflareOptions({modules:true,script:'export default {fetch(){return new Response("local")}}',d1Databases:['DB']}));
+    db=await mf.getD1Database('DB') as unknown as AtomicDatabase;
+    for(const file of ['0001_initial_schema.sql','0002_job_indexes.sql','0003_approval_system.sql','0004_transactional_outbox.sql','0005_source_intelligence.sql','0008_publication_journal.sql','0009_publication_observations.sql','0011_publication_cancellations.sql'])
+      for(const sql of statements(readFileSync(`apps/cloudflare/migrations/${file}`,'utf8')))await db.prepare(sql).run();
+    await db.prepare(`INSERT INTO source_profiles(id,organization,jurisdiction,official_domain,verification_status,enabled,sections_json,last_verified_at,created_at,updated_at)
+      VALUES('agency','Agency','central','agency.gov.in','VERIFIED',1,?,?,?,?)`).bind(JSON.stringify({notices:{status:'VERIFIED',url:'https://agency.gov.in/notice',evidence:'fixture'}}),time,time,time).run();
+  });
+  afterEach(async()=>{if(mf)await mf.dispose();});
+  it('requires a signed individual and preserves an irreversible stop with an audit',async()=>{
+    await seed();const id=await intent();const auth=await verifiedToken();
+    const input={db,publicationId:id,reason:'expired_review',...auth,now:clock};
+    expect(await cancelPendingPublication({...input,assertion:'invalid'})).toBe('unauthorized');
+    expect(await cancelPendingPublication({...input,reason:'arbitrary text'})).toBe('invalid');
+    expect(await cancelPendingPublication(input)).toBe('cancelled');
+    expect(await cancelPendingPublication(input)).toBe('not_pending_or_already_cancelled');
+    expect(await deliverReviewedPublication(db,id,sender,clock)).toBe('not_claimed');
+    expect((await inspectPublicationHealth(db,new Date(clock.getTime()+600000))).agedPending).toBe(false);
+    expect((await row(id))?.state).toBe('pending');
+    const a=await db.prepare("SELECT actor_id,metadata_json FROM audit_logs WHERE action='publication_cancelled'").first<{actor_id:string;metadata_json:string}>();
+    expect(a?.actor_id).toBe('cf-access:human-1');expect(JSON.parse(a!.metadata_json).reason).toBe('expired_review');
+    await expect(db.prepare('DELETE FROM publication_cancellations WHERE publication_id=?').bind(id).run()).rejects.toThrow();
+    await expect(db.prepare("UPDATE publication_journal SET state='sending',claim_token='x',claimed_at=?,claim_day='2026-12-01',updated_at=? WHERE id=?").bind(time,time,id).run()).rejects.toThrow();
+  });
+  it('gates the cancellation route on admin, opt-in, origin and individual identity',async()=>{
+    resetAdminRateLimitForTests();await seed();const id=await intent();
+    const base={DB:db,ADMIN_API_TOKEN:'fixture-admin-token'};
+    const url=`https://staging.test/api/admin/publications/${id}/cancel`;
+    const req=(headers:Record<string,string>)=>new Request(url,{method:'POST',headers:{'content-type':'application/json',...headers},body:JSON.stringify({reason:'expired_review'})});
+    expect((await handleAdminRequest(req({}),base,clock)).status).toBe(401);
+    const auth={Authorization:'Bearer fixture-admin-token',Origin:'https://staging.test'};
+    expect((await handleAdminRequest(req(auth),base,clock)).status).toBe(503);
+    expect((await handleAdminRequest(req({...auth,Origin:'https://evil.test'}),{...base,REVIEW_APPROVAL_ENABLED:'true'},clock)).status).toBe(403);
+    expect((await handleAdminRequest(req(auth),{...base,REVIEW_APPROVAL_ENABLED:'true'},clock)).status).toBe(401);
+    expect((await row(id))?.state).toBe('pending');
+  });
+  it('serializes cancellation against claim; never cancels a sent or ambiguous attempt',async()=>{
+    await seed();const id=await intent();const auth=await verifiedToken();let calls=0;
+    const slowSender={async sendText(){calls++;return {kind:'unknown' as const};}};
+    const [cancel,delivery]=await Promise.all([cancelPendingPublication({db,publicationId:id,reason:'incorrect_content',...auth,now:clock}),deliverReviewedPublication(db,id,slowSender,clock)]);
+    expect((cancel==='cancelled' && delivery==='not_claimed' && calls===0) ||
+      (cancel==='not_pending_or_already_cancelled' && delivery==='unknown' && calls===1)).toBe(true);
+    if(delivery==='unknown')expect(await cancelPendingPublication({db,publicationId:id,reason:'incorrect_content',...auth,now:clock})).toBe('not_pending_or_already_cancelled');
   });
 });

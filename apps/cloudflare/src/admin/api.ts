@@ -4,7 +4,7 @@
  * bounded rate limiting, and sanitized audit logging. Zero secrets ever returned.
  */
 
-import { handleReviewApproval, handlePublicationObservation } from '../security/review_api';
+import { handleReviewApproval, handlePublicationObservation, handlePublicationCancellation } from '../security/review_api';
 import { inspectPublicationHealth } from '../telegram/reconciliation';
 import { getOrchestratorState, retryAgentExecution, runMasterOrchestrationCycle, setOrchestratorLifecycle } from '../agents/master_orchestrator';
 import { ensureAll14AgentsRegistered, listRegisteredAgents, type AgentId } from '../agents/registry';
@@ -207,7 +207,7 @@ export async function handleAdminRequest(
     if (env.REVIEW_APPROVAL_ENABLED !== 'true') return Response.json({error:'REVIEW_NOT_ENABLED'},{status:503});
     try {
       const publications = await listQuery(db, `SELECT j.id,j.state,j.outcome_code,j.external_message_id,j.updated_at,
-        u.title,r.reviewed_text,r.source_url FROM publication_journal j JOIN publication_reviews r ON r.id=j.review_id
+        u.title,r.reviewed_text,r.source_url, c.reason AS cancellation_reason,c.actor_id AS cancelled_by,c.cancelled_at FROM publication_journal j LEFT JOIN publication_cancellations c ON c.publication_id=j.id JOIN publication_reviews r ON r.id=j.review_id
         JOIN exam_updates u ON u.id=j.exam_update_id ORDER BY CASE j.state WHEN 'unknown' THEN 0 WHEN 'sending' THEN 1 WHEN 'rejected' THEN 2 WHEN 'pending' THEN 3 ELSE 4 END,j.updated_at DESC,j.id LIMIT 101`);
       const observations = await listQuery(db, `SELECT o.publication_id,o.external_message_id,o.observer_id,o.observed_at
         FROM publication_observations o WHERE o.publication_id IN
@@ -217,6 +217,9 @@ export async function handleAdminRequest(
         observations:observations.slice(0,200),observationsTruncated:observations.length>200,health},{headers:{'cache-control':'no-store'}});
     } catch { return Response.json({error:'JOURNAL_UNAVAILABLE_OR_MIGRATION_MISSING'},{status:503}); }
   }
+  const cancellation=path.match(/^\/api\/admin\/publications\/([A-Za-z0-9_-]+)\/cancel$/);
+  if(request.method==='POST' && cancellation) return handlePublicationCancellation(request,db,env,cancellation[1],now);
+
   const observation=path.match(/^\/api\/admin\/publications\/([A-Za-z0-9_-]+)\/observe$/);
   if (request.method === 'POST' && observation) return handlePublicationObservation(request,db,env,observation[1],now);
 

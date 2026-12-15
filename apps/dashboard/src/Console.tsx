@@ -129,6 +129,7 @@ interface DeliveryItem {
 interface JournalItem {
   id: string; state: string; outcome_code: string | null; external_message_id: string | null;
   updated_at: string; title: string; reviewed_text: string; source_url: string;
+  cancellation_reason: string | null; cancelled_by: string | null; cancelled_at: string | null;
 }
 interface JournalHealth { agedPending: boolean; staleSending: boolean; unknown: boolean; rejected: boolean }
 interface JournalObservation { publication_id: string; external_message_id: string; observer_id: string; observed_at: string }
@@ -314,6 +315,16 @@ export function OperationsConsole() {
       setJournal(response.publications ?? []); setObservations(response.observations ?? []); setJournalTruncated(response.truncated === true);
       setObservationsTruncated(response.observationsTruncated === true); setJournalHealth(response.health ?? null); setJournalLoaded(true);
     } catch (err) { setJournal([]); setObservations([]); setJournalLoaded(false); setJournalTruncated(false); setObservationsTruncated(false); setJournalHealth(null); setErrorMsg(err instanceof Error ? err.message : 'Journal unavailable'); }
+    finally { setLoading(false); }
+  }
+  async function cancelPending(item: JournalItem) {
+    if (mode !== 'connected' || item.state !== 'pending' || item.cancellation_reason) return;
+    const reason=window.prompt('Choose one exact reason: expired_review, incorrect_content, source_changed, other_safety_hold');
+    if (!reason || !['expired_review','incorrect_content','source_changed','other_safety_hold'].includes(reason)) { if(reason) setErrorMsg('Invalid cancellation reason.'); return; }
+    if (!window.confirm('Permanently cancel this pending intent? It cannot be reactivated or re-reviewed here. No message will be sent.')) return;
+    setLoading(true); setErrorMsg(null);
+    try { await apiFetch(`/api/admin/publications/${item.id}/cancel`, 'POST', {reason}); await loadJournal(); }
+    catch (err) { setErrorMsg(err instanceof Error ? err.message : 'Cancellation rejected'); }
     finally { setLoading(false); }
   }
   async function observeMessage(item: JournalItem) {
@@ -560,6 +571,8 @@ export function OperationsConsole() {
                   {!journalLoaded ? <p>Journal has not been loaded.</p> : journal.length === 0 ? <p>No journal entries found.</p> : journal.map(item => (
                     <article key={item.id} className="metric-card" style={{marginTop:'12px'}}>
                       <b>{item.title}</b><span>State: {item.state} · Outcome: {item.outcome_code ?? 'pending'} · {item.updated_at}</span>
+                      {item.cancellation_reason && <span role="status">Permanently cancelled: {item.cancellation_reason} · {item.cancelled_by} · {item.cancelled_at}. No reactivation or resend.</span>}
+                      {item.state === 'pending' && !item.cancellation_reason && <button type="button" className="nav-console-btn" disabled={mode !== 'connected' || loading} onClick={()=>cancelPending(item)}>Permanently cancel pending intent</button>}
                       <span>Reviewed text:</span><pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{item.reviewed_text}</pre>
                       <a href={item.source_url} target="_blank" rel="noreferrer">Open official source</a>
                       {observations.filter(o=>o.publication_id===item.id).map(o=><span key={`${o.external_message_id}-${o.observer_id}`}>Human observation: message {o.external_message_id} · {o.observer_id} · {o.observed_at}</span>)}
