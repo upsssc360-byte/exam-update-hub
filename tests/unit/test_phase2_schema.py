@@ -35,7 +35,8 @@ class SchemaTests(unittest.TestCase):
                                   'agent_registry', 'agent_executions', 'orchestrator_state',
                                   'monitoring_notifications', 'publication_reviews', 'publication_journal', 'publication_observations',
                                   'newspaper_page_reservations', 'publication_cancellations',
-                                  'publication_resolution_proposals', 'publication_resolution_confirmations'})
+                                  'publication_resolution_proposals', 'publication_resolution_confirmations',
+                                  'safety_alert_attempts'})
         self.assertEqual(self.db.execute('PRAGMA foreign_keys').fetchone()[0], 1)
         self.assertEqual(self.db.execute('PRAGMA foreign_key_check').fetchall(), [])
 

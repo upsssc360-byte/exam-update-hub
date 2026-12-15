@@ -33,6 +33,9 @@ export interface WorkerRuntimeEnv extends Record<string, unknown> {
   REVIEW_ACCESS_ISSUER?: string;
   REVIEW_ACCESS_AUDIENCE?: string;
   REVIEW_ACCESS_SUBJECTS?: string;
+  SAFETY_ALERTS_ENABLED?: string;
+  SAFETY_ALERTS_DEPLOYMENT_VERIFIED?: string;
+  SAFETY_ALERT_WEBHOOK_URL?: string;
   SAFETY_PROBE_ENABLED?: string;
   SAFETY_PROBE_PERIMETER_VERIFIED?: string;
   SAFETY_PROBE_TOKEN?: string;

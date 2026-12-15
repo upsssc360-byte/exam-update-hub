@@ -10,6 +10,7 @@ import { consumeQueueJob } from './queue/consumer';
 import { validateQueueMessage } from './queue/message';
 import { pollReviewedSource } from './collection/source_poll';
 import { reconcilePublications } from './telegram/reconciliation';
+import { emitSafetyAlert } from './monitoring/alert_adapter';
 import { handleSafetyProbe } from './monitoring/safety_probe';
 
 export default {
@@ -79,7 +80,16 @@ export default {
         throw new Error('PUBLICATION_RECONCILIATION_REQUIRED');
       if(!source.value.executed)console.warn(source.value.reason);
     });
-    if (ctx) ctx.waitUntil(observable);
-    else await observable;
+    const notify=async(event:'scheduled_tick_failed'|'scheduled_tick_heartbeat')=>{
+      const outcome=await emitSafetyAlert({db:env.DB,enabled:env.SAFETY_ALERTS_ENABLED==='true',
+        deploymentVerified:env.SAFETY_ALERTS_DEPLOYMENT_VERIFIED==='true',webhook:env.SAFETY_ALERT_WEBHOOK_URL??'',event,now:new Date()});
+      if(outcome==='not_configured' || outcome==='unknown')throw new Error('SAFETY_ALERT_UNCONFIRMED');
+    };
+    const monitored=observable.then(async()=>{await notify('scheduled_tick_heartbeat');},async(error:unknown)=>{
+      try {await notify('scheduled_tick_failed');}catch{/* preserve the existing scheduled failure */}
+      throw error;
+    });
+    if (ctx) ctx.waitUntil(monitored);
+    else await monitored;
   },
 };
