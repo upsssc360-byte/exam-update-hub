@@ -7,7 +7,7 @@ This is a plan for independent review and isolated staging, **not authorization 
 - Assign an incident owner and an independently authenticated reviewer. Restrict production credentials, monitoring destination and incident records to authorized operators; do not place tokens, private user data, full Telegram URLs, or unsanitized job payloads in logs or tickets.
 - Verify the target account, Worker, D1 database, Queue, native DLQ, bot, destination, Access application and monitoring principal are isolated staging resources. Compare stable identifiers, test intended access and denial of unrelated resources, and record evidence without secrets. An environment variable or `*_DEPLOYMENT_VERIFIED` flag is an operator assertion, not evidence.
 - Review all migrations and take and test a restore of an isolated backup. Journal and audit entries are append-only. Do not assume a migration or external send can be undone by redeploying old code. Agree rollback triggers, cost limits, test time window and a human owner before any mutation.
-- Leave public delivery, unreviewed sources and paid providers off. The existing journal sender is not wired to a runtime trigger. Neither this runbook nor a passing probe makes it ready.
+- Leave public delivery, unreviewed sources and paid providers off. A default-off manual public-send endpoint exists; keep it disabled and do not invoke it. Neither this runbook nor a passing probe makes it ready.
 
 ## Optional point-in-time monitoring probe
 
@@ -38,3 +38,9 @@ Record pass/fail and observed revision, environment identifiers, time, test owne
 ### Irreversibly stop a pending intent (local foundation only)
 
 After migration 0011 and separately verified Access/admin controls, a signed individual may cancel a pending intent in the journal or send a same-origin POST to `/api/admin/publications/{id}/cancel` with JSON `{"reason":"expired_review"}`. Allowed reasons are `expired_review`, `incorrect_content`, `source_changed`, and `other_safety_hold`. This is permanent: there is no reactivation or re-review flow, and no new intent can be created for that update/destination. A race with a claim either cancels before the claim or returns a conflict; it cannot stop an in-flight send. Unknown/rejected/sending entries require separate investigation and are not resolved by cancellation. Never infer non-delivery or retry from a conflict. This functionality is not deployed or live-verified.
+
+### Ambiguous delivery: record a two-person attestation
+
+Do not retry. In the default-off journal view, inspect the paged history and follow the separately protected evidence reference outside the application. A signed operator may propose `delivered`, `not_delivered`, or `uncertain` with a fixed reason and opaque evidence reference; never put secrets or personal data in that reference. Delivered requires a Telegram message ID. A different individually allowlisted operator must independently confirm a terminal proposal. Confirmation is immutable and does not authorize another send; the original journal remains unknown and the health signal remains active. Competing confirmations are fenced. Escalate unresolved or conflicting evidence. This workflow has not been verified with actual Access, D1 or Telegram.
+
+The new manual public-send endpoint is default-off. It is not an instruction or authorization to enable it; the production hold and separate approval remain mandatory. A successful local mock, configuration assertion, or human attestation is not evidence of live delivery.

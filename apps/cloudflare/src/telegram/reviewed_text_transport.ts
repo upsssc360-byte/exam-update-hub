@@ -1,6 +1,6 @@
 /**
  * Conservative HTTP adapter for the reviewed text journal. NOT wired to a
- * Worker route, Queue, or scheduled job. Network failures are ambiguous and
+ * Queue or scheduled job; a separate default-off manual route uses it. Network failures are ambiguous and
  * must never cause an automatic resend. Only use with an isolated test bot
  * after access, destination, deployment, and budget gates have been reviewed.
  */

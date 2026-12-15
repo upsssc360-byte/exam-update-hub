@@ -1,5 +1,5 @@
 /**
- * Text-only delivery journal, local foundation. Not wired to any HTTP/Queue/cron path.
+ * Text-only delivery journal. The gated manual HTTP route is default-off; no Queue/cron path.
  * Caller must provide separately authenticated, content-specific human reviews.
  * No automatic retry: an ambiguous send needs human reconciliation.
  */

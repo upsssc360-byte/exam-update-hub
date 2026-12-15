@@ -1,6 +1,8 @@
 /** Same-origin, individually authenticated approval endpoint, off by default. */
 import type { AtomicDatabase } from '../outbox/create';
 import { createReviewerVerifier, type ReviewerAccessPolicy } from './reviewer_identity';
+import { sendReviewedManually } from '../telegram/manual_sender';
+import { proposeResolution, confirmResolution } from '../telegram/resolution';
 import { approveReviewedText } from './reviewer_approval';
 import { recordObservedMessage, cancelPendingPublication } from '../telegram/reconciliation';
 
@@ -9,6 +11,11 @@ export interface ReviewApiConfig {
   REVIEW_ACCESS_ISSUER?: string;
   REVIEW_ACCESS_AUDIENCE?: string;
   REVIEW_ACCESS_SUBJECTS?: string;
+  PUBLICATION_SENDER_ENABLED?: string;
+  PUBLICATION_SENDER_DEPLOYMENT_VERIFIED?: string;
+  EXAM_HUB_ENV?: string;
+  TELEGRAM_EXAM_CHAT_ID?: string;
+  TELEGRAM_EXAM_ALERT_BOT_TOKEN?: string;
 }
 const LIMIT=20_000;
 async function readBoundedJson(request:Request):Promise<unknown> {
@@ -95,4 +102,60 @@ export async function handlePublicationCancellation(request:Request,db:AtomicDat
     if(result==='not_pending_or_already_cancelled')return Response.json({error:'CANCELLATION_CONFLICT'},{status:409});
     return Response.json({ok:true,publication:'cancelled_permanently_no_resend'});
   } catch{return Response.json({error:'CANCELLATION_STORAGE_FAILED'},{status:503});}
+}
+
+/** Signed human attestations require a second distinct signer for terminal findings. */
+export async function handleResolution(request:Request,db:AtomicDatabase,config:ReviewApiConfig,publicationId:string,mode:'propose'|'confirm',now:Date):Promise<Response> {
+  if(config.REVIEW_APPROVAL_ENABLED!=='true')return Response.json({error:'REVIEW_NOT_ENABLED'},{status:503});
+  const origin=request.headers.get('Origin');
+  if(!origin || origin!==new URL(request.url).origin)return Response.json({error:'REVIEW_ORIGIN_REJECTED'},{status:403});
+  if(!/^application\/json(?:\s*;|$)/i.test(request.headers.get('content-type')??''))return Response.json({error:'INVALID_CONTENT_TYPE'},{status:415});
+  const assertion=request.headers.get('cf-access-jwt-assertion')??'';
+  if(!assertion || assertion.length>8192)return Response.json({error:'REVIEW_IDENTITY_REQUIRED'},{status:401});
+  const policy:ReviewerAccessPolicy={issuer:config.REVIEW_ACCESS_ISSUER??'',audience:config.REVIEW_ACCESS_AUDIENCE??'',
+    humanSubjects:(config.REVIEW_ACCESS_SUBJECTS??'').split(',').map(x=>x.trim()).filter(Boolean)};
+  let verifyReviewer;try{verifyReviewer=createReviewerVerifier(policy);}catch{return Response.json({error:'REVIEW_ACCESS_NOT_CONFIGURED'},{status:503});}
+  let body:unknown;try{body=await readBoundedJson(request);}catch{return Response.json({error:'INVALID_OR_OVERSIZED_BODY'},{status:400});}
+  if(!body || typeof body!=='object' || Array.isArray(body))return Response.json({error:'INVALID_BODY'},{status:400});
+  const data=body as Record<string,unknown>;const common={db,publicationId,assertion,verifyReviewer,now};
+  try {
+    let result;
+    if(mode==='propose' && Object.keys(data).sort().join(',')==='evidenceRef,finding,messageId,reason' &&
+      typeof data.evidenceRef==='string' && typeof data.finding==='string' && typeof data.reason==='string' &&
+      (typeof data.messageId==='string' || data.messageId===null)) {
+      result=await proposeResolution({...common,evidenceRef:data.evidenceRef,finding:data.finding,reason:data.reason,messageId:data.messageId});
+    }else if(mode==='confirm' && Object.keys(data).join(',')==='proposalId' && typeof data.proposalId==='string') {
+      result=await confirmResolution({...common,proposalId:data.proposalId});
+    }else return Response.json({error:'INVALID_BODY'},{status:400});
+    if(result==='unauthorized')return Response.json({error:'REVIEW_UNAUTHORIZED'},{status:403});
+    if(result==='invalid')return Response.json({error:'INVALID_BODY'},{status:400});
+    if(result==='conflict')return Response.json({error:'RESOLUTION_CONFLICT'},{status:409});
+    return Response.json({ok:true,resolution:'human_attestation_not_provider_proof',publication:'unknown_not_retried'});
+  }catch{return Response.json({error:'RESOLUTION_STORAGE_FAILED'},{status:503});}
+}
+
+/** Explicitly gated public send; no queue, cron or automatic retry. */
+export async function handleManualPublicationSend(request:Request,db:AtomicDatabase,config:ReviewApiConfig,publicationId:string,now:Date):Promise<Response> {
+  if(config.REVIEW_APPROVAL_ENABLED!=='true' || config.PUBLICATION_SENDER_ENABLED!=='true' ||
+    config.PUBLICATION_SENDER_DEPLOYMENT_VERIFIED!=='true' || config.EXAM_HUB_ENV!=='production')
+    return Response.json({error:'PUBLICATION_SENDER_NOT_ENABLED'},{status:503});
+  const origin=request.headers.get('Origin');
+  if(!origin || origin!==new URL(request.url).origin)return Response.json({error:'REVIEW_ORIGIN_REJECTED'},{status:403});
+  if(!/^application\/json(?:\s*;|$)/i.test(request.headers.get('content-type')??''))return Response.json({error:'INVALID_CONTENT_TYPE'},{status:415});
+  const assertion=request.headers.get('cf-access-jwt-assertion')??'';
+  if(!assertion || assertion.length>8192)return Response.json({error:'REVIEW_IDENTITY_REQUIRED'},{status:401});
+  let verifyReviewer;try{verifyReviewer=createReviewerVerifier({issuer:config.REVIEW_ACCESS_ISSUER??'',audience:config.REVIEW_ACCESS_AUDIENCE??'',
+    humanSubjects:(config.REVIEW_ACCESS_SUBJECTS??'').split(',').map(x=>x.trim()).filter(Boolean)});}catch{return Response.json({error:'REVIEW_ACCESS_NOT_CONFIGURED'},{status:503});}
+  let body:unknown;try{body=await readBoundedJson(request);}catch{return Response.json({error:'INVALID_OR_OVERSIZED_BODY'},{status:400});}
+  if(!body || typeof body!=='object' || Array.isArray(body) || Object.keys(body).join(',')!=='confirm' ||
+    (body as Record<string,unknown>).confirm!=='send_reviewed_text_to_public_channel')return Response.json({error:'EXPLICIT_CONFIRMATION_REQUIRED'},{status:400});
+  try {
+    const result=await sendReviewedManually({db,publicationId,assertion,verifyReviewer,now,enabled:true,deploymentVerified:true,
+      environment:config.EXAM_HUB_ENV??'',destination:config.TELEGRAM_EXAM_CHAT_ID??'',token:config.TELEGRAM_EXAM_ALERT_BOT_TOKEN??''});
+    if(result==='unauthorized')return Response.json({error:'REVIEW_UNAUTHORIZED'},{status:403});
+    if(result==='invalid')return Response.json({error:'INVALID_PUBLICATION'},{status:400});
+    if(result==='not_configured')return Response.json({error:'PUBLICATION_SENDER_NOT_CONFIGURED'},{status:503});
+    if(result==='not_claimed')return Response.json({error:'PUBLICATION_NOT_CLAIMED'},{status:409});
+    return Response.json({result,retry:'forbidden'},{headers:{'cache-control':'no-store'}});
+  }catch{return Response.json({error:'PUBLICATION_SEND_FAILED_CHECK_JOURNAL_DO_NOT_RETRY'},{status:503});}
 }

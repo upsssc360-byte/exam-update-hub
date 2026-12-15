@@ -1,7 +1,7 @@
 /**
  * Append a human's positive observation of a Telegram message for an unknown
  * journal entry. This is an attestation, not independent provider verification.
- * Local foundation only: not exposed as a route and never schedules a resend.
+ * Exposed only behind the default-off signed admin route; never schedules a resend.
  */
 import type { AtomicDatabase } from '../outbox/create';
 import type { ReviewerVerifier } from '../security/reviewer_identity';

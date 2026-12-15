@@ -132,6 +132,7 @@ interface JournalItem {
   cancellation_reason: string | null; cancelled_by: string | null; cancelled_at: string | null;
 }
 interface JournalHealth { agedPending: boolean; staleSending: boolean; unknown: boolean; rejected: boolean }
+interface JournalResolution { id:string;publication_id:string;finding:string;reason:string;evidence_ref:string;external_message_id:string|null;proposer_id:string;proposed_at:string;confirmer_id:string|null;confirmed_at:string|null }
 interface JournalObservation { publication_id: string; external_message_id: string; observer_id: string; observed_at: string }
 
 interface AuditItem {
@@ -200,6 +201,11 @@ export function OperationsConsole() {
   const [deliveries, setDeliveries] = useState<DeliveryItem[]>([]);
   const [journal, setJournal] = useState<JournalItem[]>([]);
   const [observations, setObservations] = useState<JournalObservation[]>([]);
+  const [historyView, setHistoryView] = useState<string | null>(null);
+  const [historyId, setHistoryId] = useState<string | null>(null);
+  const [historyNext, setHistoryNext] = useState<number | null>(null);
+  const [resolutions, setResolutions] = useState<JournalResolution[]>([]);
+  const [resolutionsTruncated, setResolutionsTruncated] = useState(false);
   const [journalLoaded, setJournalLoaded] = useState(false);
   const [journalTruncated, setJournalTruncated] = useState(false);
   const [observationsTruncated, setObservationsTruncated] = useState(false);
@@ -266,7 +272,7 @@ export function OperationsConsole() {
       setUpdates([]);
       setJobs([]);
       setDeliveries([]);
-      setJournal([]); setObservations([]); setJournalLoaded(false); setJournalTruncated(false);
+      setJournal([]); setObservations([]); setResolutions([]); setHistoryView(null); setHistoryId(null); setHistoryNext(null); setJournalLoaded(false); setJournalTruncated(false);
       setAuditLogs([]);
       setSubsystems([]);
       setErrorMsg(err instanceof Error ? err.message : 'Backend connection failed');
@@ -285,7 +291,7 @@ export function OperationsConsole() {
     setUpdates([]);
     setJobs([]);
     setDeliveries([]);
-    setJournal([]); setObservations([]); setJournalLoaded(false); setJournalTruncated(false);
+    setJournal([]); setObservations([]); setResolutions([]); setHistoryView(null); setHistoryId(null); setHistoryNext(null); setJournalLoaded(false); setJournalTruncated(false);
     setAuditLogs([]);
     setSubsystems(OFFLINE_FIXTURE_SUBSYSTEMS);
     setMode('offline_fixture');
@@ -312,9 +318,9 @@ export function OperationsConsole() {
     setLoading(true); setErrorMsg(null);
     try {
       const response = await apiFetch('/api/admin/publication-journal');
-      setJournal(response.publications ?? []); setObservations(response.observations ?? []); setJournalTruncated(response.truncated === true);
+      setJournal(response.publications ?? []); setObservations(response.observations ?? []); setResolutions(response.resolutions ?? []); setResolutionsTruncated(response.resolutionsTruncated === true); setJournalTruncated(response.truncated === true);
       setObservationsTruncated(response.observationsTruncated === true); setJournalHealth(response.health ?? null); setJournalLoaded(true);
-    } catch (err) { setJournal([]); setObservations([]); setJournalLoaded(false); setJournalTruncated(false); setObservationsTruncated(false); setJournalHealth(null); setErrorMsg(err instanceof Error ? err.message : 'Journal unavailable'); }
+    } catch (err) { setJournal([]); setObservations([]); setResolutions([]); setHistoryView(null); setHistoryId(null); setHistoryNext(null); setJournalLoaded(false); setJournalTruncated(false); setObservationsTruncated(false); setJournalHealth(null); setErrorMsg(err instanceof Error ? err.message : 'Journal unavailable'); }
     finally { setLoading(false); }
   }
   async function cancelPending(item: JournalItem) {
@@ -326,6 +332,33 @@ export function OperationsConsole() {
     try { await apiFetch(`/api/admin/publications/${item.id}/cancel`, 'POST', {reason}); await loadJournal(); }
     catch (err) { setErrorMsg(err instanceof Error ? err.message : 'Cancellation rejected'); }
     finally { setLoading(false); }
+  }
+  async function loadHistory(id:string,offset=0) {
+    setLoading(true);setErrorMsg(null);
+    try {const result=await apiFetch(`/api/admin/publications/${id}/history?offset=${offset}`);
+      setHistoryId(id);setHistoryView(JSON.stringify(result,null,2));setHistoryNext(result.nextOffset ?? null);}
+    catch(err){setErrorMsg(err instanceof Error?err.message:'History unavailable');}
+    finally{setLoading(false);}
+  }
+  async function proposeFinding(item:JournalItem) {
+    const finding=window.prompt('Finding: delivered, not_delivered, or uncertain. These are human attestations, not provider proof.');
+    if(!finding || !['delivered','not_delivered','uncertain'].includes(finding))return;
+    const reason=window.prompt('Reason: provider_evidence, operator_investigation, or insufficient_evidence');
+    if(!reason || !['provider_evidence','operator_investigation','insufficient_evidence'].includes(reason))return;
+    const evidenceRef=window.prompt('Enter an opaque evidence reference (8–200 letters, digits, dot, dash, underscore or colon). Do not enter secrets or personal data.');
+    if(!evidenceRef)return;
+    const messageId=finding==='delivered'?window.prompt('Enter the observed Telegram message ID'):null;
+    if(finding==='delivered' && !messageId)return;
+    if(!window.confirm('Record this signed attestation? A distinct operator must confirm terminal findings. No retry or status reset is allowed.'))return;
+    setLoading(true);setErrorMsg(null);
+    try {await apiFetch(`/api/admin/publications/${item.id}/resolution/propose`,'POST',{finding,reason,evidenceRef,messageId});await loadJournal();}
+    catch(err){setErrorMsg(err instanceof Error?err.message:'Resolution rejected');}finally{setLoading(false);}
+  }
+  async function confirmFinding(item:JournalResolution) {
+    if(!window.confirm(`Independently confirm ${item.finding} based on ${item.evidence_ref}? This is an attestation, not provider proof, and never permits retry.`))return;
+    setLoading(true);setErrorMsg(null);
+    try {await apiFetch(`/api/admin/publications/${item.publication_id}/resolution/confirm`,'POST',{proposalId:item.id});await loadJournal();}
+    catch(err){setErrorMsg(err instanceof Error?err.message:'Confirmation rejected');}finally{setLoading(false);}
   }
   async function observeMessage(item: JournalItem) {
     if (mode !== 'connected' || item.state !== 'unknown') return;
@@ -559,6 +592,7 @@ export function OperationsConsole() {
                   <p>Unknown means delivery could not be confirmed. Observations are signed human claims, not automated proof; no resend occurs. Showing up to 100 entries with unresolved states first, and up to 200 latest observations.</p>
                   {journalTruncated && <p role="alert">More journal entries exist than this view displays.</p>}
                   {observationsTruncated && <p role="alert">More observations exist than this view displays.</p>}
+                  {resolutionsTruncated && <p role="alert">More resolution records exist than this view displays.</p>}
                   {journalHealth && Object.values(journalHealth).some(Boolean) && <p role="alert">
                     Attention: {[
                       journalHealth.agedPending && 'approved publication pending over 5 minutes',
@@ -568,14 +602,20 @@ export function OperationsConsole() {
                     ].filter(Boolean).join(' · ')}. Pending age indicates backlog, not proof of loss; never blindly resend.
                   </p>}
                   <button type="button" className="nav-console-btn" disabled={mode !== 'connected' || loading} onClick={loadJournal}>Load publication journal</button>
+                  {historyView && <section><h3>Publication history (paged)</h3><pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{historyView}</pre>{historyNext !== null && historyId && <button type="button" disabled={loading} onClick={()=>loadHistory(historyId,historyNext)}>Next history page</button>}</section>}
                   {!journalLoaded ? <p>Journal has not been loaded.</p> : journal.length === 0 ? <p>No journal entries found.</p> : journal.map(item => (
                     <article key={item.id} className="metric-card" style={{marginTop:'12px'}}>
-                      <b>{item.title}</b><span>State: {item.state} · Outcome: {item.outcome_code ?? 'pending'} · {item.updated_at}</span>
+                      <b>{item.title}</b><button type="button" disabled={mode !== 'connected' || loading} onClick={()=>loadHistory(item.id)}>Inspect full history</button><span>State: {item.state} · Outcome: {item.outcome_code ?? 'pending'} · {item.updated_at}</span>
                       {item.cancellation_reason && <span role="status">Permanently cancelled: {item.cancellation_reason} · {item.cancelled_by} · {item.cancelled_at}. No reactivation or resend.</span>}
                       {item.state === 'pending' && !item.cancellation_reason && <button type="button" className="nav-console-btn" disabled={mode !== 'connected' || loading} onClick={()=>cancelPending(item)}>Permanently cancel pending intent</button>}
                       <span>Reviewed text:</span><pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{item.reviewed_text}</pre>
                       <a href={item.source_url} target="_blank" rel="noreferrer">Open official source</a>
                       {observations.filter(o=>o.publication_id===item.id).map(o=><span key={`${o.external_message_id}-${o.observer_id}`}>Human observation: message {o.external_message_id} · {o.observer_id} · {o.observed_at}</span>)}
+                      {resolutions.filter(r=>r.publication_id===item.id).map(r=><div key={r.id}>
+                        <span>Attested {r.finding} · {r.reason} · evidence {r.evidence_ref} · {r.proposer_id} · {r.proposed_at}{r.external_message_id ? ` · message ${r.external_message_id}` : ''}</span>
+                        {r.confirmer_id ? <span> independently confirmed by {r.confirmer_id} · {r.confirmed_at}</span> : r.finding !== 'uncertain' && <button type="button" disabled={mode !== 'connected' || loading} onClick={()=>confirmFinding(r)}>Independently confirm</button>}
+                      </div>)}
+                      {item.state === 'unknown' && !resolutions.some(r=>r.publication_id===item.id && r.confirmer_id) && <button type="button" disabled={mode !== 'connected' || loading} onClick={()=>proposeFinding(item)}>Propose signed finding</button>}
                       {item.state === 'unknown' && <button type="button" className="nav-console-btn" disabled={mode !== 'connected' || loading} onClick={()=>observeMessage(item)}>Record observation</button>}
                     </article>
                   ))}

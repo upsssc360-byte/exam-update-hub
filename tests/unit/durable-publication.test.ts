@@ -6,6 +6,8 @@ import { makeReviewerVerifier } from '../../apps/cloudflare/src/security/reviewe
 import { handleAdminRequest, resetAdminRateLimitForTests } from '../../apps/cloudflare/src/admin/api';
 import { approveReviewedText } from '../../apps/cloudflare/src/security/reviewer_approval';
 import { inspectPublicationHealth, reconcilePublications, recordObservedMessage, cancelPendingPublication } from '../../apps/cloudflare/src/telegram/reconciliation';
+import { sendReviewedManually } from '../../apps/cloudflare/src/telegram/manual_sender';
+import { proposeResolution, confirmResolution } from '../../apps/cloudflare/src/telegram/resolution';
 import worker from '../../apps/cloudflare/src/index';
 import { handleSafetyProbe } from '../../apps/cloudflare/src/monitoring/safety_probe';
 import { createReviewedTextTransport } from '../../apps/cloudflare/src/telegram/reviewed_text_transport';
@@ -79,7 +81,7 @@ describe('durable publication journal (local D1 and mock transport only)',()=>{
   beforeEach(async()=>{
     mf=new Miniflare(convertV4MiniflareOptions({modules:true,script:'export default {fetch(){return new Response("local")}}',d1Databases:['DB']}));
     db=await mf.getD1Database('DB') as unknown as AtomicDatabase;
-    for (const file of ['0001_initial_schema.sql','0002_job_indexes.sql','0003_approval_system.sql','0004_transactional_outbox.sql','0005_source_intelligence.sql','0008_publication_journal.sql','0009_publication_observations.sql','0011_publication_cancellations.sql'])
+    for (const file of ['0001_initial_schema.sql','0002_job_indexes.sql','0003_approval_system.sql','0004_transactional_outbox.sql','0005_source_intelligence.sql','0008_publication_journal.sql','0009_publication_observations.sql','0011_publication_cancellations.sql','0012_publication_resolutions.sql'])
       for (const statement of statements(readFileSync(`apps/cloudflare/migrations/${file}`,'utf8'))) await db.prepare(statement).run();
     await db.prepare(`INSERT INTO source_profiles(id,organization,jurisdiction,official_domain,verification_status,enabled,sections_json,last_verified_at,created_at,updated_at)
       VALUES('agency','Agency','central','agency.gov.in','VERIFIED',1,?,?,?,?)`).bind(
@@ -400,7 +402,7 @@ describe('publication cancellation (local D1 only)',()=>{
   beforeEach(async()=>{
     mf=new Miniflare(convertV4MiniflareOptions({modules:true,script:'export default {fetch(){return new Response("local")}}',d1Databases:['DB']}));
     db=await mf.getD1Database('DB') as unknown as AtomicDatabase;
-    for(const file of ['0001_initial_schema.sql','0002_job_indexes.sql','0003_approval_system.sql','0004_transactional_outbox.sql','0005_source_intelligence.sql','0008_publication_journal.sql','0009_publication_observations.sql','0011_publication_cancellations.sql'])
+    for(const file of ['0001_initial_schema.sql','0002_job_indexes.sql','0003_approval_system.sql','0004_transactional_outbox.sql','0005_source_intelligence.sql','0008_publication_journal.sql','0009_publication_observations.sql','0011_publication_cancellations.sql','0012_publication_resolutions.sql'])
       for(const sql of statements(readFileSync(`apps/cloudflare/migrations/${file}`,'utf8')))await db.prepare(sql).run();
     await db.prepare(`INSERT INTO source_profiles(id,organization,jurisdiction,official_domain,verification_status,enabled,sections_json,last_verified_at,created_at,updated_at)
       VALUES('agency','Agency','central','agency.gov.in','VERIFIED',1,?,?,?,?)`).bind(JSON.stringify({notices:{status:'VERIFIED',url:'https://agency.gov.in/notice',evidence:'fixture'}}),time,time,time).run();
@@ -432,6 +434,77 @@ describe('publication cancellation (local D1 only)',()=>{
     expect((await handleAdminRequest(req({...auth,Origin:'https://evil.test'}),{...base,REVIEW_APPROVAL_ENABLED:'true'},clock)).status).toBe(403);
     expect((await handleAdminRequest(req(auth),{...base,REVIEW_APPROVAL_ENABLED:'true'},clock)).status).toBe(401);
     expect((await row(id))?.state).toBe('pending');
+  });
+  it('records uncertain findings and requires a different signer for terminal findings without retry',async()=>{
+    await seed();const id=await intent();let calls=0;
+    await deliverReviewedPublication(db,id,{async sendText(){calls++;return {kind:'unknown' as const};}},clock);
+    const auth=(who:string)=>({assertion:'fixture',verifyReviewer:async()=>({actorId:`cf-access:${who}`})});
+    const base={db,publicationId:id,...auth('human-1'),now:clock};
+    expect(await proposeResolution({...base,assertion:'invalid',verifyReviewer:async()=>null,finding:'uncertain',reason:'insufficient_evidence',evidenceRef:'CASE-1000',messageId:null})).toBe('unauthorized');
+    expect(await proposeResolution({...base,finding:'uncertain',reason:'insufficient_evidence',evidenceRef:'CASE-1000',messageId:null})).toBe('recorded');
+    expect(await proposeResolution({...base,finding:'delivered',reason:'provider_evidence',evidenceRef:'CASE-1001',messageId:null})).toBe('invalid');
+    expect(await proposeResolution({...base,finding:'delivered',reason:'provider_evidence',evidenceRef:'CASE-1001',messageId:'15'})).toBe('recorded');
+    const p=await db.prepare("SELECT id FROM publication_resolution_proposals WHERE finding='delivered'").first<{id:string}>();
+    expect(await confirmResolution({...base,proposalId:p!.id})).toBe('conflict');
+    expect(await confirmResolution({...base,...auth('human-2'),proposalId:p!.id})).toBe('recorded');
+    expect(await confirmResolution({...base,...auth('human-3'),proposalId:p!.id})).toBe('conflict');
+    expect(await deliverReviewedPublication(db,id,sender,clock)).toBe('not_claimed');expect(calls).toBe(1);
+    expect((await row(id))?.state).toBe('unknown');
+    await expect(db.prepare('DELETE FROM publication_resolution_confirmations WHERE publication_id=?').bind(id).run()).rejects.toThrow();
+    await expect(db.prepare('UPDATE publication_resolution_proposals SET finding=? WHERE id=?').bind('not_delivered',p!.id).run()).rejects.toThrow();
+    const res=await handleAdminRequest(new Request('https://staging.test/api/admin/publication-journal',{headers:{Authorization:'Bearer fixture-admin-token'}}),{DB:db,ADMIN_API_TOKEN:'fixture-admin-token',REVIEW_APPROVAL_ENABLED:'true'},clock);
+    const data=await res.json() as {resolutions:Array<{id:string;confirmer_id:string}>};
+    expect(data.resolutions.find(r=>r.id===p!.id)?.confirmer_id).toBe('cf-access:human-2');
+    const history=await handleAdminRequest(new Request(`https://staging.test/api/admin/publications/${id}/history`,{headers:{Authorization:'Bearer fixture-admin-token'}}),{DB:db,ADMIN_API_TOKEN:'fixture-admin-token',REVIEW_APPROVAL_ENABLED:'true'},clock);
+    const historyBody=await history.json() as {detail:{destination:string;text_sha256:string;claim_token?:string};proposals:unknown[];audit:unknown[];nextOffset:number|null};
+    expect(history.status).toBe(200);expect(historyBody.detail.destination).toBe('@examupdatehub1');
+    expect(historyBody.detail.text_sha256).toBe(await hash(text));expect(historyBody.detail.claim_token).toBeUndefined();
+    expect(historyBody.proposals).toHaveLength(2);expect(historyBody.audit.length).toBeGreaterThan(2);expect(historyBody.nextOffset).toBeNull();
+    const badHistory=await handleAdminRequest(new Request(`https://staging.test/api/admin/publications/${id}/history?offset=1`,{headers:{Authorization:'Bearer fixture-admin-token'}}),{DB:db,ADMIN_API_TOKEN:'fixture-admin-token',REVIEW_APPROVAL_ENABLED:'true'},clock);
+    expect(badHistory.status).toBe(400);
+  });
+  it('serializes conflicting not-delivered and delivered confirmations and keeps all attempts immutable',async()=>{
+    await seed();const id=await intent();await deliverReviewedPublication(db,id,{async sendText(){return {kind:'unknown' as const};}},clock);
+    const common={db,publicationId:id,assertion:'fixture',verifyReviewer:async()=>({actorId:'cf-access:human-1'}),now:clock};
+    expect(await proposeResolution({...common,finding:'not_delivered',reason:'operator_investigation',evidenceRef:'CASE-2000',messageId:null})).toBe('recorded');
+    expect(await proposeResolution({...common,finding:'delivered',reason:'provider_evidence',evidenceRef:'CASE-2001',messageId:'16'})).toBe('recorded');
+    const rows=await db.prepare('SELECT id FROM publication_resolution_proposals WHERE publication_id=? ORDER BY id').bind(id).all<{id:string}>();
+    const verifier=async()=>({actorId:'cf-access:human-2'});
+    const results=await Promise.all(rows.results.map(p=>confirmResolution({...common,verifyReviewer:verifier,proposalId:p.id})));
+    expect(results.sort()).toEqual(['conflict','recorded']);
+    expect(await proposeResolution({...common,finding:'uncertain',reason:'insufficient_evidence',evidenceRef:'CASE-2002',messageId:null})).toBe('conflict');
+    expect(await deliverReviewedPublication(db,id,sender,clock)).toBe('not_claimed');
+  });
+  it('gates manual sending and drives the real adapter only through mocked HTTP exactly once',async()=>{
+    await seed();const id=await intent();let calls=0;
+    const mock:typeof fetch=async (_url,init)=>{calls++;expect(JSON.parse(String(init?.body)).text).toBe(text);
+      return Response.json({ok:true,result:{message_id:91,chat:{type:'channel',username:'examupdatehub1'}}});};
+    const base={db,publicationId:id,assertion:'fixture',verifyReviewer:async()=>({actorId:'cf-access:human-1'}),now:clock,
+      enabled:true,deploymentVerified:true,environment:'production',destination:'@examupdatehub1',token:'123456:abcdefghijklmnopqrstuvwxyz012345',fetchImpl:mock};
+    expect(await sendReviewedManually({...base,enabled:false})).toBe('not_configured');
+    expect(await sendReviewedManually({...base,environment:'staging'})).toBe('not_configured');
+    expect(await sendReviewedManually({...base,destination:'@other'})).toBe('not_configured');
+    expect(await sendReviewedManually({...base,verifyReviewer:async()=>null})).toBe('unauthorized');expect(calls).toBe(0);
+    expect(await sendReviewedManually(base)).toBe('sent');expect(calls).toBe(1);
+    expect(await sendReviewedManually(base)).toBe('not_claimed');expect(calls).toBe(1);
+    const audit=await db.prepare("SELECT actor_id FROM audit_logs WHERE action='publication_manual_send_requested' LIMIT 1").first<{actor_id:string}>();
+    expect(audit?.actor_id).toBe('cf-access:human-1');
+    resetAdminRateLimitForTests();
+    const req=new Request(`https://staging.test/api/admin/publications/${id}/send`,{method:'POST',headers:{Authorization:'Bearer fixture-admin-token',Origin:'https://staging.test','content-type':'application/json'},body:'{}'});
+    expect((await handleAdminRequest(req,{DB:db,ADMIN_API_TOKEN:'fixture-admin-token'},clock)).status).toBe(503);
+  });
+  it('manual sender records mocked 429 or timeout without retrying or recreating an intent',async()=>{
+    const verifier=async()=>({actorId:'cf-access:human-1'});
+    const base={db,assertion:'fixture',verifyReviewer:verifier,now:clock,enabled:true,deploymentVerified:true,environment:'production',
+      destination:'@examupdatehub1',token:'123456:abcdefghijklmnopqrstuvwxyz012345'};
+    await seed();const first=await intent();let calls=0;
+    const reject:typeof fetch=async()=>{calls++;return Response.json({ok:false,error_code:429},{status:429});};
+    expect(await sendReviewedManually({...base,publicationId:first,fetchImpl:reject})).toBe('rejected');
+    expect(await sendReviewedManually({...base,publicationId:first,fetchImpl:reject})).toBe('not_claimed');expect(calls).toBe(1);
+    await seed(2);const second=await intent('review-2');
+    const timeout:typeof fetch=async()=>{calls++;throw Error('timeout');};
+    expect(await sendReviewedManually({...base,publicationId:second,fetchImpl:timeout})).toBe('unknown');
+    expect(await sendReviewedManually({...base,publicationId:second,fetchImpl:timeout})).toBe('not_claimed');expect(calls).toBe(2);
   });
   it('serializes cancellation against claim; never cancels a sent or ambiguous attempt',async()=>{
     await seed();const id=await intent();const auth=await verifiedToken();let calls=0;
