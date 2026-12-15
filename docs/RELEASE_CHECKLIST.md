@@ -20,11 +20,11 @@ Use **PASS**, **FAIL**, **BLOCKED**, **NOT TESTED**, or **NOT APPLICABLE** with 
 Do not treat local tests, CI or an operator-supplied verification flag as proof of a live integration. Do not bypass holds, publish to a public Telegram destination or merge to main to close this checklist.
 
 
-### Additional mandatory holds for migrations 0012–0013
+### Additional mandatory holds for migrations 0012–0014
 
 - [ ] Independently review and stage-test two-person resolution, protected evidence, real Access identity and D1 concurrency. A human attestation is not provider proof and never authorizes a retry.
-- [ ] Implement safe same-hash re-review and a separately authorized retry/recreation lifecycle; cancelled and uncertain sends must not bypass the journal.
+- [ ] Independently security-review and stage-test same-hash re-review, and implement a separately authorized retry/recreation lifecycle; cancelled and uncertain sends must not bypass the journal.
 - [ ] Independently review the default-off manual public sender, secure its production-only gates and verify an isolated private end-to-end path; do not enable it or send public tests.
 - [ ] Verify actual isolated alert destination, heartbeat/dead-man monitor, alert delivery, incident response and remaining alert classes. Slack endpoint acknowledgement is not proof of human receipt.
 - [ ] Implement and independently verify DNS rebinding/private network egress enforcement for source fetches; hostname validation alone is insufficient.
-- [ ] Apply migrations 0012–0013 only after confirming isolated staging identity and backup/rollback procedures; no production migration without separate approval.
+- [ ] Apply migrations 0012–0014 only after confirming isolated staging identity and backup/rollback procedures; no production migration without separate approval.

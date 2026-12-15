@@ -8,6 +8,7 @@ import { approveReviewedText } from '../../apps/cloudflare/src/security/reviewer
 import { inspectPublicationHealth, reconcilePublications, recordObservedMessage, cancelPendingPublication } from '../../apps/cloudflare/src/telegram/reconciliation';
 import { sendReviewedManually } from '../../apps/cloudflare/src/telegram/manual_sender';
 import { proposeResolution, confirmResolution } from '../../apps/cloudflare/src/telegram/resolution';
+import { rereviewPublication, revokeRereview } from '../../apps/cloudflare/src/security/publication_rereview';
 import worker from '../../apps/cloudflare/src/index';
 import { handleSafetyProbe } from '../../apps/cloudflare/src/monitoring/safety_probe';
 import { createReviewedTextTransport } from '../../apps/cloudflare/src/telegram/reviewed_text_transport';
@@ -81,7 +82,7 @@ describe('durable publication journal (local D1 and mock transport only)',()=>{
   beforeEach(async()=>{
     mf=new Miniflare(convertV4MiniflareOptions({modules:true,script:'export default {fetch(){return new Response("local")}}',d1Databases:['DB']}));
     db=await mf.getD1Database('DB') as unknown as AtomicDatabase;
-    for (const file of ['0001_initial_schema.sql','0002_job_indexes.sql','0003_approval_system.sql','0004_transactional_outbox.sql','0005_source_intelligence.sql','0008_publication_journal.sql','0009_publication_observations.sql','0011_publication_cancellations.sql','0012_publication_resolutions.sql'])
+    for (const file of ['0001_initial_schema.sql','0002_job_indexes.sql','0003_approval_system.sql','0004_transactional_outbox.sql','0005_source_intelligence.sql','0008_publication_journal.sql','0009_publication_observations.sql','0011_publication_cancellations.sql','0012_publication_resolutions.sql','0014_publication_rereviews.sql'])
       for (const statement of statements(readFileSync(`apps/cloudflare/migrations/${file}`,'utf8'))) await db.prepare(statement).run();
     await db.prepare(`INSERT INTO source_profiles(id,organization,jurisdiction,official_domain,verification_status,enabled,sections_json,last_verified_at,created_at,updated_at)
       VALUES('agency','Agency','central','agency.gov.in','VERIFIED',1,?,?,?,?)`).bind(
@@ -402,7 +403,7 @@ describe('publication cancellation (local D1 only)',()=>{
   beforeEach(async()=>{
     mf=new Miniflare(convertV4MiniflareOptions({modules:true,script:'export default {fetch(){return new Response("local")}}',d1Databases:['DB']}));
     db=await mf.getD1Database('DB') as unknown as AtomicDatabase;
-    for(const file of ['0001_initial_schema.sql','0002_job_indexes.sql','0003_approval_system.sql','0004_transactional_outbox.sql','0005_source_intelligence.sql','0008_publication_journal.sql','0009_publication_observations.sql','0011_publication_cancellations.sql','0012_publication_resolutions.sql'])
+    for(const file of ['0001_initial_schema.sql','0002_job_indexes.sql','0003_approval_system.sql','0004_transactional_outbox.sql','0005_source_intelligence.sql','0008_publication_journal.sql','0009_publication_observations.sql','0011_publication_cancellations.sql','0012_publication_resolutions.sql','0014_publication_rereviews.sql'])
       for(const sql of statements(readFileSync(`apps/cloudflare/migrations/${file}`,'utf8')))await db.prepare(sql).run();
     await db.prepare(`INSERT INTO source_profiles(id,organization,jurisdiction,official_domain,verification_status,enabled,sections_json,last_verified_at,created_at,updated_at)
       VALUES('agency','Agency','central','agency.gov.in','VERIFIED',1,?,?,?,?)`).bind(JSON.stringify({notices:{status:'VERIFIED',url:'https://agency.gov.in/notice',evidence:'fixture'}}),time,time,time).run();
@@ -505,6 +506,47 @@ describe('publication cancellation (local D1 only)',()=>{
     const timeout:typeof fetch=async()=>{calls++;throw Error('timeout');};
     expect(await sendReviewedManually({...base,publicationId:second,fetchImpl:timeout})).toBe('unknown');
     expect(await sendReviewedManually({...base,publicationId:second,fetchImpl:timeout})).toBe('not_claimed');expect(calls).toBe(2);
+  });
+  it('re-reviews expired exact text once, preserves history, and enables only the original pending intent',async()=>{
+    await seed();const id=await intent();const old={db,publicationId:id,assertion:'fixture',verifyReviewer:async()=>({actorId:'cf-access:human-2'}),
+      contentHash:'1'.padStart(64,'0'),textHash:await hash(text),sourceUrl:'https://agency.gov.in/notice',reviewedText:text,evidenceRef:'CASE-3000'};
+    expect(await rereviewPublication({...old,now:clock})).toBe('conflict');
+    const later=new Date(clock.getTime()+25*3600000);
+    expect(await deliverReviewedPublication(db,id,sender,later)).toBe('not_claimed');
+    expect(await rereviewPublication({...old,now:later,verifyReviewer:async()=>null})).toBe('unauthorized');
+    expect(await rereviewPublication({...old,now:later,reviewedText:text+'x'})).toBe('invalid');
+    expect(await rereviewPublication({...old,now:later,contentHash:'b'.repeat(64)})).toBe('conflict');
+    const race=await Promise.all([rereviewPublication({...old,now:later}),rereviewPublication({...old,now:later})]);
+    expect(race.sort()).toEqual(['conflict','recorded']);
+    const r=await db.prepare('SELECT id,reviewer_id FROM publication_rereviews WHERE publication_id=?').bind(id).first<{id:string;reviewer_id:string}>();
+    expect(r?.reviewer_id).toBe('cf-access:human-2');
+    const history=await handleAdminRequest(new Request(`https://staging.test/api/admin/publications/${id}/history`,{headers:{Authorization:'Bearer fixture-admin-token'}}),
+      {DB:db,ADMIN_API_TOKEN:'fixture-admin-token',REVIEW_APPROVAL_ENABLED:'true'},later);
+    expect(history.status).toBe(200);const snapshot=await history.json() as {rereviews:Array<{id:string;reviewer_id:string}>};
+    expect(snapshot.rereviews).toMatchObject([{id:r!.id,reviewer_id:'cf-access:human-2'}]);
+    expect(await deliverReviewedPublication(db,id,sender,later)).toBe('sent');
+    expect(await enqueueReviewedPublication(db,'review-1',later)).toBe(false);
+    await expect(db.prepare('DELETE FROM publication_rereviews WHERE id=?').bind(r!.id).run()).rejects.toThrow();
+    expect(await revokeRereview({...old,now:later,rereviewId:r!.id,reason:'other_safety_hold'})).toBe('conflict');
+  });
+  it('requires a new decision after revocation and never reactivates a cancelled or expired intent',async()=>{
+    await seed();const id=await intent();await db.prepare('UPDATE publication_reviews SET revoked_at=? WHERE id=?').bind(time,'review-1').run();
+    const t=new Date(clock.getTime()+3600000);
+    const args={db,publicationId:id,assertion:'fixture',verifyReviewer:async()=>({actorId:'cf-access:human-2'}),now:t,
+      contentHash:'1'.padStart(64,'0'),textHash:await hash(text),sourceUrl:'https://agency.gov.in/notice',reviewedText:text,evidenceRef:'CASE-4000'};
+    expect(await deliverReviewedPublication(db,id,sender,t)).toBe('not_claimed');
+    expect(await rereviewPublication(args)).toBe('recorded');
+    const r=await db.prepare('SELECT id FROM publication_rereviews WHERE publication_id=?').bind(id).first<{id:string}>();
+    expect(await revokeRereview({...args,rereviewId:r!.id,reason:'source_changed'})).toBe('recorded');
+    expect(await revokeRereview({...args,rereviewId:r!.id,reason:'source_changed'})).toBe('conflict');
+    expect(await deliverReviewedPublication(db,id,sender,t)).toBe('not_claimed');
+    expect(await rereviewPublication(args)).toBe('recorded');
+    const after=new Date(t.getTime()+25*3600000);
+    expect(await deliverReviewedPublication(db,id,sender,after)).toBe('not_claimed');
+    expect(await cancelPendingPublication({db,publicationId:id,reason:'source_changed',assertion:'fixture',verifyReviewer:args.verifyReviewer,now:after})).toBe('cancelled');
+    expect(await deliverReviewedPublication(db,id,sender,after)).toBe('not_claimed');
+    expect(await rereviewPublication({...args,now:after})).toBe('conflict');
+    const count=await db.prepare('SELECT count(*) AS n FROM publication_rereviews WHERE publication_id=?').bind(id).first<{n:number}>();expect(count?.n).toBe(2);
   });
   it('serializes cancellation against claim; never cancels a sent or ambiguous attempt',async()=>{
     await seed();const id=await intent();const auth=await verifiedToken();let calls=0;

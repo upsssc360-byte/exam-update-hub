@@ -4,7 +4,7 @@
 
 ## What exists
 
-- A Cloudflare Worker, React dashboard, D1 migrations `0001`–`0013`, transactional source outbox, default-off reviewed-source scheduler/Queue consumer and lease-recovery foundation.
+- A Cloudflare Worker, React dashboard, D1 migrations `0001`–`0014`, transactional source outbox, default-off reviewed-source scheduler/Queue consumer and lease-recovery foundation.
 - An individually authenticated, default-off reviewer API that freezes reviewed text, plus an append-only text publication journal. Its Telegram adapter is connected to a **default-off manual public-send endpoint**, not cron or Queue; do not enable it before all release gates and separate production authorization. Ambiguous sends become `unknown`; they are not automatically retried.
 - Source configuration examples for central, Uttar Pradesh, Bihar and other authorities. Registry entries are disabled examples, not proof of source ownership, crawl permission, coverage or accuracy. The static HTML polling implementation does not implement pagination.
 - Newspaper rights and per-publisher quota foundations. A quota reservation is not a licence. Automated Drive e-paper extraction and live Python collector targets are held.
@@ -23,7 +23,7 @@ flowchart LR
   E --> H[Optional read-only safety probe: default off]
 ```
 
-Two-person unknown-delivery attestations and a default-off Slack scheduler alert adapter are local-tested foundations only. Attestations do not authorize retry; webhook acknowledgement is not proof a human received an alert.
+Two-person unknown-delivery attestations, exact-text re-review of pending intents, and a default-off Slack scheduler alert adapter are local-tested foundations only. Attestations do not authorize retry; webhook acknowledgement is not proof a human received an alert.
 
 This diagram describes branch code, not deployed infrastructure. Queue/DLQ, reviewer identity, source rights, monitoring, Telegram delivery and safe operator recovery require independent staging tests. The probe is not a heartbeat or end-to-end delivery check. Do not enable public publishing or apply migrations against production based on local test results.
 

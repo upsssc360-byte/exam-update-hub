@@ -128,10 +128,11 @@ interface DeliveryItem {
 
 interface JournalItem {
   id: string; state: string; outcome_code: string | null; external_message_id: string | null;
-  updated_at: string; title: string; reviewed_text: string; source_url: string;
+  updated_at: string; title: string; reviewed_text: string; source_url: string; text_sha256:string; update_content_hash:string; reviewed_at:string; revoked_at:string|null;
   cancellation_reason: string | null; cancelled_by: string | null; cancelled_at: string | null;
 }
 interface JournalHealth { agedPending: boolean; staleSending: boolean; unknown: boolean; rejected: boolean }
+interface JournalRereview {id:string;publication_id:string;reviewer_id:string;evidence_ref:string;reviewed_at:string;revoked_by:string|null;revocation_reason:string|null;revoked_at:string|null}
 interface JournalResolution { id:string;publication_id:string;finding:string;reason:string;evidence_ref:string;external_message_id:string|null;proposer_id:string;proposed_at:string;confirmer_id:string|null;confirmed_at:string|null }
 interface JournalObservation { publication_id: string; external_message_id: string; observer_id: string; observed_at: string }
 
@@ -201,6 +202,8 @@ export function OperationsConsole() {
   const [deliveries, setDeliveries] = useState<DeliveryItem[]>([]);
   const [journal, setJournal] = useState<JournalItem[]>([]);
   const [observations, setObservations] = useState<JournalObservation[]>([]);
+  const [rereviews,setRereviews]=useState<JournalRereview[]>([]);
+  const [rereviewsTruncated,setRereviewsTruncated]=useState(false);
   const [historyView, setHistoryView] = useState<string | null>(null);
   const [historyId, setHistoryId] = useState<string | null>(null);
   const [historyNext, setHistoryNext] = useState<number | null>(null);
@@ -272,7 +275,7 @@ export function OperationsConsole() {
       setUpdates([]);
       setJobs([]);
       setDeliveries([]);
-      setJournal([]); setObservations([]); setResolutions([]); setHistoryView(null); setHistoryId(null); setHistoryNext(null); setJournalLoaded(false); setJournalTruncated(false);
+      setJournal([]); setObservations([]); setResolutions([]); setRereviews([]); setHistoryView(null); setHistoryId(null); setHistoryNext(null); setJournalLoaded(false); setJournalTruncated(false);
       setAuditLogs([]);
       setSubsystems([]);
       setErrorMsg(err instanceof Error ? err.message : 'Backend connection failed');
@@ -291,7 +294,7 @@ export function OperationsConsole() {
     setUpdates([]);
     setJobs([]);
     setDeliveries([]);
-    setJournal([]); setObservations([]); setResolutions([]); setHistoryView(null); setHistoryId(null); setHistoryNext(null); setJournalLoaded(false); setJournalTruncated(false);
+    setJournal([]); setObservations([]); setResolutions([]); setRereviews([]); setHistoryView(null); setHistoryId(null); setHistoryNext(null); setJournalLoaded(false); setJournalTruncated(false);
     setAuditLogs([]);
     setSubsystems(OFFLINE_FIXTURE_SUBSYSTEMS);
     setMode('offline_fixture');
@@ -318,9 +321,9 @@ export function OperationsConsole() {
     setLoading(true); setErrorMsg(null);
     try {
       const response = await apiFetch('/api/admin/publication-journal');
-      setJournal(response.publications ?? []); setObservations(response.observations ?? []); setResolutions(response.resolutions ?? []); setResolutionsTruncated(response.resolutionsTruncated === true); setJournalTruncated(response.truncated === true);
+      setJournal(response.publications ?? []); setObservations(response.observations ?? []); setResolutions(response.resolutions ?? []); setResolutionsTruncated(response.resolutionsTruncated === true); setRereviews(response.rereviews ?? []); setRereviewsTruncated(response.rereviewsTruncated === true); setJournalTruncated(response.truncated === true);
       setObservationsTruncated(response.observationsTruncated === true); setJournalHealth(response.health ?? null); setJournalLoaded(true);
-    } catch (err) { setJournal([]); setObservations([]); setResolutions([]); setHistoryView(null); setHistoryId(null); setHistoryNext(null); setJournalLoaded(false); setJournalTruncated(false); setObservationsTruncated(false); setJournalHealth(null); setErrorMsg(err instanceof Error ? err.message : 'Journal unavailable'); }
+    } catch (err) { setJournal([]); setObservations([]); setResolutions([]); setRereviews([]); setHistoryView(null); setHistoryId(null); setHistoryNext(null); setJournalLoaded(false); setJournalTruncated(false); setObservationsTruncated(false); setJournalHealth(null); setErrorMsg(err instanceof Error ? err.message : 'Journal unavailable'); }
     finally { setLoading(false); }
   }
   async function cancelPending(item: JournalItem) {
@@ -339,6 +342,24 @@ export function OperationsConsole() {
       setHistoryId(id);setHistoryView(JSON.stringify(result,null,2));setHistoryNext(result.nextOffset ?? null);}
     catch(err){setErrorMsg(err instanceof Error?err.message:'History unavailable');}
     finally{setLoading(false);}
+  }
+  async function rereview(item:JournalItem) {
+    if(item.state!=='pending' || item.cancellation_reason)return;
+    const reviewedText=window.prompt('Re-check the official source and review this exact frozen text. Any change is rejected:',item.reviewed_text);
+    if(!reviewedText)return;
+    const evidenceRef=window.prompt('Opaque review evidence reference (8–200 letters, digits, dot, dash, underscore or colon; no secrets):');
+    if(!evidenceRef || !window.confirm('Record a new signed review of exactly this text? It will expire after 24 hours and does not send a message.'))return;
+    setLoading(true);setErrorMsg(null);
+    try {await apiFetch(`/api/admin/publications/${item.id}/rereview/review`,'POST',{contentHash:item.update_content_hash,textHash:item.text_sha256,sourceUrl:item.source_url,reviewedText,evidenceRef});await loadJournal();}
+    catch(err){setErrorMsg(err instanceof Error?err.message:'Re-review rejected');}finally{setLoading(false);}
+  }
+  async function revokeRereview(item:JournalRereview) {
+    const reason=window.prompt('Revocation reason: incorrect_content, source_changed, or other_safety_hold');
+    if(!reason || !['incorrect_content','source_changed','other_safety_hold'].includes(reason))return;
+    if(!window.confirm('Revoke this signed re-review? An already claimed send cannot be stopped.'))return;
+    setLoading(true);setErrorMsg(null);
+    try {await apiFetch(`/api/admin/publications/${item.publication_id}/rereview/revoke`,'POST',{rereviewId:item.id,reason});await loadJournal();}
+    catch(err){setErrorMsg(err instanceof Error?err.message:'Revocation rejected');}finally{setLoading(false);}
   }
   async function proposeFinding(item:JournalItem) {
     const finding=window.prompt('Finding: delivered, not_delivered, or uncertain. These are human attestations, not provider proof.');
@@ -593,6 +614,7 @@ export function OperationsConsole() {
                   {journalTruncated && <p role="alert">More journal entries exist than this view displays.</p>}
                   {observationsTruncated && <p role="alert">More observations exist than this view displays.</p>}
                   {resolutionsTruncated && <p role="alert">More resolution records exist than this view displays.</p>}
+                  {rereviewsTruncated && <p role="alert">More re-reviews exist than this view displays; inspect paged history.</p>}
                   {journalHealth && Object.values(journalHealth).some(Boolean) && <p role="alert">
                     Attention: {[
                       journalHealth.agedPending && 'approved publication pending over 5 minutes',
@@ -608,6 +630,10 @@ export function OperationsConsole() {
                       <b>{item.title}</b><button type="button" disabled={mode !== 'connected' || loading} onClick={()=>loadHistory(item.id)}>Inspect full history</button><span>State: {item.state} · Outcome: {item.outcome_code ?? 'pending'} · {item.updated_at}</span>
                       {item.cancellation_reason && <span role="status">Permanently cancelled: {item.cancellation_reason} · {item.cancelled_by} · {item.cancelled_at}. No reactivation or resend.</span>}
                       {item.state === 'pending' && !item.cancellation_reason && <button type="button" className="nav-console-btn" disabled={mode !== 'connected' || loading} onClick={()=>cancelPending(item)}>Permanently cancel pending intent</button>}
+                      <span>Original review: {item.reviewed_at}{item.revoked_at ? ` · revoked ${item.revoked_at}` : ''}; expires after 24 hours.</span>
+                      {rereviews.filter(r=>r.publication_id===item.id).map(r=><div key={r.id}><span>Re-review {r.reviewer_id} · {r.reviewed_at} · evidence {r.evidence_ref}{r.revoked_at?` · revoked ${r.revoked_at} by ${r.revoked_by}`:''}</span>
+                        {!r.revoked_at && item.state==='pending' && !item.cancellation_reason && <button type="button" disabled={loading || mode !== 'connected'} onClick={()=>revokeRereview(r)}>Revoke re-review</button>}</div>)}
+                      {item.state==='pending' && !item.cancellation_reason && <button type="button" disabled={loading || mode !== 'connected'} onClick={()=>rereview(item)}>Re-review expired or revoked text</button>}
                       <span>Reviewed text:</span><pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{item.reviewed_text}</pre>
                       <a href={item.source_url} target="_blank" rel="noreferrer">Open official source</a>
                       {observations.filter(o=>o.publication_id===item.id).map(o=><span key={`${o.external_message_id}-${o.observer_id}`}>Human observation: message {o.external_message_id} · {o.observer_id} · {o.observed_at}</span>)}

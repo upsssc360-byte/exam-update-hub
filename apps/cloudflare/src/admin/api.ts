@@ -4,7 +4,7 @@
  * bounded rate limiting, and sanitized audit logging. Zero secrets ever returned.
  */
 
-import { handleReviewApproval, handlePublicationObservation, handlePublicationCancellation, handleResolution, handleManualPublicationSend } from '../security/review_api';
+import { handleReviewApproval, handlePublicationObservation, handlePublicationCancellation, handleResolution, handleManualPublicationSend, handleRereview } from '../security/review_api';
 import { inspectPublicationHealth } from '../telegram/reconciliation';
 import { getOrchestratorState, retryAgentExecution, runMasterOrchestrationCycle, setOrchestratorLifecycle } from '../agents/master_orchestrator';
 import { ensureAll14AgentsRegistered, listRegisteredAgents, type AgentId } from '../agents/registry';
@@ -212,7 +212,7 @@ export async function handleAdminRequest(
     if (env.REVIEW_APPROVAL_ENABLED !== 'true') return Response.json({error:'REVIEW_NOT_ENABLED'},{status:503});
     try {
       const publications = await listQuery(db, `SELECT j.id,j.state,j.outcome_code,j.external_message_id,j.updated_at,
-        u.title,r.reviewed_text,r.source_url, c.reason AS cancellation_reason,c.actor_id AS cancelled_by,c.cancelled_at FROM publication_journal j LEFT JOIN publication_cancellations c ON c.publication_id=j.id JOIN publication_reviews r ON r.id=j.review_id
+        u.title,r.reviewed_text,r.source_url,r.text_sha256,r.update_content_hash,r.reviewed_at,r.revoked_at, c.reason AS cancellation_reason,c.actor_id AS cancelled_by,c.cancelled_at FROM publication_journal j LEFT JOIN publication_cancellations c ON c.publication_id=j.id JOIN publication_reviews r ON r.id=j.review_id
         JOIN exam_updates u ON u.id=j.exam_update_id ORDER BY CASE j.state WHEN 'unknown' THEN 0 WHEN 'sending' THEN 1 WHEN 'rejected' THEN 2 WHEN 'pending' THEN 3 ELSE 4 END,j.updated_at DESC,j.id LIMIT 101`);
       const observations = await listQuery(db, `SELECT o.publication_id,o.external_message_id,o.observer_id,o.observed_at
         FROM publication_observations o WHERE o.publication_id IN
@@ -220,10 +220,13 @@ export async function handleAdminRequest(
       const resolutions=await listQuery(db, `SELECT p.id,p.publication_id,p.finding,p.reason,p.evidence_ref,p.external_message_id,p.proposer_id,p.proposed_at,
         c.confirmer_id,c.confirmed_at FROM publication_resolution_proposals p LEFT JOIN publication_resolution_confirmations c ON c.proposal_id=p.id
         ORDER BY p.proposed_at DESC,p.id LIMIT 201`);
+      const rereviews=await listQuery(db,`SELECT n.id,n.publication_id,n.reviewer_id,n.evidence_ref,n.reviewed_at,x.actor_id AS revoked_by,x.reason AS revocation_reason,x.revoked_at
+        FROM publication_rereviews n LEFT JOIN publication_rereview_revocations x ON x.rereview_id=n.id ORDER BY n.reviewed_at DESC,n.id LIMIT 201`);
       const health=await inspectPublicationHealth(db,now);
       return Response.json({publications:publications.slice(0,100),truncated:publications.length>100,
         observations:observations.slice(0,200),observationsTruncated:observations.length>200,
-        resolutions:resolutions.slice(0,200),resolutionsTruncated:resolutions.length>200,health},{headers:{'cache-control':'no-store'}});
+        resolutions:resolutions.slice(0,200),resolutionsTruncated:resolutions.length>200,
+        rereviews:rereviews.slice(0,200),rereviewsTruncated:rereviews.length>200,health},{headers:{'cache-control':'no-store'}});
     } catch { return Response.json({error:'JOURNAL_UNAVAILABLE_OR_MIGRATION_MISSING'},{status:503}); }
   }
   // Per-intent, paged history avoids silently treating the bounded overview as complete.
@@ -242,13 +245,18 @@ export async function handleAdminRequest(
       if(!detail)return Response.json({error:'NOT_FOUND'},{status:404});
       const proposals=await listQuery(db,`SELECT p.*,c.confirmer_id,c.confirmed_at FROM publication_resolution_proposals p
         LEFT JOIN publication_resolution_confirmations c ON c.proposal_id=p.id WHERE p.publication_id=? ORDER BY p.proposed_at,p.id LIMIT 101 OFFSET ?`,id,offset);
+      const rereviews=await listQuery(db,`SELECT n.*,x.actor_id AS revoked_by,x.reason AS revocation_reason,x.revoked_at FROM publication_rereviews n
+        LEFT JOIN publication_rereview_revocations x ON x.rereview_id=n.id WHERE n.publication_id=? ORDER BY n.reviewed_at,n.id LIMIT 101 OFFSET ?`,id,offset);
       const observations=await listQuery(db,`SELECT * FROM publication_observations WHERE publication_id=? ORDER BY observed_at,id LIMIT 101 OFFSET ?`,id,offset);
       const audit=await listQuery(db,`SELECT id,actor_type,actor_id,action,result,metadata_json,created_at FROM audit_logs
         WHERE resource_type='publication' AND resource_id=? ORDER BY created_at,id LIMIT 101 OFFSET ?`,id,offset);
-      return Response.json({detail,proposals:proposals.slice(0,100),observations:observations.slice(0,100),audit:audit.slice(0,100),
-        nextOffset:Math.max(proposals.length,observations.length,audit.length)>100?offset+100:null},{headers:{'cache-control':'no-store'}});
+      return Response.json({detail,proposals:proposals.slice(0,100),rereviews:rereviews.slice(0,100),observations:observations.slice(0,100),audit:audit.slice(0,100),
+        nextOffset:Math.max(proposals.length,rereviews.length,observations.length,audit.length)>100?offset+100:null},{headers:{'cache-control':'no-store'}});
     }catch{return Response.json({error:'HISTORY_UNAVAILABLE'},{status:503});}
   }
+  const rereview=path.match(/^\/api\/admin\/publications\/([A-Za-z0-9_-]+)\/rereview\/(review|revoke)$/);
+  if(request.method==='POST' && rereview)return handleRereview(request,db,env,rereview[1],rereview[2] as 'review'|'revoke',now);
+
   const manualSend=path.match(/^\/api\/admin\/publications\/([A-Za-z0-9_-]+)\/send$/);
   if(request.method==='POST' && manualSend)return handleManualPublicationSend(request,db,env,manualSend[1],now);
 

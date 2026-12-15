@@ -1,6 +1,7 @@
 /** Same-origin, individually authenticated approval endpoint, off by default. */
 import type { AtomicDatabase } from '../outbox/create';
 import { createReviewerVerifier, type ReviewerAccessPolicy } from './reviewer_identity';
+import { rereviewPublication, revokeRereview } from './publication_rereview';
 import { sendReviewedManually } from '../telegram/manual_sender';
 import { proposeResolution, confirmResolution } from '../telegram/resolution';
 import { approveReviewedText } from './reviewer_approval';
@@ -158,4 +159,30 @@ export async function handleManualPublicationSend(request:Request,db:AtomicDatab
     if(result==='not_claimed')return Response.json({error:'PUBLICATION_NOT_CLAIMED'},{status:409});
     return Response.json({result,retry:'forbidden'},{headers:{'cache-control':'no-store'}});
   }catch{return Response.json({error:'PUBLICATION_SEND_FAILED_CHECK_JOURNAL_DO_NOT_RETRY'},{status:503});}
+}
+
+/** A fresh exact-text decision or its revocation; no new intent or retry. */
+export async function handleRereview(request:Request,db:AtomicDatabase,config:ReviewApiConfig,publicationId:string,mode:'review'|'revoke',now:Date):Promise<Response> {
+ if(config.REVIEW_APPROVAL_ENABLED!=='true')return Response.json({error:'REVIEW_NOT_ENABLED'},{status:503});
+ const origin=request.headers.get('Origin');if(!origin || origin!==new URL(request.url).origin)return Response.json({error:'REVIEW_ORIGIN_REJECTED'},{status:403});
+ if(!/^application\/json(?:\s*;|$)/i.test(request.headers.get('content-type')??''))return Response.json({error:'INVALID_CONTENT_TYPE'},{status:415});
+ const assertion=request.headers.get('cf-access-jwt-assertion')??'';if(!assertion || assertion.length>8192)return Response.json({error:'REVIEW_IDENTITY_REQUIRED'},{status:401});
+ let verifyReviewer;try{verifyReviewer=createReviewerVerifier({issuer:config.REVIEW_ACCESS_ISSUER??'',audience:config.REVIEW_ACCESS_AUDIENCE??'',
+ humanSubjects:(config.REVIEW_ACCESS_SUBJECTS??'').split(',').map(x=>x.trim()).filter(Boolean)});}catch{return Response.json({error:'REVIEW_ACCESS_NOT_CONFIGURED'},{status:503});}
+ let body:unknown;try{body=await readBoundedJson(request);}catch{return Response.json({error:'INVALID_OR_OVERSIZED_BODY'},{status:400});}
+ if(!body || typeof body!=='object' || Array.isArray(body))return Response.json({error:'INVALID_BODY'},{status:400});
+ const data=body as Record<string,unknown>,common={db,publicationId,assertion,verifyReviewer,now};
+ try {let result;
+ if(mode==='review' && Object.keys(data).sort().join(',')==='contentHash,evidenceRef,reviewedText,sourceUrl,textHash' &&
+   typeof data.contentHash==='string' && typeof data.evidenceRef==='string' && typeof data.reviewedText==='string' &&
+   typeof data.sourceUrl==='string' && typeof data.textHash==='string')
+   result=await rereviewPublication({...common,contentHash:data.contentHash,evidenceRef:data.evidenceRef,reviewedText:data.reviewedText,sourceUrl:data.sourceUrl,textHash:data.textHash});
+ else if(mode==='revoke' && Object.keys(data).sort().join(',')==='reason,rereviewId' && typeof data.reason==='string' && typeof data.rereviewId==='string')
+   result=await revokeRereview({...common,reason:data.reason,rereviewId:data.rereviewId});
+ else return Response.json({error:'INVALID_BODY'},{status:400});
+ if(result==='unauthorized')return Response.json({error:'REVIEW_UNAUTHORIZED'},{status:403});
+ if(result==='invalid')return Response.json({error:'INVALID_BODY'},{status:400});
+ if(result==='conflict')return Response.json({error:'REREVIEW_CONFLICT'},{status:409});
+ return Response.json({ok:true,decision:mode==='review'?'fresh_review_recorded':'review_revoked',publication:'pending_not_sent'});
+ }catch{return Response.json({error:'REREVIEW_STORAGE_FAILED'},{status:503});}
 }
