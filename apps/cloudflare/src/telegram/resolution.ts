@@ -27,7 +27,8 @@ export async function confirmResolution(input:Auth & {proposalId:string}):Promis
   const result=await input.db.prepare(`INSERT INTO publication_resolution_confirmations(publication_id,proposal_id,confirmer_id,confirmed_at)
     SELECT p.publication_id,p.id,?,? FROM publication_resolution_proposals p JOIN publication_journal j ON j.id=p.publication_id
     WHERE p.id=? AND p.publication_id=? AND j.state='unknown' AND p.finding IN ('delivered','not_delivered')
-    AND p.proposer_id<>? AND p.proposed_at<=? ON CONFLICT DO NOTHING`)
+    AND p.proposer_id<>? AND p.proposed_at<=?
+    AND NOT EXISTS(SELECT 1 FROM publication_resolution_confirmations c WHERE c.publication_id=p.publication_id OR c.proposal_id=p.id) ON CONFLICT DO NOTHING`)
     .bind(who,input.now.toISOString(),input.proposalId,input.publicationId,who,input.now.toISOString()).run();
   return result.meta.changes>0?'recorded':'conflict';
 }

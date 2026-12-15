@@ -38,7 +38,8 @@ export async function revokeRereview(input:Common & {rereviewId:string;reason:st
  const who=await actor(input);if(!who)return 'unauthorized';
  const res=await input.db.prepare(`INSERT INTO publication_rereview_revocations(rereview_id,actor_id,reason,revoked_at)
  SELECT r.id,?,?,? FROM publication_rereviews r JOIN publication_journal j ON j.id=r.publication_id
- WHERE r.id=? AND j.id=? AND j.state='pending' ON CONFLICT DO NOTHING`)
+ WHERE r.id=? AND j.id=? AND j.state='pending'
+ AND NOT EXISTS(SELECT 1 FROM publication_rereview_revocations x WHERE x.rereview_id=r.id) ON CONFLICT DO NOTHING`)
  .bind(who,input.reason,input.now.toISOString(),input.rereviewId,input.publicationId).run();
  return res.meta.changes>0?'recorded':'conflict';
 }

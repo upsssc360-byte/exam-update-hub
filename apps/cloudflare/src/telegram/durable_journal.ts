@@ -64,11 +64,12 @@ export async function enqueueReviewedPublication(db: AtomicDatabase, reviewId: s
     WHERE r.id=? AND r.revoked_at IS NULL AND u.verification_status='VERIFIED'
       AND u.content_hash=r.update_content_hash AND u.official_source_url=r.source_url AND u.approved_by=r.reviewer_id AND u.approved_at IS NOT NULL
       AND r.reviewed_at>=u.approved_at
+      AND NOT EXISTS (SELECT 1 FROM publication_journal existing WHERE existing.exam_update_id=r.exam_update_id AND existing.destination=?)
       AND json_array_length(u.conflict_flags_json)=0
       AND EXISTS (SELECT 1 FROM approvals a WHERE a.resource_type='exam_update' AND a.resource_id=u.id
         AND a.approval_status='approved' AND a.approved_by=r.reviewer_id AND a.reviewed_at=u.approved_at)
     ON CONFLICT(exam_update_id,destination) DO NOTHING`)
-    .bind(crypto.randomUUID(),PUBLIC_DESTINATION,timestamp,timestamp,reviewId).run();
+    .bind(crypto.randomUUID(),PUBLIC_DESTINATION,timestamp,timestamp,reviewId,PUBLIC_DESTINATION).run();
   return result.meta.changes > 0;
 }
 

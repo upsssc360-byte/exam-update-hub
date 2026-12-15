@@ -84,13 +84,34 @@ describe('durable publication journal (local D1 and mock transport only)',()=>{
   beforeEach(async()=>{
     mf=new Miniflare(convertV4MiniflareOptions({modules:true,script:'export default {fetch(){return new Response("local")}}',d1Databases:['DB']}));
     db=await mf.getD1Database('DB') as unknown as AtomicDatabase;
-    for (const file of ['0001_initial_schema.sql','0002_job_indexes.sql','0003_approval_system.sql','0004_transactional_outbox.sql','0005_source_intelligence.sql','0008_publication_journal.sql','0009_publication_observations.sql','0011_publication_cancellations.sql','0012_publication_resolutions.sql','0014_publication_rereviews.sql','0015_publication_successors.sql','0016_source_lifecycle_and_audit.sql'])
+    for (const file of ['0001_initial_schema.sql','0002_job_indexes.sql','0003_approval_system.sql','0004_transactional_outbox.sql','0005_source_intelligence.sql','0006_orchestration_and_telegram.sql','0008_publication_journal.sql','0009_publication_observations.sql','0011_publication_cancellations.sql','0012_publication_resolutions.sql','0014_publication_rereviews.sql','0015_publication_successors.sql','0016_source_lifecycle_and_audit.sql','0018_publication_integrity.sql'])
       for (const statement of statements(readFileSync(`apps/cloudflare/migrations/${file}`,'utf8'))) await db.prepare(statement).run();
     await db.prepare(`INSERT INTO source_profiles(id,organization,jurisdiction,official_domain,verification_status,enabled,sections_json,last_verified_at,created_at,updated_at)
       VALUES('agency','Agency','central','agency.gov.in','VERIFIED',1,?,?,?,?)`).bind(
         JSON.stringify({notices:{status:'VERIFIED',url:'https://agency.gov.in/notice',evidence:'reviewed fixture'}}),time,time,time).run();
   });
   afterEach(async()=>{if(mf) await mf.dispose();});
+  it('rejects replacement and conflicting upsert of an unknown journal in local D1',async()=>{
+    const review=await seed();
+    const id=await intent(review);
+    const t=clock.toISOString();
+    await db.prepare("UPDATE publication_journal SET state='sending',claim_token='fixture',claimed_at=?,claim_day='2026-12-01',updated_at=? WHERE id=?").bind(t,t,id).run();
+    await db.prepare("UPDATE publication_journal SET state='unknown',outcome_code='AMBIGUOUS_SEND',updated_at=? WHERE id=?").bind(t,id).run();
+    const before=await db.prepare('SELECT * FROM publication_journal WHERE id=?').bind(id).first();
+    const auditsBefore=await db.prepare("SELECT count(*) AS n FROM audit_logs WHERE resource_type='publication' AND resource_id=?").bind(id).first();
+    const sql=[
+      "INSERT OR REPLACE INTO publication_journal SELECT * FROM publication_journal WHERE id=?",
+      "REPLACE INTO publication_journal SELECT * FROM publication_journal WHERE id=?",
+      "INSERT INTO publication_journal SELECT * FROM publication_journal WHERE id=? ON CONFLICT DO UPDATE SET state='pending'",
+      "INSERT OR REPLACE INTO publication_journal(id,exam_update_id,review_id,destination,state,created_at,updated_at) SELECT 'other-id',exam_update_id,review_id,destination,'pending',created_at,updated_at FROM publication_journal WHERE id=?",
+    ];
+    for(const statement of sql){
+      await expect(db.prepare(statement).bind(id).run()).rejects.toThrow();
+      expect(await db.prepare('SELECT * FROM publication_journal WHERE id=?').bind(id).first()).toEqual(before);
+      expect(await db.prepare("SELECT count(*) AS n FROM audit_logs WHERE resource_type='publication' AND resource_id=?").bind(id).first()).toEqual(auditsBefore);
+    }
+    expect((await db.prepare('PRAGMA foreign_key_check').all()).results).toEqual([]);
+  });
   it('records signed individual approval then sends through a mocked journal path',async()=>{
     await seedPending();const auth=await verifiedToken();
     const result=await approveReviewedText({db,updateId:'pending',expectedContentHash,expectedSourceUrl,reviewedText:text,...auth,now:clock});
@@ -405,7 +426,7 @@ describe('publication cancellation (local D1 only)',()=>{
   beforeEach(async()=>{
     mf=new Miniflare(convertV4MiniflareOptions({modules:true,script:'export default {fetch(){return new Response("local")}}',d1Databases:['DB']}));
     db=await mf.getD1Database('DB') as unknown as AtomicDatabase;
-    for(const file of ['0001_initial_schema.sql','0002_job_indexes.sql','0003_approval_system.sql','0004_transactional_outbox.sql','0005_source_intelligence.sql','0008_publication_journal.sql','0009_publication_observations.sql','0011_publication_cancellations.sql','0012_publication_resolutions.sql','0014_publication_rereviews.sql','0015_publication_successors.sql','0016_source_lifecycle_and_audit.sql'])
+    for(const file of ['0001_initial_schema.sql','0002_job_indexes.sql','0003_approval_system.sql','0004_transactional_outbox.sql','0005_source_intelligence.sql','0006_orchestration_and_telegram.sql','0008_publication_journal.sql','0009_publication_observations.sql','0011_publication_cancellations.sql','0012_publication_resolutions.sql','0014_publication_rereviews.sql','0015_publication_successors.sql','0016_source_lifecycle_and_audit.sql','0018_publication_integrity.sql'])
       for(const sql of statements(readFileSync(`apps/cloudflare/migrations/${file}`,'utf8')))await db.prepare(sql).run();
     await db.prepare(`INSERT INTO source_profiles(id,organization,jurisdiction,official_domain,verification_status,enabled,sections_json,last_verified_at,created_at,updated_at)
       VALUES('agency','Agency','central','agency.gov.in','VERIFIED',1,?,?,?,?)`).bind(JSON.stringify({notices:{status:'VERIFIED',url:'https://agency.gov.in/notice',evidence:'fixture'}}),time,time,time).run();
@@ -682,7 +703,7 @@ describe('source authority fences in local D1 (mock sender only)',()=>{
   beforeEach(async()=>{
     mf=new Miniflare(convertV4MiniflareOptions({modules:true,script:'export default {fetch(){return new Response("local")}}',d1Databases:['DB']}));
     db=await mf.getD1Database('DB') as unknown as AtomicDatabase;
-    for(const file of ['0001_initial_schema.sql','0002_job_indexes.sql','0003_approval_system.sql','0004_transactional_outbox.sql','0005_source_intelligence.sql','0008_publication_journal.sql','0009_publication_observations.sql','0011_publication_cancellations.sql','0012_publication_resolutions.sql','0014_publication_rereviews.sql','0015_publication_successors.sql','0016_source_lifecycle_and_audit.sql','0017_source_authority_fences.sql'])
+    for(const file of ['0001_initial_schema.sql','0002_job_indexes.sql','0003_approval_system.sql','0004_transactional_outbox.sql','0005_source_intelligence.sql','0006_orchestration_and_telegram.sql','0008_publication_journal.sql','0009_publication_observations.sql','0011_publication_cancellations.sql','0012_publication_resolutions.sql','0014_publication_rereviews.sql','0015_publication_successors.sql','0016_source_lifecycle_and_audit.sql','0017_source_authority_fences.sql','0018_publication_integrity.sql'])
       for(const sql of statements(readFileSync(`apps/cloudflare/migrations/${file}`,'utf8')))await db.prepare(sql).run();
     await db.prepare(`INSERT INTO source_profiles(id,organization,jurisdiction,official_domain,verification_status,enabled,sections_json,last_verified_at,created_at,updated_at)
       VALUES('agency','Agency','central','agency.gov.in','VERIFIED',1,?,?,?,?)`).bind(JSON.stringify({notices:{status:'VERIFIED',url:'https://agency.gov.in/notice',evidence:'fixture'}}),stamp,stamp,stamp).run();

@@ -45,14 +45,16 @@ export async function confirmSuccessor(i:Common & {parentId:string;proposalId:st
  AND r.revoked_at IS NULL AND u.verification_status='VERIFIED' AND u.content_hash=p.content_hash AND u.official_source_url=p.source_url AND json_array_length(u.conflict_flags_json)=0
  AND u.approved_by=r.reviewer_id AND u.approved_at IS NOT NULL AND r.reviewed_at>=u.approved_at
  AND EXISTS(SELECT 1 FROM approvals a WHERE a.resource_type='exam_update' AND a.resource_id=u.id AND a.approval_status='approved' AND a.approved_by=r.reviewer_id AND a.reviewed_at=u.approved_at)
- AND s.enabled=1 AND s.verification_status='VERIFIED' AND s.last_verified_at IS NOT NULL ON CONFLICT DO NOTHING`)
+ AND s.enabled=1 AND s.verification_status='VERIFIED' AND s.last_verified_at IS NOT NULL
+ AND NOT EXISTS(SELECT 1 FROM publication_successors existing WHERE existing.parent_id=p.parent_id OR existing.proposal_id=p.id) ON CONFLICT DO NOTHING`)
  .bind(crypto.randomUUID(),who,t,t,i.proposalId,i.parentId,who,cutoff,t).run();return res.meta.changes>0?'recorded':'conflict';
 }
 export async function cancelSuccessor(i:Common & {successorId:string;reason:string}):Promise<Result>{
  if(!idValid(i.successorId)||!['incorrect_content','source_changed','other_safety_hold'].includes(i.reason))return 'invalid';
  const who=await actor(i);if(!who)return 'unauthorized';
  const res=await i.db.prepare(`INSERT INTO publication_successor_cancellations(successor_id,actor_id,reason,cancelled_at)
- SELECT id,?,?,? FROM publication_successors WHERE id=? AND state='pending' ON CONFLICT DO NOTHING`)
+ SELECT n.id,?,?,? FROM publication_successors n WHERE n.id=? AND n.state='pending'
+ AND NOT EXISTS(SELECT 1 FROM publication_successor_cancellations c WHERE c.successor_id=n.id) ON CONFLICT DO NOTHING`)
  .bind(who,i.reason,i.now.toISOString(),i.successorId).run();return res.meta.changes>0?'recorded':'conflict';
 }
 interface Candidate extends Source {reviewed_text:string;text_sha256:string;source_url:string}

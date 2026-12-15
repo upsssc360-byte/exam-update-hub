@@ -45,6 +45,7 @@ export async function approveReviewedText(input: {
     WHERE u.id=? AND u.verification_status='VERIFIED' AND u.approved_by=? AND u.approved_at=?
       AND EXISTS(SELECT 1 FROM approvals a WHERE a.resource_type='exam_update' AND a.resource_id=u.id
         AND a.approval_status='approved' AND a.approved_by=? AND a.reviewed_at=?)
+      AND NOT EXISTS(SELECT 1 FROM publication_reviews existing WHERE existing.exam_update_id=u.id AND existing.update_content_hash=u.content_hash)
     ON CONFLICT(exam_update_id,update_content_hash) DO NOTHING`)
     .bind(reviewId,identity.actorId,input.reviewedText,textHash,time,input.updateId,identity.actorId,time,identity.actorId,time);
   const intent=db.prepare(`INSERT INTO publication_journal(id,exam_update_id,review_id,destination,state,created_at,updated_at)

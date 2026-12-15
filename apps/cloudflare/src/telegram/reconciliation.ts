@@ -19,8 +19,9 @@ export async function recordObservedMessage(input: {
   const result = await input.db.prepare(`INSERT INTO publication_observations
     (id,publication_id,external_message_id,observer_id,observed_at)
     SELECT ?,id,?,?,? FROM publication_journal WHERE id=? AND state='unknown'
+    AND NOT EXISTS (SELECT 1 FROM publication_observations WHERE external_message_id=?)
     ON CONFLICT DO NOTHING`)
-    .bind(crypto.randomUUID(),String(input.messageId),identity.actorId,input.now.toISOString(),input.publicationId).run();
+    .bind(crypto.randomUUID(),String(input.messageId),identity.actorId,input.now.toISOString(),input.publicationId,String(input.messageId)).run();
   // The audit trigger adds a row, so changes can exceed one.
   return result.meta.changes > 0 ? 'recorded' : 'already_recorded_or_not_unknown';
 }
@@ -65,7 +66,8 @@ export async function cancelPendingPublication(input:{db:AtomicDatabase;publicat
   const identity=await input.verifyReviewer(input.assertion,input.now);
   if(!identity || !/^cf-access:[A-Za-z0-9:_-]{1,110}$/.test(identity.actorId))return 'unauthorized';
   const result=await input.db.prepare(`INSERT INTO publication_cancellations(publication_id,actor_id,reason,cancelled_at)
-    SELECT id,?,?,? FROM publication_journal WHERE id=? AND state='pending' ON CONFLICT DO NOTHING`)
+    SELECT j.id,?,?,? FROM publication_journal j WHERE j.id=? AND j.state='pending'
+    AND NOT EXISTS(SELECT 1 FROM publication_cancellations c WHERE c.publication_id=j.id) ON CONFLICT DO NOTHING`)
     .bind(identity.actorId,input.reason,input.now.toISOString(),input.publicationId).run();
   return result.meta.changes>0?'cancelled':'not_pending_or_already_cancelled';
 }
