@@ -14,8 +14,13 @@ describe('reviewed text Telegram transport (mock only; no live calls)',()=>{
     expect(result).toEqual({kind:'sent',messageId:42});expect(mock).toHaveBeenCalledOnce();
     const [url,init]=mock.mock.calls[0] as unknown as [string,RequestInit];
     expect(url).toMatch(/^https:\/\/api\.telegram\.org\/bot[^/]+\/sendMessage$/);
-    expect(init.redirect).toBe('error'); expect(init.signal).toBeDefined();
+    expect(init.redirect).toBe('manual'); expect(init.signal).toBeDefined();
     expect(JSON.parse(String(init.body))).toEqual({chat_id:PUBLIC_DESTINATION,text:message,link_preview_options:{is_disabled:true}});
+  });
+  it('never follows a redirect and records an ambiguous result',async()=>{
+    const mock=vi.fn(async()=>new Response(null,{status:302,headers:{location:'https://127.0.0.1/internal'}}));
+    expect(await createReviewedTextTransport(token,mock as typeof fetch).sendText(PUBLIC_DESTINATION,message)).toEqual({kind:'unknown'});
+    expect(mock).toHaveBeenCalledOnce();expect((mock.mock.calls[0] as unknown as [string,RequestInit])[1].redirect).toBe('manual');
   });
   it('refuses an alternate destination or invalid/oversized content before network',async()=>{
     const mock=vi.fn(async()=>json(good));const sender=createReviewedTextTransport(token,mock as typeof fetch);

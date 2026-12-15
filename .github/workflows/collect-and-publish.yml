@@ -1,6 +1,6 @@
 # Safety hold: this legacy runner does not share the reviewed journal sender.
 # It must not receive production tokens or run on a timer until an independently
-# verified replacement is approved. Manual dry runs may still access external sites.
+# verified replacement is approved. The Python CLI currently hard-holds even dry runs.
 name: Legacy collector safety-held dry run
 
 on:

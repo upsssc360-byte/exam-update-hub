@@ -38,14 +38,19 @@ class SchemaTests(unittest.TestCase):
                                   'publication_resolution_proposals', 'publication_resolution_confirmations',
                                   'safety_alert_attempts', 'publication_rereviews', 'publication_rereview_revocations',
                                   'publication_successor_proposals', 'publication_successors', 'publication_successor_cancellations',
-                                  'source_rights_evidence', 'source_evidence_revocations', 'source_version_events'})
+                                  'source_rights_evidence', 'source_evidence_revocations', 'source_version_events',
+                                  'source_fetch_permissions', 'publication_source_bindings'})
         self.assertEqual(self.db.execute('PRAGMA foreign_keys').fetchone()[0], 1)
         self.assertEqual(self.db.execute('PRAGMA foreign_key_check').fetchall(), [])
 
     def test_source_evidence_revocation_is_immutable_and_disables_verified_content(self):
         self.db.execute("INSERT INTO source_profiles(id,organization,jurisdiction,official_domain,verification_status,enabled,created_at,updated_at) VALUES('agency','Agency','central','agency.gov.in','VERIFIED',1,?,?)", (NOW, NOW))
-        self.db.execute("""INSERT INTO exam_updates(id,source_id,organization,exam_name,category,title,official_source_url,first_detected_at,last_checked_at,verification_status,confidence_score,content_hash,deduplication_key,source_adapter_id,created_at,updated_at) VALUES('u','agency','A','E','notice','T','https://agency.gov.in/n',?,?,'VERIFIED',1,?,'dedup','adapter',?,?)""", (NOW, NOW, 'a'*64, NOW, NOW))
+        self.db.execute("""INSERT INTO exam_updates(id,source_id,organization,exam_name,category,title,official_source_url,first_detected_at,last_checked_at,verification_status,confidence_score,content_hash,deduplication_key,source_adapter_id,created_at,updated_at) VALUES('u','agency','A','E','notice','T','https://agency.gov.in/n',?,?,'VERIFICATION_PENDING',1,?,'dedup','adapter',?,?)""", (NOW, NOW, 'a'*64, NOW, NOW))
         self.db.execute("""INSERT INTO source_rights_evidence VALUES('e','agency','agency.gov.in','OWNER-REF','TERMS-REF','CRAWL-REF','allowed','allowed','allowed','allowed','cf-access:human',?,'2027-01-01T00:00:00Z')""", (NOW,))
+        self.db.execute("UPDATE source_profiles SET last_verified_at=? WHERE id='agency'", (NOW,))
+        self.db.execute("INSERT INTO source_fetch_permissions VALUES('e','allowed','cf-access:human',?)", (NOW,))
+        self.db.execute("INSERT INTO source_version_events VALUES('v','agency','u','baseline',NULL,?,'CASE-1111','cf-access:human',?)", ('b'*64, NOW))
+        self.db.execute("UPDATE exam_updates SET verification_status='VERIFIED',approved_at=? WHERE id='u'", (NOW,))
         self.assertEqual(self.db.execute("SELECT enabled FROM source_profiles WHERE id='agency'").fetchone()[0], 1)  # evidence never enables a source
         with self.assertRaises(sqlite3.IntegrityError):
             self.db.execute("UPDATE source_rights_evidence SET storage_permission='denied' WHERE id='e'")

@@ -12,6 +12,7 @@ import { pollReviewedSource } from './collection/source_poll';
 import { reconcilePublications } from './telegram/reconciliation';
 import { emitSafetyAlert } from './monitoring/alert_adapter';
 import { handleSafetyProbe } from './monitoring/safety_probe';
+import { reconcileExpiredSourceRights } from './sources/rights_reconciliation';
 
 export default {
   async fetch(request: Request, env: WorkerRuntimeEnv = {}): Promise<Response> {
@@ -50,12 +51,14 @@ export default {
     const publications = reconcilePublications({db:env.DB,now:new Date(),
       enabled:env.PUBLICATION_RECONCILIATION_ENABLED==='true',
       deploymentVerified:env.PUBLICATION_RECONCILIATION_DEPLOYMENT_VERIFIED==='true'});
-    // Wait for both independent components even if one fails, and expose only
+    const rights = reconcileExpiredSourceRights({db:env.DB,now:new Date(),enabled:env.SOURCE_RIGHTS_EXPIRY_RECONCILIATION_ENABLED==='true'});
+    // Wait for independent components even if one fails, and expose only
     // sanitized status codes. No publication send or retry is performed here.
-    const observable=Promise.allSettled([work,publications]).then(([source,journal])=>{
-      if(source.status==='rejected' || journal.status==='rejected')throw new Error('SCHEDULED_COMPONENT_FAILED');
+    const observable=Promise.allSettled([work,publications,rights]).then(([source,journal,rightsResult])=>{
+      if(source.status==='rejected' || journal.status==='rejected' || rightsResult.status==='rejected')throw new Error('SCHEDULED_COMPONENT_FAILED');
       if(source.value.issues>0 || (env.SOURCE_POLL_SCHEDULER_ENABLED==='true' && !source.value.executed))
         throw new Error(source.value.reason);
+      if(rightsResult.value>0)throw new Error('SOURCE_RIGHTS_REVIEW_REQUIRED');
       if(journal.value.executed && journal.value.health && Object.values(journal.value.health).some(Boolean))
         throw new Error('PUBLICATION_RECONCILIATION_REQUIRED');
       if(!source.value.executed)console.warn(source.value.reason);

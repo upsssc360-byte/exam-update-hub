@@ -55,10 +55,15 @@ export function createReviewedTextTransport(token: string, fetchImpl: typeof fet
         });
         const work = (async () => {
           const response = await fetchImpl(endpoint, {
-            method: 'POST', redirect: 'error', signal: controller.signal,
+            method: 'POST', redirect: 'manual', signal: controller.signal,
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify({ chat_id: PUBLIC_DESTINATION, text, link_preview_options: { is_disabled: true } }),
           });
+          // Never follow redirects, even for a nominally well-formed provider body.
+          if (response.status >= 300 && response.status < 400) {
+            if (response.body) void response.body.cancel().catch(() => {});
+            return {kind:'unknown'} as const;
+          }
           // Do not trust an HTTP error without a matching well-formed API error.
           const data = await readLimited(response, controller.signal);
           if (!data || typeof data !== 'object' || Array.isArray(data)) return { kind: 'unknown' } as const;

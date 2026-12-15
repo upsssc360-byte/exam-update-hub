@@ -19,7 +19,7 @@ export async function emitSafetyAlert(input:{db?:AtomicDatabase;enabled:boolean;
     const message=input.event==='scheduled_tick_failed'
       ? 'Exam Update Hub: CRITICAL scheduled component failed. Check the operator runbook; do not blindly retry publication.'
       : 'Exam Update Hub: scheduler heartbeat tick. This does not prove system health or message delivery.';
-    const result=await Promise.race([(input.fetchImpl??fetch)(url.toString(),{method:'POST',redirect:'error',signal:controller.signal,
+    const result=await Promise.race([(input.fetchImpl??fetch)(url.toString(),{method:'POST',redirect:'manual',signal:controller.signal,
       headers:{'content-type':'application/json'},body:JSON.stringify({text:message})}),timeout]);
     if(result.ok)state='accepted';
     if(result.body)void result.body.cancel().catch(()=>{});

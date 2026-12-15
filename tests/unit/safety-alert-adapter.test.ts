@@ -30,7 +30,7 @@ describe('safety alert adapter (local D1 and mock HTTP only)',()=>{
     expect(calls).toBe(0);
   });
   it('atomically deduplicates concurrent alerts and persists only sanitized status',async()=>{
-    let calls=0;const mock:typeof fetch=async(_url,init)=>{calls++;expect(init?.redirect).toBe('error');
+    let calls=0;const mock:typeof fetch=async(_url,init)=>{calls++;expect(init?.redirect).toBe('manual');
       expect(JSON.parse(String(init?.body)).text).toContain('CRITICAL');return new Response('ok');};
     const results=await Promise.all([emitSafetyAlert({...base,db,fetchImpl:mock}),emitSafetyAlert({...base,db,fetchImpl:mock})]);
     expect(results.sort()).toEqual(['accepted','deduplicated']);expect(calls).toBe(1);
@@ -44,6 +44,11 @@ describe('safety alert adapter (local D1 and mock HTTP only)',()=>{
     await worker.scheduled({}, {DB:db,SAFETY_ALERTS_ENABLED:'true',SAFETY_ALERTS_DEPLOYMENT_VERIFIED:'true',SAFETY_ALERT_WEBHOOK_URL:hook});
     expect(mock).toHaveBeenCalledOnce();const row=await db.prepare('SELECT event_type,severity,state FROM safety_alert_attempts').first();
     expect(row).toEqual({event_type:'scheduled_tick_heartbeat',severity:'routine',state:'accepted'});
+  });
+  it('does not follow an alert redirect or claim endpoint acknowledgement',async()=>{
+    let calls=0;const mock:typeof fetch=async(_url,init)=>{calls++;expect(init?.redirect).toBe('manual');return new Response(null,{status:302,headers:{location:'https://127.0.0.1/internal'}});};
+    expect(await emitSafetyAlert({...base,db,fetchImpl:mock})).toBe('unknown');
+    expect(await emitSafetyAlert({...base,db,fetchImpl:mock})).toBe('deduplicated');expect(calls).toBe(1);
   });
   it('records timeout as unknown and suppresses automatic reattempt in the same window',async()=>{
     let calls=0;const mock:typeof fetch=async()=>{calls++;return new Promise<Response>(()=>{});};

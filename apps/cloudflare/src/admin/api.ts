@@ -23,6 +23,7 @@ export interface WorkerRuntimeEnv extends Record<string, unknown> {
   JOBS_DLQ?: { send(msg: unknown): Promise<void> };
   /** Trusted egress service binding; must independently pin and police outbound connections. */
   SOURCE_EGRESS?: { fetch(request: Request): Promise<Response> };
+  SOURCE_RIGHTS_EXPIRY_RECONCILIATION_ENABLED?: string;
   SOURCE_POLL_CONSUMER_ENABLED?: string;
   SOURCE_POLL_LEASE_RECOVERY_ENABLED?: string;
   SOURCE_POLL_SCHEDULER_ENABLED?: string;

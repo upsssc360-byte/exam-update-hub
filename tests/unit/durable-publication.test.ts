@@ -7,6 +7,7 @@ import { handleAdminRequest, resetAdminRateLimitForTests } from '../../apps/clou
 import { approveReviewedText } from '../../apps/cloudflare/src/security/reviewer_approval';
 import { inspectPublicationHealth, reconcilePublications, recordObservedMessage, cancelPendingPublication } from '../../apps/cloudflare/src/telegram/reconciliation';
 import { proposeSuccessor, confirmSuccessor, cancelSuccessor, deliverSuccessor } from '../../apps/cloudflare/src/telegram/successor';
+import { reconcileExpiredSourceRights } from '../../apps/cloudflare/src/sources/rights_reconciliation';
 import { sendReviewedManually } from '../../apps/cloudflare/src/telegram/manual_sender';
 import { proposeResolution, confirmResolution } from '../../apps/cloudflare/src/telegram/resolution';
 import { rereviewPublication, revokeRereview } from '../../apps/cloudflare/src/security/publication_rereview';
@@ -673,5 +674,46 @@ describe('publication cancellation (local D1 only)',()=>{
     expect((cancel==='cancelled' && delivery==='not_claimed' && calls===0) ||
       (cancel==='not_pending_or_already_cancelled' && delivery==='unknown' && calls===1)).toBe(true);
     if(delivery==='unknown')expect(await cancelPendingPublication({db,publicationId:id,reason:'incorrect_content',...auth,now:clock})).toBe('not_pending_or_already_cancelled');
+  });
+});
+
+describe('source authority fences in local D1 (mock sender only)',()=>{
+  const at=new Date('2098-12-01T00:00:00.000Z');const stamp=at.toISOString();
+  beforeEach(async()=>{
+    mf=new Miniflare(convertV4MiniflareOptions({modules:true,script:'export default {fetch(){return new Response("local")}}',d1Databases:['DB']}));
+    db=await mf.getD1Database('DB') as unknown as AtomicDatabase;
+    for(const file of ['0001_initial_schema.sql','0002_job_indexes.sql','0003_approval_system.sql','0004_transactional_outbox.sql','0005_source_intelligence.sql','0008_publication_journal.sql','0009_publication_observations.sql','0011_publication_cancellations.sql','0012_publication_resolutions.sql','0014_publication_rereviews.sql','0015_publication_successors.sql','0016_source_lifecycle_and_audit.sql','0017_source_authority_fences.sql'])
+      for(const sql of statements(readFileSync(`apps/cloudflare/migrations/${file}`,'utf8')))await db.prepare(sql).run();
+    await db.prepare(`INSERT INTO source_profiles(id,organization,jurisdiction,official_domain,verification_status,enabled,sections_json,last_verified_at,created_at,updated_at)
+      VALUES('agency','Agency','central','agency.gov.in','VERIFIED',1,?,?,?,?)`).bind(JSON.stringify({notices:{status:'VERIFIED',url:'https://agency.gov.in/notice',evidence:'fixture'}}),stamp,stamp,stamp).run();
+    await db.prepare(`INSERT INTO exam_updates(id,source_id,organization,exam_name,category,title,official_source_url,first_detected_at,last_checked_at,verification_status,confidence_score,content_hash,deduplication_key,source_adapter_id,created_at,updated_at)
+      VALUES('u','agency','Agency','Exam','notice','Title','https://agency.gov.in/notice',?,?,'VERIFICATION_PENDING',1,?,'dedup','adapter',?,?)`).bind(stamp,stamp,'a'.repeat(64),stamp,stamp).run();
+    await db.prepare(`INSERT INTO source_rights_evidence VALUES('e','agency','agency.gov.in','OWNER-REF','TERMS-REF','CRAWL-REF','allowed','allowed','allowed','allowed','cf-access:owner',?,'2098-12-01T01:00:00.000Z')`).bind(stamp).run();
+    await db.prepare("INSERT INTO source_fetch_permissions VALUES('e','allowed','cf-access:owner',?)").bind(stamp).run();
+    await db.prepare("INSERT INTO source_version_events VALUES('v','agency','u','baseline',NULL,?,'CASE-1234','cf-access:owner',?)").bind('b'.repeat(64),stamp).run();
+    await db.prepare("UPDATE exam_updates SET verification_status='VERIFIED',approved_by='cf-access:reviewer',approved_at=? WHERE id='u'").bind(stamp).run();
+    await db.prepare("INSERT INTO approvals VALUES('a','exam_update','u','approved','cf-access:reviewer',?,?)").bind(stamp,stamp).run();
+    await db.prepare("INSERT INTO publication_reviews VALUES('r','u',?,'https://agency.gov.in/notice','cf-access:reviewer',?,?,?,NULL)").bind('a'.repeat(64),text,await hash(text),stamp).run();
+    await db.prepare("INSERT INTO publication_journal(id,exam_update_id,review_id,destination,state,created_at,updated_at) VALUES('j','u','r','@examupdatehub1','pending',?,?)").bind(stamp,stamp).run();
+  });
+  afterEach(async()=>{if(mf)await mf.dispose();});
+  it('blocks an expired authority inside the actual journal claim without invoking the mock sender',async()=>{
+    let calls=0;const fake={async sendText(){calls++;return {kind:'sent' as const,messageId:22};}};
+    await expect(deliverReviewedPublication(db,'j',fake,new Date('2098-12-01T01:00:00.000Z'))).rejects.toThrow();
+    expect(calls).toBe(0);expect((await row('j'))?.state).toBe('pending');
+  });
+  it('expires rights through a safety-only sweep and records an immutable audit',async()=>{
+    const expired=new Date('2098-12-01T01:00:00.000Z');
+    expect(await reconcileExpiredSourceRights({db,enabled:false,now:expired})).toBe(0);
+    expect(await reconcileExpiredSourceRights({db,enabled:true,now:expired})).toBeGreaterThan(0);
+    expect(await db.prepare("SELECT enabled,verification_status FROM source_profiles WHERE id='agency'").first()).toEqual({enabled:0,verification_status:'DEGRADED'});
+    expect(await db.prepare("SELECT verification_status FROM exam_updates WHERE id='u'").first()).toEqual({verification_status:'DEGRADED'});
+    expect(await db.prepare("SELECT actor_id FROM audit_logs WHERE action='source_rights_expired'").first()).toEqual({actor_id:'rights_reconciler'});
+    expect(await reconcileExpiredSourceRights({db,enabled:true,now:expired})).toBe(0);
+  });
+  it('allows the existing journal to claim once when its fixture authority is current',async()=>{
+    let calls=0;const fake={async sendText(){calls++;return {kind:'sent' as const,messageId:22};}};
+    const results=await Promise.all([deliverReviewedPublication(db,'j',fake,at),deliverReviewedPublication(db,'j',fake,at)]);
+    expect(results.sort()).toEqual(['not_claimed','sent']);expect(calls).toBe(1);
   });
 });
