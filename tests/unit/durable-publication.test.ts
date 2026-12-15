@@ -84,7 +84,7 @@ describe('durable publication journal (local D1 and mock transport only)',()=>{
   beforeEach(async()=>{
     mf=new Miniflare(convertV4MiniflareOptions({modules:true,script:'export default {fetch(){return new Response("local")}}',d1Databases:['DB']}));
     db=await mf.getD1Database('DB') as unknown as AtomicDatabase;
-    for (const file of ['0001_initial_schema.sql','0002_job_indexes.sql','0003_approval_system.sql','0004_transactional_outbox.sql','0005_source_intelligence.sql','0006_orchestration_and_telegram.sql','0008_publication_journal.sql','0009_publication_observations.sql','0011_publication_cancellations.sql','0012_publication_resolutions.sql','0014_publication_rereviews.sql','0015_publication_successors.sql','0016_source_lifecycle_and_audit.sql','0018_publication_integrity.sql'])
+    for (const file of ['0001_initial_schema.sql','0002_job_indexes.sql','0003_approval_system.sql','0004_transactional_outbox.sql','0005_source_intelligence.sql','0006_orchestration_and_telegram.sql','0008_publication_journal.sql','0009_publication_observations.sql','0011_publication_cancellations.sql','0012_publication_resolutions.sql','0014_publication_rereviews.sql','0015_publication_successors.sql','0016_source_lifecycle_and_audit.sql','0018_publication_integrity.sql','0019_publication_journal_insert_state_guard.sql'])
       for (const statement of statements(readFileSync(`apps/cloudflare/migrations/${file}`,'utf8'))) await db.prepare(statement).run();
     await db.prepare(`INSERT INTO source_profiles(id,organization,jurisdiction,official_domain,verification_status,enabled,sections_json,last_verified_at,created_at,updated_at)
       VALUES('agency','Agency','central','agency.gov.in','VERIFIED',1,?,?,?,?)`).bind(
@@ -426,7 +426,7 @@ describe('publication cancellation (local D1 only)',()=>{
   beforeEach(async()=>{
     mf=new Miniflare(convertV4MiniflareOptions({modules:true,script:'export default {fetch(){return new Response("local")}}',d1Databases:['DB']}));
     db=await mf.getD1Database('DB') as unknown as AtomicDatabase;
-    for(const file of ['0001_initial_schema.sql','0002_job_indexes.sql','0003_approval_system.sql','0004_transactional_outbox.sql','0005_source_intelligence.sql','0006_orchestration_and_telegram.sql','0008_publication_journal.sql','0009_publication_observations.sql','0011_publication_cancellations.sql','0012_publication_resolutions.sql','0014_publication_rereviews.sql','0015_publication_successors.sql','0016_source_lifecycle_and_audit.sql','0018_publication_integrity.sql'])
+    for(const file of ['0001_initial_schema.sql','0002_job_indexes.sql','0003_approval_system.sql','0004_transactional_outbox.sql','0005_source_intelligence.sql','0006_orchestration_and_telegram.sql','0008_publication_journal.sql','0009_publication_observations.sql','0011_publication_cancellations.sql','0012_publication_resolutions.sql','0014_publication_rereviews.sql','0015_publication_successors.sql','0016_source_lifecycle_and_audit.sql','0018_publication_integrity.sql','0019_publication_journal_insert_state_guard.sql'])
       for(const sql of statements(readFileSync(`apps/cloudflare/migrations/${file}`,'utf8')))await db.prepare(sql).run();
     await db.prepare(`INSERT INTO source_profiles(id,organization,jurisdiction,official_domain,verification_status,enabled,sections_json,last_verified_at,created_at,updated_at)
       VALUES('agency','Agency','central','agency.gov.in','VERIFIED',1,?,?,?,?)`).bind(JSON.stringify({notices:{status:'VERIFIED',url:'https://agency.gov.in/notice',evidence:'fixture'}}),time,time,time).run();
@@ -703,7 +703,7 @@ describe('source authority fences in local D1 (mock sender only)',()=>{
   beforeEach(async()=>{
     mf=new Miniflare(convertV4MiniflareOptions({modules:true,script:'export default {fetch(){return new Response("local")}}',d1Databases:['DB']}));
     db=await mf.getD1Database('DB') as unknown as AtomicDatabase;
-    for(const file of ['0001_initial_schema.sql','0002_job_indexes.sql','0003_approval_system.sql','0004_transactional_outbox.sql','0005_source_intelligence.sql','0006_orchestration_and_telegram.sql','0008_publication_journal.sql','0009_publication_observations.sql','0011_publication_cancellations.sql','0012_publication_resolutions.sql','0014_publication_rereviews.sql','0015_publication_successors.sql','0016_source_lifecycle_and_audit.sql','0017_source_authority_fences.sql','0018_publication_integrity.sql'])
+    for(const file of ['0001_initial_schema.sql','0002_job_indexes.sql','0003_approval_system.sql','0004_transactional_outbox.sql','0005_source_intelligence.sql','0006_orchestration_and_telegram.sql','0008_publication_journal.sql','0009_publication_observations.sql','0011_publication_cancellations.sql','0012_publication_resolutions.sql','0014_publication_rereviews.sql','0015_publication_successors.sql','0016_source_lifecycle_and_audit.sql','0017_source_authority_fences.sql','0018_publication_integrity.sql','0019_publication_journal_insert_state_guard.sql'])
       for(const sql of statements(readFileSync(`apps/cloudflare/migrations/${file}`,'utf8')))await db.prepare(sql).run();
     await db.prepare(`INSERT INTO source_profiles(id,organization,jurisdiction,official_domain,verification_status,enabled,sections_json,last_verified_at,created_at,updated_at)
       VALUES('agency','Agency','central','agency.gov.in','VERIFIED',1,?,?,?,?)`).bind(JSON.stringify({notices:{status:'VERIFIED',url:'https://agency.gov.in/notice',evidence:'fixture'}}),stamp,stamp,stamp).run();
@@ -736,5 +736,19 @@ describe('source authority fences in local D1 (mock sender only)',()=>{
     let calls=0;const fake={async sendText(){calls++;return {kind:'sent' as const,messageId:22};}};
     const results=await Promise.all([deliverReviewedPublication(db,'j',fake,at),deliverReviewedPublication(db,'j',fake,at)]);
     expect(results.sort()).toEqual(['not_claimed','sent']);expect(calls).toBe(1);
+  });
+  it('phase8: direct INSERT state forgery is rejected by migration 0019 while the legitimate pending intent stays valid',async()=>{
+    const stamp=new Date('2098-12-01T01:00:00.000Z').toISOString();
+    await expect(db.prepare(`INSERT INTO publication_journal(id,exam_update_id,review_id,destination,state,claim_token,claimed_at,claim_day,external_message_id,outcome_code,created_at,updated_at)
+      VALUES('forged','u','r','@examupdatehub1','sent','forged-token',?,?,'2098-12-01','9','TELEGRAM_CONFIRMED',?,?)`)
+      .bind(stamp,stamp,stamp,stamp).run()).rejects.toThrow();
+    expect(await db.prepare("SELECT state FROM publication_journal WHERE id='forged'").first()).toBeNull();
+    await expect(db.prepare(`INSERT INTO publication_journal(id,exam_update_id,review_id,destination,state,outcome_code,created_at,updated_at)
+      VALUES('forged2','u','r','@examupdatehub1','pending','FORGED_OUTCOME',?,?)`)
+      .bind(stamp,stamp).run()).rejects.toThrow();
+    expect(await db.prepare("SELECT state FROM publication_journal WHERE id='forged2'").first()).toBeNull();
+    expect(await db.prepare('SELECT count(*) AS n FROM publication_journal').first()).toEqual({n:1});
+    expect((await row('j'))?.state).toBe('pending');
+    expect((await row('j'))?.claim_token ?? null).toBeNull();
   });
 });
