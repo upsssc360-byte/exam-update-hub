@@ -10,6 +10,8 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
+from scripts.collectors import network_hold
+
 USER_AGENT = (
     'Mozilla/5.0 (Windows NT 10.0; Win64; x64) '
     'AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36'
@@ -51,6 +53,7 @@ def _ssl_context(legacy_tls: bool = False) -> ssl.SSLContext:
 
 def fetch_html(url: str, *, legacy_tls: bool = False, timeout: int = 20) -> str:
     """Fetch static/server-rendered HTML from an official portal."""
+    network_hold.require_source_collection_ready()
     req = urllib.request.Request(url, headers={'User-Agent': USER_AGENT})
     with urllib.request.urlopen(req, timeout=timeout, context=_ssl_context(legacy_tls)) as resp:
         return resp.read(600_000).decode('utf-8', errors='ignore')

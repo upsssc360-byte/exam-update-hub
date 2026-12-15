@@ -6,10 +6,42 @@ import urllib.error
 from pathlib import Path
 from unittest.mock import patch
 
-from scripts.collectors import court_and_news, pdf_renderer, run_pipeline
+from scripts.collectors import (
+    court_and_news,
+    network_hold,
+    official_sites,
+    pdf_renderer,
+    run_pipeline,
+)
 
 
 class ProductionSafetyTests(unittest.TestCase):
+    def test_source_entrypoints_are_held_even_for_dry_run(self):
+        for mode in ('sites', 'morning', 'all'):
+            with self.subTest(mode=mode), \
+                 patch.object(sys, 'argv', ['collector', '--mode', mode, '--target', 'dry-run']), \
+                 patch('urllib.request.urlopen') as request:
+                self.assertEqual(run_pipeline.main(), 2)
+                request.assert_not_called()
+
+    def test_low_level_source_requests_fail_closed_before_transport(self):
+        # These malformed, local and public-looking hosts all hit the same hard hold.
+        urls = ('https://127.0.0.1/', 'https://[::1]/', 'https://169.254.169.254/',
+                'https://agency.example/', 'https://bad..example/', 'http://internal/')
+        with patch('urllib.request.urlopen') as request:
+            for url in urls:
+                with self.subTest(url=url), self.assertRaises(network_hold.SourceCollectionHeld):
+                    official_sites.fetch_html(url)
+            for call in (lambda: court_and_news.fetch_pib_rss(),
+                         lambda: court_and_news.fetch_gnews_student_items('fixture'),
+                         lambda: court_and_news._serper_search('fixture', api_key='fixture'),
+                         lambda: court_and_news._extract_official_link_from_page('https://sarkariresult.com/x'),
+                         lambda: pdf_renderer._download_pdf_bytes('https://example.invalid/file', 'fixture'),
+                         lambda: run_pipeline._try_download_official_pdf('https://upsc.gov.in/a.pdf', Path('unused'))):
+                with self.assertRaises(network_hold.SourceCollectionHeld):
+                    call()
+            request.assert_not_called()
+
     def test_public_target_is_blocked_before_any_network_or_send(self):
         with patch.object(sys, 'argv', ['collector', '--mode', 'all', '--target', 'public']), \
              patch.object(run_pipeline, 'collect_official_portals') as sites, \
@@ -52,14 +84,16 @@ class ProductionSafetyTests(unittest.TestCase):
 
     def test_gnews_429_circuits_only_optional_provider_for_current_run(self):
         err = urllib.error.HTTPError('https://gnews.invalid/', 429, 'rate limited', {}, None)
-        with patch.object(court_and_news, '_GNEWS_RATE_LIMITED', False), \
+        with patch('scripts.collectors.network_hold.require_source_collection_ready'), \
+             patch.object(court_and_news, '_GNEWS_RATE_LIMITED', False), \
              patch('urllib.request.urlopen', side_effect=err) as request:
             self.assertEqual(court_and_news.fetch_gnews_student_items('synthetic'), [])
             self.assertEqual(court_and_news.fetch_gnews_student_items('synthetic', lang='hi'), [])
             self.assertEqual(request.call_count, 1)
 
     def test_morning_dry_run_skips_optional_provider_calls(self):
-        with patch.object(sys, 'argv', ['collector', '--mode', 'morning', '--target', 'dry-run']), \
+        with patch('scripts.collectors.network_hold.require_source_collection_ready'), \
+             patch.object(sys, 'argv', ['collector', '--mode', 'morning', '--target', 'dry-run']), \
              patch.object(run_pipeline, 'fetch_pib_rss', return_value=[]) as pib, \
              patch.object(run_pipeline, 'fetch_gnews_student_items') as gnews, \
              patch.object(run_pipeline, 'fetch_jagranjosh_student_news') as serper, \
@@ -72,6 +106,7 @@ class ProductionSafetyTests(unittest.TestCase):
 
     def test_dry_run_does_not_write_database_download_pdfs_or_send(self):
         with tempfile.TemporaryDirectory() as tmp, \
+             patch('scripts.collectors.network_hold.require_source_collection_ready'), \
              patch.object(sys, 'argv', ['collector', '--mode', 'sites', '--target', 'dry-run', '--out-dir', tmp]), \
              patch.object(run_pipeline, 'collect_official_portals', return_value=([], [])), \
              patch.object(run_pipeline, 'fetch_serper_court_and_exam_updates', return_value=[]) as paid_search, \

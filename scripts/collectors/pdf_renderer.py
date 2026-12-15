@@ -14,6 +14,7 @@ from google.auth.exceptions import GoogleAuthError
 from google.auth.transport.requests import Request as GoogleAuthRequest
 from google.oauth2 import service_account
 
+from scripts.collectors import network_hold
 from scripts.collectors.court_and_news import (
     classify_student_section,
     is_exam_relevant_news,
@@ -120,6 +121,7 @@ def _load_drive_access_token(sa_raw: str) -> str | None:
 
 
 def _download_pdf_bytes(url: str, token: str, max_bytes: int = 35 * 1024 * 1024) -> bytes | None:
+    network_hold.require_source_collection_ready()
     req = urllib.request.Request(url, headers={'Authorization': f'Bearer {token}'})
     try:
         with urllib.request.urlopen(req, timeout=45) as resp:
