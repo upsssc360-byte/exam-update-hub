@@ -49,6 +49,13 @@ describe('explicit private staging Telegram probe',()=>{
       expect(fetcher).toHaveBeenCalledOnce();
     }
   });
+  it('cancels a stalled private probe body at timeout without a second request',async()=>{
+    let cancelled=0;
+    const body=new ReadableStream<Uint8Array>({pull(){return new Promise<void>(()=>{});},cancel(){cancelled++;}});
+    const fetcher=vi.fn(async()=>new Response(body));
+    expect(await probePrivateStaging(base,fetcher,10)).toBe('PREFLIGHT_FAILED');
+    expect(cancelled).toBe(1);expect(fetcher).toHaveBeenCalledOnce();
+  });
   it('distinguishes confirmed rejection from timeout; still never retries',async()=>{
     const reject=transport({send:async()=>response({ok:false,error_code:403},403)});
     expect(await probePrivateStaging(base,reject)).toBe('REJECTED');expect(reject).toHaveBeenCalledTimes(4);

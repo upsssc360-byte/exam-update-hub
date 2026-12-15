@@ -22,6 +22,9 @@ async function request(token, method, body, fetcher, timeoutMs) {
       if (!res.body) throw new Error('EMPTY');
       const reader = res.body.getReader();
       const chunks = []; let size = 0;
+      const cancel = () => { void reader.cancel().catch(() => {}); };
+      controller.signal.addEventListener('abort', cancel, { once: true });
+      if (controller.signal.aborted) cancel();
       try {
         while (true) {
           const part = await reader.read();
@@ -31,7 +34,8 @@ async function request(token, method, body, fetcher, timeoutMs) {
           chunks.push(part.value);
         }
       } catch (error) { void reader.cancel().catch(() => {}); throw error; }
-      finally { reader.releaseLock(); }
+      finally { controller.signal.removeEventListener('abort', cancel); reader.releaseLock(); }
+      if (controller.signal.aborted) throw new Error('ABORTED');
       const bytes = new Uint8Array(size); let offset = 0;
       for (const part of chunks) { bytes.set(part, offset); offset += part.byteLength; }
       const value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));

@@ -32,6 +32,7 @@ async function readLimited(response: Response, signal: AbortSignal): Promise<unk
     signal.removeEventListener('abort', cancel);
     reader.releaseLock();
   }
+  if (signal.aborted) throw new Error('ABORTED');
   const bytes = new Uint8Array(length);
   let offset = 0;
   for (const part of parts) { bytes.set(part, offset); offset += part.byteLength; }

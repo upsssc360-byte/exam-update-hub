@@ -18,6 +18,7 @@ async function boundedText(response:Response,signal:AbortSignal):Promise<string>
     for(;;){const chunk=await reader.read();if(chunk.done)break;
       size+=chunk.value.byteLength;if(size>MAX_BYTES)throw new Error('BODY_TOO_LARGE');parts.push(chunk.value);}
   }catch(error){void reader.cancel().catch(()=>{});throw error;}finally{signal.removeEventListener('abort',cancel);reader.releaseLock();}
+  if(signal.aborted)throw new Error('ABORTED');
   const data=new Uint8Array(size);let offset=0;for(const part of parts){data.set(part,offset);offset+=part.byteLength;}
   return new TextDecoder('utf-8').decode(data);
 }
@@ -29,6 +30,7 @@ export async function fetchSourcePage(url:string,fetcher:Fetcher,deadlineMs=DEAD
     const work=(async():Promise<SourceHttpResult>=>{
       const response=await fetcher(new Request(url,{method:'GET',redirect:'manual',
         headers:{'Accept':'text/html','User-Agent':'ExamUpdateHub-SourceMonitor/1.0'},signal:controller.signal}));
+      if(controller.signal.aborted){if(response.body)void response.body.cancel().catch(()=>{});throw new Error('ABORTED');}
       if(response.status!==200 || !/^text\/html(?:\s*;|$)/i.test(response.headers.get('content-type')??''))
         return {kind:'response',response,html:null};
       bodyReading=true;

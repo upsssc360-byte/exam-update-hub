@@ -12,6 +12,14 @@ describe('source fetch total deadline',()=>{
     const work=fetchSourcePage('https://agency.gov.in/',async()=>new Response(body,{headers:{'content-type':'text/html'}}),100);
     await vi.advanceTimersByTimeAsync(100);expect(await work).toEqual({kind:'body_failure'});expect(cancellations).toBe(1);
   });
+  it('cancels a response that arrives after a timed-out fetch ignored abort',async()=>{
+    vi.useFakeTimers();let finish!:(r:Response)=>void;let cancellations=0;
+    const work=fetchSourcePage('https://agency.gov.in/',()=>new Promise<Response>(r=>{finish=r;}),100);
+    await vi.advanceTimersByTimeAsync(100);expect(await work).toEqual({kind:'network_failure'});
+    const body=new ReadableStream<Uint8Array>({cancel(){cancellations++;}});
+    finish(new Response(body,{headers:{'content-type':'text/html'}}));
+    await vi.advanceTimersByTimeAsync(0);expect(cancellations).toBe(1);
+  });
   it('returns bounded html and preserves non-200 status without following redirect',async()=>{
     const result=await fetchSourcePage('https://agency.gov.in/',async req=>{
       expect(req.redirect).toBe('manual');return new Response('<h1>Notice</h1>',{headers:{'content-type':'text/html'}});
