@@ -33,29 +33,9 @@ export default {
     return new Response('Not found', { status: 404 });
   },
 
-  /** Queue delivery is opt-in and fails closed without database binding. */
-  async queue(
-    batch: { messages: readonly {body: unknown; ack(): void; retry(options?: {delaySeconds: number}): void}[] },
-    env: WorkerRuntimeEnv = {},
-  ): Promise<void> {
-    for (const message of batch.messages) {
-      if (env.SOURCE_POLL_CONSUMER_ENABLED !== 'true' || !env.DB) { message.retry({delaySeconds: 300}); continue; }
-      try {
-        const decision=await consumeQueueJob(env.DB,message.body,new Date(),{
-          'source.poll': {run: (payload,lease)=>pollReviewedSource(env.DB!,payload,new Date(),lease)},
-        }, {allowSourceLeaseRecovery: env.SOURCE_POLL_LEASE_RECOVERY_ENABLED==='true' &&
-          env.SOURCE_POLL_DEPLOYMENT_VERIFIED==='true' && Boolean(env.JOBS_DLQ)});
-        if(decision==='ack') message.ack();
-        else if(decision==='dead_letter') {
-          const original=validateQueueMessage(message.body);
-          // D1 failure state is durable; forward only sanitized identifiers to a
-          // separately bound dead-letter Queue. Duplicate DLQ copies are possible.
-          if(!original || !env.JOBS_DLQ) {message.retry({delaySeconds:60});continue;}
-          await env.JOBS_DLQ.send({schemaVersion:1,kind:'job.dead_letter',jobId:original.jobId,eventId:original.eventId});
-          message.ack();
-        } else message.retry({delaySeconds:60});
-      } catch { message.retry({delaySeconds:60}); }
-    }
+  /** Hard hold until a DNS-pinning egress implementation is independently reviewed. */
+  async queue(batch: { messages: readonly {body: unknown; ack(): void; retry(options?: {delaySeconds: number}): void}[] }, _env: WorkerRuntimeEnv = {}): Promise<void> {
+    for (const message of batch.messages) message.retry({delaySeconds: 300});
   },
 
   async scheduled(
@@ -66,7 +46,7 @@ export default {
     const work = handleScheduledTick({ db: env.DB, queue: env.JOBS_QUEUE,
       reviewedSourcePollingEnabled: env.SOURCE_POLL_SCHEDULER_ENABLED==='true',
       consumerEnabled: env.SOURCE_POLL_CONSUMER_ENABLED==='true',
-      deploymentVerified: env.SOURCE_POLL_DEPLOYMENT_VERIFIED==='true' && Boolean(env.JOBS_DLQ) });
+      deploymentVerified: false /* hard hold: controlled egress not implemented/verified */ });
     const publications = reconcilePublications({db:env.DB,now:new Date(),
       enabled:env.PUBLICATION_RECONCILIATION_ENABLED==='true',
       deploymentVerified:env.PUBLICATION_RECONCILIATION_DEPLOYMENT_VERIFIED==='true'});
@@ -93,3 +73,28 @@ export default {
     else await monitored;
   },
 };
+
+/** Internal processing primitive for local mock tests; Worker queue entrypoint is hard-held. */
+export async function consumeSourceQueue(
+    batch: { messages: readonly {body: unknown; ack(): void; retry(options?: {delaySeconds: number}): void}[] },
+    env: WorkerRuntimeEnv = {},
+  ): Promise<void> {
+    for (const message of batch.messages) {
+      if (env.SOURCE_POLL_CONSUMER_ENABLED !== 'true' || !env.DB || typeof env.SOURCE_EGRESS?.fetch !== 'function') { message.retry({delaySeconds: 300}); continue; }
+      try {
+        const decision=await consumeQueueJob(env.DB,message.body,new Date(),{
+          'source.poll': {run: (payload,lease)=>pollReviewedSource(env.DB!,payload,new Date(),lease,request=>env.SOURCE_EGRESS!.fetch(request))},
+        }, {allowSourceLeaseRecovery: env.SOURCE_POLL_LEASE_RECOVERY_ENABLED==='true' &&
+          env.SOURCE_POLL_DEPLOYMENT_VERIFIED==='true' && Boolean(env.JOBS_DLQ) && typeof env.SOURCE_EGRESS?.fetch==='function'});
+        if(decision==='ack') message.ack();
+        else if(decision==='dead_letter') {
+          const original=validateQueueMessage(message.body);
+          // D1 failure state is durable; forward only sanitized identifiers to a
+          // separately bound dead-letter Queue. Duplicate DLQ copies are possible.
+          if(!original || !env.JOBS_DLQ) {message.retry({delaySeconds:60});continue;}
+          await env.JOBS_DLQ.send({schemaVersion:1,kind:'job.dead_letter',jobId:original.jobId,eventId:original.eventId});
+          message.ack();
+        } else message.retry({delaySeconds:60});
+      } catch { message.retry({delaySeconds:60}); }
+    }
+}

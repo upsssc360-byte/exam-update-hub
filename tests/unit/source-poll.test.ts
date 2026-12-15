@@ -7,7 +7,7 @@ import { consumeQueueJob, PermanentJobError } from '../../apps/cloudflare/src/qu
 import { enqueueSourceIntelligenceJob } from '../../apps/cloudflare/src/outbox/source_jobs';
 import { dispatchOne } from '../../apps/cloudflare/src/outbox/dispatcher';
 import type { QueueMessage } from '../../apps/cloudflare/src/queue/message';
-import worker from '../../apps/cloudflare/src/index';
+import worker, { consumeSourceQueue } from '../../apps/cloudflare/src/index';
 import { handleScheduledTick } from '../../apps/cloudflare/src/scheduler/orchestrator';
 import { createJobWithOutbox } from '../../apps/cloudflare/src/outbox/create';
 import { approveReviewedText } from '../../apps/cloudflare/src/security/reviewer_approval';
@@ -59,14 +59,29 @@ describe('source.poll local D1 and mock HTTP transport',()=>{
     const job=await db.prepare('SELECT job_type FROM jobs WHERE id=?').bind(messages[0].jobId).first();expect(job).toEqual({job_type:'source.poll'});
     const pending=await db.prepare("SELECT count(*) AS n FROM outbox_events e JOIN jobs j ON e.job_id=j.id WHERE j.job_type='foundation.noop' AND e.status='pending'").first<{n:number}>();expect(pending?.n).toBe(1);
   });
-  it('runs a scheduled source job through the real Queue handler into pending human review',async()=>{
+  it('never performs a direct origin fetch when the trusted egress binding is absent',async()=>{
+    const messages:QueueMessage[]=[];const queue={async send(m:QueueMessage){messages.push(m);}};
+    await handleScheduledTick({db,queue,now,reviewedSourcePollingEnabled:true,consumerEnabled:true,deploymentVerified:true});
+    let fetches=0,acks=0,retries=0;vi.stubGlobal('fetch',async()=>{fetches++;return okay();});
+    await consumeSourceQueue({messages:[{body:messages[0],ack(){acks++;},retry(){retries++;}}]},
+      {DB:db,SOURCE_POLL_CONSUMER_ENABLED:'true',SOURCE_POLL_DEPLOYMENT_VERIFIED:'true'});
+    expect({fetches,acks,retries}).toEqual({fetches:0,acks:0,retries:1});
+    expect(await db.prepare('SELECT status FROM jobs WHERE id=?').bind(messages[0].jobId).first()).toEqual({status:'pending'});
+  });
+  it('keeps the deployed Worker queue hard-disabled even if every flag and an egress binding are set',async()=>{
+    let fetches=0,acks=0,retries=0;
+    await worker.queue({messages:[{body:{},ack(){acks++;},retry(){retries++;}}]},
+      {DB:db,SOURCE_EGRESS:{async fetch(){fetches++;return okay();}},SOURCE_POLL_CONSUMER_ENABLED:'true',SOURCE_POLL_DEPLOYMENT_VERIFIED:'true'});
+    expect({fetches,acks,retries}).toEqual({fetches:0,acks:0,retries:1});
+  });
+  it('runs the internal mock queue primitive into pending human review',async()=>{
     const messages:QueueMessage[]=[];const queue={async send(m:QueueMessage){messages.push(m);}};
     const tick=await handleScheduledTick({db,queue,now,reviewedSourcePollingEnabled:true,consumerEnabled:true,deploymentVerified:true});
     expect(tick).toMatchObject({executed:true,dispatched:1});expect(messages).toHaveLength(1);
     let fetches=0,acks=0,retries=0;
     vi.stubGlobal('fetch',async()=>{fetches++;return okay();});
-    await worker.queue({messages:[{body:messages[0],ack(){acks++;},retry(){retries++;}}]},
-      {DB:db,SOURCE_POLL_CONSUMER_ENABLED:'true',JOBS_DLQ:{async send(){throw Error('unexpected DLQ');}}});
+    await consumeSourceQueue({messages:[{body:messages[0],ack(){acks++;},retry(){retries++;}}]},
+      {DB:db,SOURCE_EGRESS:{fetch:(req:Request)=>fetch(req)},SOURCE_POLL_CONSUMER_ENABLED:'true',JOBS_DLQ:{async send(){throw Error('unexpected DLQ');}}});
     expect({fetches,acks,retries}).toEqual({fetches:1,acks:1,retries:0});
     expect(await db.prepare('SELECT status FROM jobs WHERE id=?').bind(messages[0].jobId).first()).toEqual({status:'completed'});
     expect(await db.prepare('SELECT verification_status,approved_by FROM exam_updates').first())
@@ -75,13 +90,13 @@ describe('source.poll local D1 and mock HTTP transport',()=>{
     expect(await count('deliveries')).toBe(0);
   });
   it('links scheduled discovery, authenticated-review fixture and journal delivery without duplicate sends',async()=>{
-    for(const file of ['0008_publication_journal.sql','0011_publication_cancellations.sql','0014_publication_rereviews.sql'])
+    for(const file of ['0008_publication_journal.sql','0011_publication_cancellations.sql','0014_publication_rereviews.sql','0015_publication_successors.sql'])
       for(const sql of statements(readFileSync(`apps/cloudflare/migrations/${file}`,'utf8')))await db.prepare(sql).run();
     const messages:QueueMessage[]=[];const queue={async send(m:QueueMessage){messages.push(m);}};
     expect((await handleScheduledTick({db,queue,now,reviewedSourcePollingEnabled:true,consumerEnabled:true,deploymentVerified:true})).executed).toBe(true);
     vi.stubGlobal('fetch',async()=>okay());let acks=0;
-    await worker.queue({messages:[{body:messages[0],ack(){acks++;},retry(){throw Error('unexpected retry');}}]},
-      {DB:db,SOURCE_POLL_CONSUMER_ENABLED:'true',JOBS_DLQ:{async send(){throw Error('unexpected DLQ');}}});
+    await consumeSourceQueue({messages:[{body:messages[0],ack(){acks++;},retry(){throw Error('unexpected retry');}}]},
+      {DB:db,SOURCE_EGRESS:{fetch:(req:Request)=>fetch(req)},SOURCE_POLL_CONSUMER_ENABLED:'true',JOBS_DLQ:{async send(){throw Error('unexpected DLQ');}}});
     expect(acks).toBe(1);
     const update=await db.prepare('SELECT id,content_hash,official_source_url FROM exam_updates').first<{id:string;content_hash:string;official_source_url:string}>();
     expect(update).not.toBeNull();const reviewed='सत्यापित भर्ती सूचना: आधिकारिक वेबसाइट पर विवरण देखें।';
@@ -165,23 +180,23 @@ describe('source.poll local D1 and mock HTTP transport',()=>{
     const messages:QueueMessage[]=[];await dispatchOne(db,{async send(m){messages.push(m);}},()=>now);
     let sends=0;vi.stubGlobal('fetch',async()=>{sends++;return okay();});let acks=0,retries=0;
     const message={body:messages[0],ack(){acks++;},retry(){retries++;}};
-    await worker.queue({messages:[message]},{DB:db,SOURCE_POLL_CONSUMER_ENABLED:'true'});
-    await worker.queue({messages:[message]},{DB:db,SOURCE_POLL_CONSUMER_ENABLED:'true'});
+    await consumeSourceQueue({messages:[message]},{DB:db,SOURCE_EGRESS:{fetch:(req:Request)=>fetch(req)},SOURCE_POLL_CONSUMER_ENABLED:'true'});
+    await consumeSourceQueue({messages:[message]},{DB:db,SOURCE_EGRESS:{fetch:(req:Request)=>fetch(req)},SOURCE_POLL_CONSUMER_ENABLED:'true'});
     expect({acks,retries,sends}).toEqual({acks:2,retries:0,sends:1});
     const state=await db.prepare('SELECT status FROM jobs WHERE id=?').bind(job.job.id).first();expect(state).toEqual({status:'completed'});
     expect(await count('approvals')).toBe(1);
   });
   it('fails closed if consumer is not explicitly enabled',async()=>{
     let retries=0,acks=0;const msg={body:{},ack(){acks++;},retry(){retries++;}};
-    await worker.queue({messages:[msg]},{DB:db});expect({acks,retries}).toEqual({acks:0,retries:1});
+    await consumeSourceQueue({messages:[msg]},{DB:db});expect({acks,retries}).toEqual({acks:0,retries:1});
   });
   it('records repeated transient failures then dead-letters the job in D1',async()=>{
     const job=await enqueueSourceIntelligenceJob(db,{jobType:'source.poll',payload:{sourceId:'agency',targetId:'latest_notices'},idempotencyKey:'poll-fail'},now);
     const messages:QueueMessage[]=[];await dispatchOne(db,{async send(m){messages.push(m);}},()=>now);
     vi.stubGlobal('fetch',async()=>new Response(null,{status:503}));let acks=0,retries=0;const deadLetters:unknown[]=[];
     const message={body:messages[0],ack(){acks++;},retry(){retries++;}};
-    const env={DB:db,SOURCE_POLL_CONSUMER_ENABLED:'true',JOBS_DLQ:{async send(x:unknown){deadLetters.push(x);}}};
-    for(let n=0;n<3;n++)await worker.queue({messages:[message]},env);
+    const env={DB:db,SOURCE_EGRESS:{fetch:(req:Request)=>fetch(req)},SOURCE_POLL_CONSUMER_ENABLED:'true',JOBS_DLQ:{async send(x:unknown){deadLetters.push(x);}}};
+    for(let n=0;n<3;n++)await consumeSourceQueue({messages:[message]},env);
     expect({acks,retries}).toEqual({acks:1,retries:2});
     expect(deadLetters).toEqual([{schemaVersion:1,kind:'job.dead_letter',jobId:job.job.id,eventId:messages[0].eventId}]);
     expect(await db.prepare('SELECT status,attempts,error_code FROM jobs WHERE id=?').bind(job.job.id).first())
@@ -193,8 +208,8 @@ describe('source.poll local D1 and mock HTTP transport',()=>{
     const messages:QueueMessage[]=[];await dispatchOne(db,{async send(m){messages.push(m);}},()=>now);
     vi.stubGlobal('fetch',async()=>new Response(null,{status:503}));let acks=0,retries=0;
     const message={body:messages[0],ack(){acks++;},retry(){retries++;}};
-    await worker.queue({messages:[message]},{DB:db,SOURCE_POLL_CONSUMER_ENABLED:'true'});
-    await worker.queue({messages:[message]},{DB:db,SOURCE_POLL_CONSUMER_ENABLED:'true'});
+    await consumeSourceQueue({messages:[message]},{DB:db,SOURCE_EGRESS:{fetch:(req:Request)=>fetch(req)},SOURCE_POLL_CONSUMER_ENABLED:'true'});
+    await consumeSourceQueue({messages:[message]},{DB:db,SOURCE_EGRESS:{fetch:(req:Request)=>fetch(req)},SOURCE_POLL_CONSUMER_ENABLED:'true'});
     expect({acks,retries}).toEqual({acks:0,retries:2});
   });
   it('retries failed DLQ forwarding without polling the source again',async()=>{
@@ -202,8 +217,8 @@ describe('source.poll local D1 and mock HTTP transport',()=>{
     const messages:QueueMessage[]=[];await dispatchOne(db,{async send(m){messages.push(m);}},()=>now);
     let fetches=0;vi.stubGlobal('fetch',async()=>{fetches++;return new Response(null,{status:503});});let acks=0,retries=0,dlqCalls=0;
     const message={body:messages[0],ack(){acks++;},retry(){retries++;}};
-    const env={DB:db,SOURCE_POLL_CONSUMER_ENABLED:'true',JOBS_DLQ:{async send(){if(++dlqCalls===1)throw Error('unavailable');}}};
-    await worker.queue({messages:[message]},env);await worker.queue({messages:[message]},env);
+    const env={DB:db,SOURCE_EGRESS:{fetch:(req:Request)=>fetch(req)},SOURCE_POLL_CONSUMER_ENABLED:'true',JOBS_DLQ:{async send(){if(++dlqCalls===1)throw Error('unavailable');}}};
+    await consumeSourceQueue({messages:[message]},env);await consumeSourceQueue({messages:[message]},env);
     expect({acks,retries,fetches,dlqCalls}).toEqual({acks:1,retries:1,fetches:1,dlqCalls:2});
   });
   it('does not recover an expired processing lease or change the existing job',async()=>{
@@ -324,9 +339,9 @@ describe('source.poll local D1 and mock HTTP transport',()=>{
       {SOURCE_POLL_DEPLOYMENT_VERIFIED:'true',JOBS_DLQ:dlq},
       {SOURCE_POLL_LEASE_RECOVERY_ENABLED:'true',JOBS_DLQ:dlq},
       {SOURCE_POLL_LEASE_RECOVERY_ENABLED:'true',SOURCE_POLL_DEPLOYMENT_VERIFIED:'true'},
-    ])await worker.queue({messages:[message]},{DB:db,SOURCE_POLL_CONSUMER_ENABLED:'true',...gates});
+    ])await consumeSourceQueue({messages:[message]},{DB:db,SOURCE_EGRESS:{fetch:(req:Request)=>fetch(req)},SOURCE_POLL_CONSUMER_ENABLED:'true',...gates});
     expect({acks,retries,fetches}).toEqual({acks:0,retries:3,fetches:0});
-    await worker.queue({messages:[message]},{DB:db,SOURCE_POLL_CONSUMER_ENABLED:'true',SOURCE_POLL_LEASE_RECOVERY_ENABLED:'true',SOURCE_POLL_DEPLOYMENT_VERIFIED:'true',JOBS_DLQ:dlq});
+    await consumeSourceQueue({messages:[message]},{DB:db,SOURCE_EGRESS:{fetch:(req:Request)=>fetch(req)},SOURCE_POLL_CONSUMER_ENABLED:'true',SOURCE_POLL_LEASE_RECOVERY_ENABLED:'true',SOURCE_POLL_DEPLOYMENT_VERIFIED:'true',JOBS_DLQ:dlq});
     expect({acks,retries,fetches}).toEqual({acks:1,retries:3,fetches:1});
     expect(await db.prepare('SELECT status,attempts FROM jobs WHERE id=?').bind(job.job.id).first()).toEqual({status:'completed',attempts:2});
   });

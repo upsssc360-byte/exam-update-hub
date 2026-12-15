@@ -100,7 +100,7 @@ export async function deliverReviewedPublication(db: AtomicDatabase, intentId: s
   const claimed = await db.prepare(`UPDATE publication_journal SET state='sending',claim_token=?,claimed_at=?,claim_day=?,updated_at=?
     WHERE id=? AND state='pending' AND destination=?
     AND NOT EXISTS(SELECT 1 FROM publication_cancellations c WHERE c.publication_id=publication_journal.id)
-    AND (SELECT count(*) FROM publication_journal WHERE destination=? AND claim_day=?) < ?
+    AND ((SELECT count(*) FROM publication_journal WHERE destination=? AND claim_day=?)+(SELECT count(*) FROM publication_successors WHERE claim_day=?)) < ?
     AND EXISTS (SELECT 1 FROM publication_reviews r JOIN exam_updates u ON u.id=r.exam_update_id
       JOIN source_profiles s ON s.id=u.source_id
       WHERE r.id=publication_journal.review_id AND r.exam_update_id=publication_journal.exam_update_id
@@ -115,7 +115,7 @@ export async function deliverReviewedPublication(db: AtomicDatabase, intentId: s
       AND u.approved_by=r.reviewer_id AND u.approved_at IS NOT NULL AND r.reviewed_at>=u.approved_at AND json_array_length(u.conflict_flags_json)=0
       AND EXISTS(SELECT 1 FROM approvals a WHERE a.resource_type='exam_update' AND a.resource_id=u.id
         AND a.approval_status='approved' AND a.approved_by=r.reviewer_id AND a.reviewed_at=u.approved_at))`)
-    .bind(token,timestamp,day,timestamp,intentId,PUBLIC_DESTINATION,PUBLIC_DESTINATION,day,DAILY_ATTEMPT_CAP,
+    .bind(token,timestamp,day,timestamp,intentId,PUBLIC_DESTINATION,PUBLIC_DESTINATION,day,day,DAILY_ATTEMPT_CAP,
       reviewCutoff,timestamp,reviewCutoff,timestamp,candidate.reviewed_text,candidate.text_sha256,candidate.source_url,candidate.official_domain,candidate.sections_json,candidate.last_verified_at).run();
   if (claimed.meta.changes < 1) return 'not_claimed';
   let state: 'sent' | 'rejected' | 'unknown' = 'unknown';
@@ -140,5 +140,9 @@ export async function markOneStalePublicationUnknown(db: AtomicDatabase, now: Da
   const result=await db.prepare(`UPDATE publication_journal SET state='unknown',outcome_code='STALE_IN_FLIGHT',updated_at=?
     WHERE id=(SELECT id FROM publication_journal WHERE state='sending' AND claimed_at<=? ORDER BY claimed_at,id LIMIT 1)
     AND state='sending' AND claimed_at<=?`).bind(time,cutoff,cutoff).run();
-  return result.meta.changes > 0;
+  if(result.meta.changes>0)return true;
+  const successor=await db.prepare(`UPDATE publication_successors SET state='unknown',outcome_code='STALE_IN_FLIGHT',updated_at=?
+    WHERE id=(SELECT id FROM publication_successors WHERE state='sending' AND claimed_at<=? ORDER BY claimed_at,id LIMIT 1)
+    AND state='sending' AND claimed_at<=?`).bind(time,cutoff,cutoff).run();
+  return successor.meta.changes>0;
 }

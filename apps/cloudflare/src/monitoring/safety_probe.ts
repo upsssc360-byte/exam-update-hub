@@ -33,9 +33,7 @@ export async function handleSafetyProbe(request:Request,env:WorkerRuntimeEnv,now
     ]);
     const sourceEnabled=env.SOURCE_POLL_SCHEDULER_ENABLED==='true';
     const publicationEnabled=env.PUBLICATION_RECONCILIATION_ENABLED==='true';
-    const sourceReady=sourceEnabled && env.SOURCE_POLL_CONSUMER_ENABLED==='true' &&
-      env.SOURCE_POLL_DEPLOYMENT_VERIFIED==='true' && typeof env.JOBS_QUEUE?.send==='function' &&
-      typeof env.JOBS_DLQ?.send==='function';
+    const sourceReady=false; // Hard hold until controlled, DNS-pinning egress is implemented and reviewed.
     const publicationReady=publicationEnabled && env.PUBLICATION_RECONCILIATION_DEPLOYMENT_VERIFIED==='true';
     const issues=Object.values(source).some(Boolean) || Object.values(publication).some(Boolean);
     // A disabled component is a hold, never green. Even a 200 response only

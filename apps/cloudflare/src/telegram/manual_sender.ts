@@ -2,6 +2,7 @@
 import type { AtomicDatabase } from '../outbox/create';
 import type { ReviewerVerifier } from '../security/reviewer_identity';
 import { PUBLIC_DESTINATION, deliverReviewedPublication, type DeliveryResult } from './durable_journal';
+import { deliverSuccessor } from './successor';
 import { createReviewedTextTransport } from './reviewed_text_transport';
 
 export async function sendReviewedManually(input:{db:AtomicDatabase;publicationId:string;assertion:string;verifyReviewer:ReviewerVerifier;now:Date;
@@ -16,5 +17,10 @@ export async function sendReviewedManually(input:{db:AtomicDatabase;publicationI
   await input.db.prepare(`INSERT INTO audit_logs(id,actor_type,actor_id,action,resource_type,resource_id,result,metadata_json,created_at)
     SELECT ?,'admin',?,'publication_manual_send_requested','publication',id,'success','{}',? FROM publication_journal WHERE id=?`)
     .bind(crypto.randomUUID(),identity.actorId,input.now.toISOString(),input.publicationId).run();
-  return deliverReviewedPublication(input.db,input.publicationId,sender,input.now);
+  await input.db.prepare(`INSERT INTO audit_logs(id,actor_type,actor_id,action,resource_type,resource_id,result,metadata_json,created_at)
+    SELECT ?,'admin',?,'publication_manual_send_requested','publication',id,'success','{}',? FROM publication_successors WHERE id=?`)
+    .bind(crypto.randomUUID(),identity.actorId,input.now.toISOString(),input.publicationId).run();
+  const original=await deliverReviewedPublication(input.db,input.publicationId,sender,input.now);
+  if(original!=='not_claimed')return original;
+  return deliverSuccessor(input.db,input.publicationId,sender,input.now);
 }

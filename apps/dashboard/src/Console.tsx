@@ -132,6 +132,8 @@ interface JournalItem {
   cancellation_reason: string | null; cancelled_by: string | null; cancelled_at: string | null;
 }
 interface JournalHealth { agedPending: boolean; staleSending: boolean; unknown: boolean; rejected: boolean }
+interface SuccessorProposal {id:string;parent_id:string;reviewer_id:string;evidence_ref:string;reviewed_at:string}
+interface SuccessorItem {id:string;parent_id:string;proposal_id:string;confirmer_id:string;state:string;outcome_code:string|null;cancellation_reason:string|null}
 interface JournalRereview {id:string;publication_id:string;reviewer_id:string;evidence_ref:string;reviewed_at:string;revoked_by:string|null;revocation_reason:string|null;revoked_at:string|null}
 interface JournalResolution { id:string;publication_id:string;finding:string;reason:string;evidence_ref:string;external_message_id:string|null;proposer_id:string;proposed_at:string;confirmer_id:string|null;confirmed_at:string|null }
 interface JournalObservation { publication_id: string; external_message_id: string; observer_id: string; observed_at: string }
@@ -202,6 +204,9 @@ export function OperationsConsole() {
   const [deliveries, setDeliveries] = useState<DeliveryItem[]>([]);
   const [journal, setJournal] = useState<JournalItem[]>([]);
   const [observations, setObservations] = useState<JournalObservation[]>([]);
+  const [successorProposals,setSuccessorProposals]=useState<SuccessorProposal[]>([]);
+  const [successors,setSuccessors]=useState<SuccessorItem[]>([]);
+  const [successorsTruncated,setSuccessorsTruncated]=useState(false);
   const [rereviews,setRereviews]=useState<JournalRereview[]>([]);
   const [rereviewsTruncated,setRereviewsTruncated]=useState(false);
   const [historyView, setHistoryView] = useState<string | null>(null);
@@ -275,7 +280,7 @@ export function OperationsConsole() {
       setUpdates([]);
       setJobs([]);
       setDeliveries([]);
-      setJournal([]); setObservations([]); setResolutions([]); setRereviews([]); setHistoryView(null); setHistoryId(null); setHistoryNext(null); setJournalLoaded(false); setJournalTruncated(false);
+      setJournal([]); setObservations([]); setResolutions([]); setRereviews([]); setSuccessors([]); setSuccessorProposals([]); setHistoryView(null); setHistoryId(null); setHistoryNext(null); setJournalLoaded(false); setJournalTruncated(false);
       setAuditLogs([]);
       setSubsystems([]);
       setErrorMsg(err instanceof Error ? err.message : 'Backend connection failed');
@@ -294,7 +299,7 @@ export function OperationsConsole() {
     setUpdates([]);
     setJobs([]);
     setDeliveries([]);
-    setJournal([]); setObservations([]); setResolutions([]); setRereviews([]); setHistoryView(null); setHistoryId(null); setHistoryNext(null); setJournalLoaded(false); setJournalTruncated(false);
+    setJournal([]); setObservations([]); setResolutions([]); setRereviews([]); setSuccessors([]); setSuccessorProposals([]); setHistoryView(null); setHistoryId(null); setHistoryNext(null); setJournalLoaded(false); setJournalTruncated(false);
     setAuditLogs([]);
     setSubsystems(OFFLINE_FIXTURE_SUBSYSTEMS);
     setMode('offline_fixture');
@@ -321,9 +326,9 @@ export function OperationsConsole() {
     setLoading(true); setErrorMsg(null);
     try {
       const response = await apiFetch('/api/admin/publication-journal');
-      setJournal(response.publications ?? []); setObservations(response.observations ?? []); setResolutions(response.resolutions ?? []); setResolutionsTruncated(response.resolutionsTruncated === true); setRereviews(response.rereviews ?? []); setRereviewsTruncated(response.rereviewsTruncated === true); setJournalTruncated(response.truncated === true);
+      setJournal(response.publications ?? []); setObservations(response.observations ?? []); setResolutions(response.resolutions ?? []); setResolutionsTruncated(response.resolutionsTruncated === true); setSuccessorProposals(response.successorProposals ?? []); setSuccessors(response.successors ?? []); setSuccessorsTruncated(response.successorsTruncated === true || response.successorProposalsTruncated === true); setRereviews(response.rereviews ?? []); setRereviewsTruncated(response.rereviewsTruncated === true); setJournalTruncated(response.truncated === true);
       setObservationsTruncated(response.observationsTruncated === true); setJournalHealth(response.health ?? null); setJournalLoaded(true);
-    } catch (err) { setJournal([]); setObservations([]); setResolutions([]); setRereviews([]); setHistoryView(null); setHistoryId(null); setHistoryNext(null); setJournalLoaded(false); setJournalTruncated(false); setObservationsTruncated(false); setJournalHealth(null); setErrorMsg(err instanceof Error ? err.message : 'Journal unavailable'); }
+    } catch (err) { setJournal([]); setObservations([]); setResolutions([]); setRereviews([]); setSuccessors([]); setSuccessorProposals([]); setHistoryView(null); setHistoryId(null); setHistoryNext(null); setJournalLoaded(false); setJournalTruncated(false); setObservationsTruncated(false); setJournalHealth(null); setErrorMsg(err instanceof Error ? err.message : 'Journal unavailable'); }
     finally { setLoading(false); }
   }
   async function cancelPending(item: JournalItem) {
@@ -342,6 +347,25 @@ export function OperationsConsole() {
       setHistoryId(id);setHistoryView(JSON.stringify(result,null,2));setHistoryNext(result.nextOffset ?? null);}
     catch(err){setErrorMsg(err instanceof Error?err.message:'History unavailable');}
     finally{setLoading(false);}
+  }
+  async function proposeSuccessor(item:JournalItem) {
+    const reviewedText=window.prompt('Fresh review of the exact prior text. Only a cancelled-before-claim parent is eligible:',item.reviewed_text);
+    if(!reviewedText)return;const evidenceRef=window.prompt('Opaque evidence reference (8–200 characters; no secrets):');if(!evidenceRef)return;
+    if(!window.confirm('Record a fresh decision? A different signed operator must authorize the one successor; this will not send.'))return;
+    setLoading(true);setErrorMsg(null);try{await apiFetch(`/api/admin/publications/${item.id}/successor/propose`,'POST',
+      {contentHash:item.update_content_hash,textHash:item.text_sha256,sourceUrl:item.source_url,reviewedText,evidenceRef});await loadJournal();}
+    catch(e){setErrorMsg(e instanceof Error?e.message:'Successor proposal rejected');}finally{setLoading(false);}
+  }
+  async function confirmSuccessor(item:SuccessorProposal) {
+    if(!window.confirm('Independently authorize this one successor? This does not send and is irreversible.'))return;
+    setLoading(true);setErrorMsg(null);try{await apiFetch(`/api/admin/publications/${item.parent_id}/successor/confirm`,'POST',{proposalId:item.id});await loadJournal();}
+    catch(e){setErrorMsg(e instanceof Error?e.message:'Successor authorization rejected');}finally{setLoading(false);}
+  }
+  async function cancelSuccessor(item:SuccessorItem) {
+    const reason=window.prompt('Reason: incorrect_content, source_changed, or other_safety_hold');
+    if(!reason||!['incorrect_content','source_changed','other_safety_hold'].includes(reason)||!window.confirm('Permanently cancel this pending successor?'))return;
+    setLoading(true);setErrorMsg(null);try{await apiFetch(`/api/admin/publications/${item.id}/successor/cancel`,'POST',{reason});await loadJournal();}
+    catch(e){setErrorMsg(e instanceof Error?e.message:'Successor cancellation rejected');}finally{setLoading(false);}
   }
   async function rereview(item:JournalItem) {
     if(item.state!=='pending' || item.cancellation_reason)return;
@@ -615,6 +639,7 @@ export function OperationsConsole() {
                   {observationsTruncated && <p role="alert">More observations exist than this view displays.</p>}
                   {resolutionsTruncated && <p role="alert">More resolution records exist than this view displays.</p>}
                   {rereviewsTruncated && <p role="alert">More re-reviews exist than this view displays; inspect paged history.</p>}
+                  {successorsTruncated && <p role="alert">More successor records exist than this view displays; inspect paged history.</p>}
                   {journalHealth && Object.values(journalHealth).some(Boolean) && <p role="alert">
                     Attention: {[
                       journalHealth.agedPending && 'approved publication pending over 5 minutes',
@@ -628,6 +653,11 @@ export function OperationsConsole() {
                   {!journalLoaded ? <p>Journal has not been loaded.</p> : journal.length === 0 ? <p>No journal entries found.</p> : journal.map(item => (
                     <article key={item.id} className="metric-card" style={{marginTop:'12px'}}>
                       <b>{item.title}</b><button type="button" disabled={mode !== 'connected' || loading} onClick={()=>loadHistory(item.id)}>Inspect full history</button><span>State: {item.state} · Outcome: {item.outcome_code ?? 'pending'} · {item.updated_at}</span>
+                      {item.cancellation_reason && !successors.some(n=>n.parent_id===item.id) && <button type="button" disabled={mode !== 'connected'||loading} onClick={()=>proposeSuccessor(item)}>Fresh review for one successor</button>}
+                      {successorProposals.filter(p=>p.parent_id===item.id).map(p=><div key={p.id}><span>Successor review {p.reviewer_id} · {p.reviewed_at} · evidence {p.evidence_ref}</span>
+                        {!successors.some(n=>n.parent_id===item.id) && <button type="button" disabled={mode !== 'connected'||loading} onClick={()=>confirmSuccessor(p)}>Independently authorize successor</button>}</div>)}
+                      {successors.filter(n=>n.parent_id===item.id).map(n=><div key={n.id}><span>Successor {n.id}: {n.state} · {n.outcome_code??'no outcome'} · authorized by {n.confirmer_id}{n.cancellation_reason?` · cancelled: ${n.cancellation_reason}`:''}</span>
+                        {n.state==='pending' && !n.cancellation_reason && <button type="button" disabled={mode !== 'connected'||loading} onClick={()=>cancelSuccessor(n)}>Permanently cancel successor</button>}</div>)}
                       {item.cancellation_reason && <span role="status">Permanently cancelled: {item.cancellation_reason} · {item.cancelled_by} · {item.cancelled_at}. No reactivation or resend.</span>}
                       {item.state === 'pending' && !item.cancellation_reason && <button type="button" className="nav-console-btn" disabled={mode !== 'connected' || loading} onClick={()=>cancelPending(item)}>Permanently cancel pending intent</button>}
                       <span>Original review: {item.reviewed_at}{item.revoked_at ? ` · revoked ${item.revoked_at}` : ''}; expires after 24 hours.</span>

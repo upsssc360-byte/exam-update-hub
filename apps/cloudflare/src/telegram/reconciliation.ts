@@ -34,11 +34,12 @@ export async function inspectPublicationHealth(db:AtomicDatabase,now:Date):Promi
   const pendingCutoff=new Date(now.getTime()-300_000).toISOString();
   const sendingCutoff=new Date(now.getTime()-120_000).toISOString();
   const row=await db.prepare(`SELECT
-    EXISTS(SELECT 1 FROM publication_journal WHERE state='pending' AND created_at<=? AND NOT EXISTS(SELECT 1 FROM publication_cancellations c WHERE c.publication_id=publication_journal.id) LIMIT 1) AS aged_pending,
-    EXISTS(SELECT 1 FROM publication_journal WHERE state='sending' AND claimed_at<=? LIMIT 1) AS stale_sending,
-    EXISTS(SELECT 1 FROM publication_journal WHERE state='unknown' LIMIT 1) AS unknown,
-    EXISTS(SELECT 1 FROM publication_journal WHERE state='rejected' LIMIT 1) AS rejected`)
-    .bind(pendingCutoff,sendingCutoff).first<{aged_pending:number;stale_sending:number;unknown:number;rejected:number}>();
+    (EXISTS(SELECT 1 FROM publication_journal WHERE state='pending' AND created_at<=? AND NOT EXISTS(SELECT 1 FROM publication_cancellations c WHERE c.publication_id=publication_journal.id) LIMIT 1)
+      OR EXISTS(SELECT 1 FROM publication_successors WHERE state='pending' AND created_at<=? AND NOT EXISTS(SELECT 1 FROM publication_successor_cancellations c WHERE c.successor_id=publication_successors.id))) AS aged_pending,
+    (EXISTS(SELECT 1 FROM publication_journal WHERE state='sending' AND claimed_at<=? LIMIT 1) OR EXISTS(SELECT 1 FROM publication_successors WHERE state='sending' AND claimed_at<=?)) AS stale_sending,
+    (EXISTS(SELECT 1 FROM publication_journal WHERE state='unknown' LIMIT 1) OR EXISTS(SELECT 1 FROM publication_successors WHERE state='unknown')) AS unknown,
+    (EXISTS(SELECT 1 FROM publication_journal WHERE state='rejected' LIMIT 1) OR EXISTS(SELECT 1 FROM publication_successors WHERE state='rejected')) AS rejected`)
+    .bind(pendingCutoff,pendingCutoff,sendingCutoff,sendingCutoff).first<{aged_pending:number;stale_sending:number;unknown:number;rejected:number}>();
   if(!row)throw new Error('PUBLICATION_HEALTH_QUERY_FAILED');
   return {agedPending:row.aged_pending===1,staleSending:row.stale_sending===1,unknown:row.unknown===1,rejected:row.rejected===1};
 }

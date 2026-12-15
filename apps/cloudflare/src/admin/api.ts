@@ -4,7 +4,7 @@
  * bounded rate limiting, and sanitized audit logging. Zero secrets ever returned.
  */
 
-import { handleReviewApproval, handlePublicationObservation, handlePublicationCancellation, handleResolution, handleManualPublicationSend, handleRereview } from '../security/review_api';
+import { handleReviewApproval, handlePublicationObservation, handlePublicationCancellation, handleResolution, handleManualPublicationSend, handleRereview, handleSuccessor } from '../security/review_api';
 import { inspectPublicationHealth } from '../telegram/reconciliation';
 import { getOrchestratorState, retryAgentExecution, runMasterOrchestrationCycle, setOrchestratorLifecycle } from '../agents/master_orchestrator';
 import { ensureAll14AgentsRegistered, listRegisteredAgents, type AgentId } from '../agents/registry';
@@ -21,6 +21,8 @@ export interface WorkerRuntimeEnv extends Record<string, unknown> {
   DB?: AtomicDatabase;
   JOBS_QUEUE?: { send(msg: unknown): Promise<void> };
   JOBS_DLQ?: { send(msg: unknown): Promise<void> };
+  /** Trusted egress service binding; must independently pin and police outbound connections. */
+  SOURCE_EGRESS?: { fetch(request: Request): Promise<Response> };
   SOURCE_POLL_CONSUMER_ENABLED?: string;
   SOURCE_POLL_LEASE_RECOVERY_ENABLED?: string;
   SOURCE_POLL_SCHEDULER_ENABLED?: string;
@@ -222,11 +224,16 @@ export async function handleAdminRequest(
         ORDER BY p.proposed_at DESC,p.id LIMIT 201`);
       const rereviews=await listQuery(db,`SELECT n.id,n.publication_id,n.reviewer_id,n.evidence_ref,n.reviewed_at,x.actor_id AS revoked_by,x.reason AS revocation_reason,x.revoked_at
         FROM publication_rereviews n LEFT JOIN publication_rereview_revocations x ON x.rereview_id=n.id ORDER BY n.reviewed_at DESC,n.id LIMIT 201`);
+      const successors=await listQuery(db,`SELECT n.id,n.parent_id,n.proposal_id,n.confirmer_id,n.state,n.claimed_at,n.claim_day,n.external_message_id,n.outcome_code,n.created_at,n.updated_at,
+        c.reason AS cancellation_reason,c.actor_id AS cancelled_by,c.cancelled_at FROM publication_successors n LEFT JOIN publication_successor_cancellations c ON c.successor_id=n.id
+        ORDER BY n.created_at DESC,n.id LIMIT 201`);
+      const successorProposals=await listQuery(db,`SELECT id,parent_id,reviewer_id,evidence_ref,reason,reviewed_at FROM publication_successor_proposals ORDER BY reviewed_at DESC,id LIMIT 201`);
       const health=await inspectPublicationHealth(db,now);
       return Response.json({publications:publications.slice(0,100),truncated:publications.length>100,
         observations:observations.slice(0,200),observationsTruncated:observations.length>200,
         resolutions:resolutions.slice(0,200),resolutionsTruncated:resolutions.length>200,
-        rereviews:rereviews.slice(0,200),rereviewsTruncated:rereviews.length>200,health},{headers:{'cache-control':'no-store'}});
+        rereviews:rereviews.slice(0,200),rereviewsTruncated:rereviews.length>200,successors:successors.slice(0,200),successorsTruncated:successors.length>200,
+        successorProposals:successorProposals.slice(0,200),successorProposalsTruncated:successorProposals.length>200,health},{headers:{'cache-control':'no-store'}});
     } catch { return Response.json({error:'JOURNAL_UNAVAILABLE_OR_MIGRATION_MISSING'},{status:503}); }
   }
   // Per-intent, paged history avoids silently treating the bounded overview as complete.
@@ -247,13 +254,20 @@ export async function handleAdminRequest(
         LEFT JOIN publication_resolution_confirmations c ON c.proposal_id=p.id WHERE p.publication_id=? ORDER BY p.proposed_at,p.id LIMIT 101 OFFSET ?`,id,offset);
       const rereviews=await listQuery(db,`SELECT n.*,x.actor_id AS revoked_by,x.reason AS revocation_reason,x.revoked_at FROM publication_rereviews n
         LEFT JOIN publication_rereview_revocations x ON x.rereview_id=n.id WHERE n.publication_id=? ORDER BY n.reviewed_at,n.id LIMIT 101 OFFSET ?`,id,offset);
+      const successorProposals=await listQuery(db,`SELECT * FROM publication_successor_proposals WHERE parent_id=? ORDER BY reviewed_at,id LIMIT 101 OFFSET ?`,id,offset);
+      const successors=await listQuery(db,`SELECT n.id,n.parent_id,n.proposal_id,n.confirmer_id,n.state,n.claimed_at,n.claim_day,n.external_message_id,n.outcome_code,n.created_at,n.updated_at,
+        c.reason AS cancellation_reason,c.actor_id AS cancelled_by,c.cancelled_at FROM publication_successors n
+        LEFT JOIN publication_successor_cancellations c ON c.successor_id=n.id WHERE n.parent_id=? ORDER BY n.created_at,n.id LIMIT 101 OFFSET ?`,id,offset);
       const observations=await listQuery(db,`SELECT * FROM publication_observations WHERE publication_id=? ORDER BY observed_at,id LIMIT 101 OFFSET ?`,id,offset);
       const audit=await listQuery(db,`SELECT id,actor_type,actor_id,action,result,metadata_json,created_at FROM audit_logs
         WHERE resource_type='publication' AND resource_id=? ORDER BY created_at,id LIMIT 101 OFFSET ?`,id,offset);
-      return Response.json({detail,proposals:proposals.slice(0,100),rereviews:rereviews.slice(0,100),observations:observations.slice(0,100),audit:audit.slice(0,100),
-        nextOffset:Math.max(proposals.length,rereviews.length,observations.length,audit.length)>100?offset+100:null},{headers:{'cache-control':'no-store'}});
+      return Response.json({detail,proposals:proposals.slice(0,100),rereviews:rereviews.slice(0,100),successorProposals:successorProposals.slice(0,100),successors:successors.slice(0,100),observations:observations.slice(0,100),audit:audit.slice(0,100),
+        nextOffset:Math.max(proposals.length,rereviews.length,successorProposals.length,successors.length,observations.length,audit.length)>100?offset+100:null},{headers:{'cache-control':'no-store'}});
     }catch{return Response.json({error:'HISTORY_UNAVAILABLE'},{status:503});}
   }
+  const successor=path.match(/^\/api\/admin\/publications\/([A-Za-z0-9_-]+)\/successor\/(propose|confirm|cancel)$/);
+  if(request.method==='POST' && successor)return handleSuccessor(request,db,env,successor[1],successor[2] as 'propose'|'confirm'|'cancel',now);
+
   const rereview=path.match(/^\/api\/admin\/publications\/([A-Za-z0-9_-]+)\/rereview\/(review|revoke)$/);
   if(request.method==='POST' && rereview)return handleRereview(request,db,env,rereview[1],rereview[2] as 'review'|'revoke',now);
 

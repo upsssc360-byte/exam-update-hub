@@ -88,7 +88,7 @@ async function degrade(db:AtomicDatabase,lease:ProcessingLease,profile:ProfileRo
 }
 
 /** At-least-once safe data ingest: stable content hash and atomic notice+pending approval. */
-export async function pollReviewedSource(db:AtomicDatabase,payloadJson:string,now:Date,lease:ProcessingLease,fetcher:Fetcher = request=>fetch(request)):Promise<void> {
+export async function pollReviewedSource(db:AtomicDatabase,payloadJson:string,now:Date,lease:ProcessingLease,fetcher:Fetcher):Promise<void> {
   await assertOwned(db,lease);
   let payload:unknown;try{payload=JSON.parse(payloadJson);}catch{throw new PermanentJobError();}
   if (!payload || typeof payload!=='object' || Array.isArray(payload)) throw new PermanentJobError();
