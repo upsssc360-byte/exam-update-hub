@@ -108,6 +108,7 @@ def extract_student_epaper_pages(
 
 def _load_drive_access_token(sa_raw: str) -> str | None:
     """Obtain an OAuth2 bearer token from GOOGLE_SERVICE_ACCOUNT_JSON (JSON string or file path)."""
+    network_hold.require_source_collection_ready()
     raw = sa_raw.strip()
     if not raw:
         return None
@@ -144,6 +145,7 @@ def fetch_drive_epaper_cuttings(
     """Fetch owner-dropped PDFs only after independent project-folder ACL enforcement exists."""
     if not DRIVE_EPAPER_ACL_VERIFICATION_IMPLEMENTED:
         return []
+    network_hold.require_source_collection_ready()
     # Missing or malformed folder ID must never broaden this query to all accessible files.
     fid = (folder_id if folder_id is not None else os.environ.get('GOOGLE_DRIVE_FOLDER_ID', '')).strip()
     if not fid or not all(c.isascii() and (c.isalnum() or c in '_-') for c in fid):

@@ -9,6 +9,7 @@ import { handleScheduledTick } from './scheduler/orchestrator';
 import { consumeQueueJob } from './queue/consumer';
 import { validateQueueMessage } from './queue/message';
 import { pollReviewedSource } from './collection/source_poll';
+import { requireSourceCollectionReady } from './collection/source_hold';
 import { reconcilePublications } from './telegram/reconciliation';
 import { emitSafetyAlert } from './monitoring/alert_adapter';
 import { handleSafetyProbe } from './monitoring/safety_probe';
@@ -83,6 +84,7 @@ export async function consumeSourceQueue(
     env: WorkerRuntimeEnv = {},
   ): Promise<void> {
     for (const message of batch.messages) {
+      try { requireSourceCollectionReady(); } catch { message.retry({delaySeconds:300}); continue; }
       if (env.SOURCE_POLL_CONSUMER_ENABLED !== 'true' || !env.DB || typeof env.SOURCE_EGRESS?.fetch !== 'function') { message.retry({delaySeconds: 300}); continue; }
       try {
         const decision=await consumeQueueJob(env.DB,message.body,new Date(),{

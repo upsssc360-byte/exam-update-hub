@@ -155,7 +155,8 @@ class CollectorsAndCardTests(unittest.TestCase):
         mock_resp = MagicMock()
         mock_resp.read.return_value = b'{"ok":true,"inserted":[{"id":"u1","contentHash":"h-sync-1"}],"deduplicatedCount":0}'
         mock_resp.__enter__.return_value = mock_resp
-        with patch('urllib.request.urlopen', return_value=mock_resp) as mock_open:
+        with patch('scripts.collectors.network_hold.require_source_collection_ready'), \
+             patch('urllib.request.urlopen', return_value=mock_resp) as mock_open:
             inserted = sync_notices_to_worker('https://staging.example.workers.dev', 'admin-tok', [notice])
             self.assertEqual(inserted, {'h-sync-1'})
             req = mock_open.call_args[0][0]
@@ -219,6 +220,7 @@ class CollectorsAndCardTests(unittest.TestCase):
         mock_resp = MagicMock()
         mock_resp.read.return_value = b'{"success":true,"result":{"subdomain":"examhub-sub"}}'
         mock_resp.__enter__.return_value = mock_resp
-        with patch('urllib.request.urlopen', return_value=mock_resp):
+        with patch('scripts.collectors.network_hold.require_source_collection_ready'), \
+             patch('urllib.request.urlopen', return_value=mock_resp):
             url = resolve_worker_url_from_cloudflare('acc123', 'cf-tok')
             self.assertEqual(url, 'https://exam-update-hub-staging-worker.examhub-sub.workers.dev')

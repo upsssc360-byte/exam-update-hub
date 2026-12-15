@@ -1,3 +1,4 @@
+import { requireSourceCollectionReady } from '../collection/source_hold';
 /**
  * Phase 3 — Dependency-Aware Master Orchestrator wiring all 14 specialized agents.
  * Manages lifecycle state (RUNNING / PAUSED / STOPPED), locks, retries, failure isolation,
@@ -182,6 +183,7 @@ export interface MasterCycleInput {
 }
 
 export async function runMasterOrchestrationCycle(input: MasterCycleInput): Promise<MasterCycleResult> {
+  if (input.profile.enabled) requireSourceCollectionReady();
   const { db, queue, profile, section, now } = input;
   const nowIso = now.toISOString();
   const cycleId = crypto.randomUUID();

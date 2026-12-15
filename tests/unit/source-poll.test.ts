@@ -1,3 +1,5 @@
+// Behavioral fixtures only: the real immutable hold is tested separately in phase3-egress-hold.test.ts.
+vi.mock('../../apps/cloudflare/src/collection/source_hold',()=>({requireSourceCollectionReady:()=>{}}));
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';

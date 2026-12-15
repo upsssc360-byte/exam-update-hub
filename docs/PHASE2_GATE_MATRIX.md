@@ -17,3 +17,12 @@ Decision: **NOT PRODUCTION-READY**. This is a local engineering checkpoint, not 
 ## Known limitations
 
 Migration 0017 deliberately blocks existing unbound reviews and any new initially VERIFIED update. Newer observations invalidate an old binding; the existing immutable review design offers no complete refresh path. Evidence and time inputs are trusted privileged-writer assertions; database administrators can bypass trigger constraints. Some DB-trigger rejections can surface as application errors rather than graceful conflict responses. Local tests don't cover every production race and existing legacy tests intentionally exercise older schemas; the explicit new tests apply 0017. The source collection and publication controls are not a substitute for a network firewall or proof of current deployed configuration. The independent-monitoring requirement is unresolved.
+
+## Phase 3 update (does not change the historical Phase 2 table)
+
+| Gate | Phase 3 status | Evidence / limitation |
+|---|---|---|
+| Controlled egress | **BLOCKED** | Formal NO-GO: no proved pinned connection, peer evidence, TLS-to-original-host verification, independent ACL, real network adversarial tests or independent review. See `PHASE3_CONTROLLED_EGRESS_REPORT.md`. |
+| Local entrypoint holds | **PARTIAL** | Unmocked unit and local workerd tests demonstrate additional guards against identified source helper, internal queue, scheduler and Python direct calls. Code-level guards are not network isolation; unrelated network APIs remain. |
+| Source rights, publication, Telegram E2E, monitoring | **BLOCKED / PARTIAL unchanged** | Phase 2 conclusions and separate authorization requirements remain. No source or sender was enabled. |
+| Real adversarial network tests / independent review | **NOT TESTED** | No real pinned boundary or authorized staging deployment exists. |

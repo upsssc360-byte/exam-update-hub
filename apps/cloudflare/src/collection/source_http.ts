@@ -1,3 +1,4 @@
+import { requireSourceCollectionReady } from './source_hold';
 /** Deadline- and size-bounded read of one pre-approved static HTML URL. */
 export type Fetcher = (request: Request) => Promise<Response>;
 export type SourceHttpResult =
@@ -24,6 +25,7 @@ async function boundedText(response:Response,signal:AbortSignal):Promise<string>
 }
 /** A hard deadline covers headers AND body, even when a fetch mock ignores abort. */
 export async function fetchSourcePage(url:string,fetcher:Fetcher,deadlineMs=DEADLINE_MS):Promise<SourceHttpResult> {
+  requireSourceCollectionReady(); // before Request construction or injected fetcher
   const controller=new AbortController();let timer:ReturnType<typeof setTimeout>|undefined;let bodyReading=false;
   try {
     const timeout=new Promise<never>((_,reject)=>{timer=setTimeout(()=>{reject(new Error('TIMEOUT'));controller.abort();},deadlineMs);});

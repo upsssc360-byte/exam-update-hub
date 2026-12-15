@@ -1,3 +1,4 @@
+import { requireSourceCollectionReady } from '../collection/source_hold';
 /** Opt-in bounded scheduling of independently reviewed static HTML sections. */
 import type { AtomicDatabase } from '../outbox/create';
 import type { DbStatement } from '../repositories/jobs';
@@ -13,6 +14,7 @@ async function hashKey(value:string):Promise<string> {
 }
 /** At most ten jobs / sends per tick. Existing outbox data outside source.poll is not dispatched. */
 export async function scheduleReviewedSourcePolls(db:AtomicDatabase,queue:QueueProducer,now:Date):Promise<ReviewedScheduleResult> {
+  requireSourceCollectionReady();
   const stmt=db.prepare(`SELECT id,official_domain,sections_json FROM source_profiles
     WHERE enabled=1 AND verification_status='VERIFIED' AND official_domain IS NOT NULL AND last_verified_at IS NOT NULL
     ORDER BY id LIMIT 101`) as ListStatement;

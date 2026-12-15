@@ -2,6 +2,7 @@
  * Bounded source polling: a single pre-reviewed static HTML section per job.
  * This module never downloads attachments, calls AI, approves, or sends messages.
  */
+import { requireSourceCollectionReady } from './source_hold';
 import type { AtomicDatabase } from '../outbox/create';
 import { PermanentJobError, type ProcessingLease } from '../queue/consumer';
 import { fetchSourcePage, type Fetcher } from './source_http';
@@ -89,6 +90,7 @@ async function degrade(db:AtomicDatabase,lease:ProcessingLease,profile:ProfileRo
 
 /** At-least-once safe data ingest: stable content hash and atomic notice+pending approval. */
 export async function pollReviewedSource(db:AtomicDatabase,payloadJson:string,now:Date,lease:ProcessingLease,fetcher:Fetcher):Promise<void> {
+  requireSourceCollectionReady(); // before DB, parsing, or any caller-supplied fetcher
   await assertOwned(db,lease);
   let payload:unknown;try{payload=JSON.parse(payloadJson);}catch{throw new PermanentJobError();}
   if (!payload || typeof payload!=='object' || Array.isArray(payload)) throw new PermanentJobError();

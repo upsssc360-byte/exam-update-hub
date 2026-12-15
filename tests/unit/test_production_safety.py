@@ -42,6 +42,26 @@ class ProductionSafetyTests(unittest.TestCase):
                     call()
             request.assert_not_called()
 
+    def test_drive_token_and_acl_switch_cannot_bypass_collection_hold(self):
+        with patch.object(pdf_renderer, 'DRIVE_EPAPER_ACL_VERIFICATION_IMPLEMENTED', True), \
+             patch.object(pdf_renderer, 'GoogleAuthRequest') as auth, \
+             patch('urllib.request.urlopen') as request:
+            with self.assertRaises(network_hold.SourceCollectionHeld):
+                pdf_renderer._load_drive_access_token('fixture')
+            with self.assertRaises(network_hold.SourceCollectionHeld):
+                pdf_renderer.fetch_drive_epaper_cuttings(Path('unused'), sa_json='fixture', folder_id='valid_folder_123')
+            auth.assert_not_called()
+            request.assert_not_called()
+
+    def test_direct_collector_sync_and_discovery_cannot_open_network(self):
+        notice = official_sites.CollectedNotice('src', 'Agency', 'notice', 'Title', 'https://example.invalid/', None, None, 'hash')
+        with patch('urllib.request.urlopen') as request:
+            with self.assertRaises(network_hold.SourceCollectionHeld):
+                run_pipeline.sync_notices_to_worker('https://127.0.0.1', 'fixture', [notice])
+            with self.assertRaises(network_hold.SourceCollectionHeld):
+                run_pipeline.resolve_worker_url_from_cloudflare('fixture', 'fixture')
+            request.assert_not_called()
+
     def test_public_target_is_blocked_before_any_network_or_send(self):
         with patch.object(sys, 'argv', ['collector', '--mode', 'all', '--target', 'public']), \
              patch.object(run_pipeline, 'collect_official_portals') as sites, \

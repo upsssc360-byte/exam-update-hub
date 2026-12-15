@@ -1,3 +1,5 @@
+// Behavioral fixtures only: the real immutable hold is tested separately in phase3-egress-hold.test.ts.
+vi.mock('../../apps/cloudflare/src/collection/source_hold',()=>({requireSourceCollectionReady:()=>{}}));
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fetchSourcePage } from '../../apps/cloudflare/src/collection/source_http';
 afterEach(()=>vi.useRealTimers());

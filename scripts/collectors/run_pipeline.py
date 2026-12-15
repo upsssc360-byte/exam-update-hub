@@ -217,6 +217,7 @@ def sync_notices_to_worker(
     tok = admin_token.strip()
     if not base or not tok or not notices:
         return None
+    network_hold.require_source_collection_ready()
     inserted_hashes: set[str] = set()
     total_dedup = 0
     try:
@@ -264,6 +265,7 @@ def resolve_worker_url_from_cloudflare(account_id: str, api_token: str, worker_n
     tok = api_token.strip()
     if not acc or not tok:
         return ''
+    network_hold.require_source_collection_ready()
     req = urllib.request.Request(
         f'https://api.cloudflare.com/client/v4/accounts/{acc}/workers/subdomain',
         headers={'Authorization': f'Bearer {tok}', 'Content-Type': 'application/json', 'User-Agent': 'ExamUpdateHubCollector/1.0'},

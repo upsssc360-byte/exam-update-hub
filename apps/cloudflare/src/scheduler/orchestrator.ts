@@ -4,6 +4,7 @@
  * Telegram delivery, and reconciliation directly onto the Phase 2A outbox/D1 tables.
  */
 
+import { requireSourceCollectionReady } from '../collection/source_hold';
 import { scheduleReviewedSourcePolls } from './reviewed_source_scheduler';
 import { verifyNoticeWithOptionalAi, type AiCompletionTransport } from '../ai/verifier';
 import { extractPdfContent } from '../extraction/pdf_extractor';
@@ -37,6 +38,7 @@ export async function runBoundedSchedulerCycle(params: {
   now: Date;
   maxJobsPerTick?: number;
 }): Promise<SchedulerCycleResult> {
+  requireSourceCollectionReady();
   const { db, profiles, now } = params;
   const maxJobs = Math.min(25, Math.max(1, params.maxJobsPerTick ?? 10));
   const runId = crypto.randomUUID();
@@ -110,6 +112,9 @@ export async function handleScheduledTick(params: {
   // Explicit deploymentVerified must be set only after DLQ, budgets, reviewed
   // source config and staging are independently verified. It is not evidence itself.
   if (!params.queue || !params.reviewedSourcePollingEnabled || !params.consumerEnabled || !params.deploymentVerified) {
+    return { executed: false, reason: 'SOURCE_POLL_SAFETY_HOLD', dispatched: 0, recovered: 0, issues: 0 };
+  }
+  try { requireSourceCollectionReady(); } catch {
     return { executed: false, reason: 'SOURCE_POLL_SAFETY_HOLD', dispatched: 0, recovered: 0, issues: 0 };
   }
   const runId=crypto.randomUUID(), timestamp=now.toISOString();
@@ -190,6 +195,7 @@ export async function executeOrchestratedPipelineCycle(params: {
   input: PipelineFixtureInput;
   now: Date;
 }): Promise<PipelineRunResult> {
+  if (params.input.profile.enabled) requireSourceCollectionReady();
   const { db, queue, input, now } = params;
   const timeIso = now.toISOString();
   const { profile, section } = input;
