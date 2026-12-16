@@ -154,6 +154,37 @@ interface SubsystemStatus {
   mandatory: boolean;
 }
 
+interface SystemStatusGate {
+  gate: string;
+  status: string;
+  detail: string;
+}
+
+interface SystemStatus {
+  environment: string;
+  migration: { applied: boolean; version: string | null; expected: string };
+  journalIntegrity: {
+    status: string;
+    guardsPresent: number;
+    guardsExpected: number;
+    insertGuard: boolean;
+    replaceGuards: boolean;
+    authorityFence: boolean;
+    auditGuard: boolean;
+  };
+  collection: { enabled: boolean; status: string; reason: string };
+  scheduler: {
+    lifecycle: string;
+    lastExecution: { agent_id: string; status: string; started_at: string; completed_at: string | null; error_summary: string | null } | null;
+    lastError: string | null;
+  };
+  telegram: { publicPublishing: string; privateStaging: string; destination: string; note: string };
+  gates: SystemStatusGate[];
+  releaseReadiness: string;
+  blockingGates: string[];
+  unresolvedFindings: Array<{ id: string; severity: string; status: string; summary: string }>;
+}
+
 const OFFLINE_FIXTURE_SOURCES: SourceItem[] = [
   { id: 'upsc', organization: 'Union Public Service Commission', jurisdiction: 'central', official_domain: 'upsc.gov.in', verification_status: 'PARTIAL', last_verified_at: '2026-12-02T05:02:00Z', enabled: 0 },
   { id: 'ibps', organization: 'Institute of Banking Personnel Selection', jurisdiction: 'central', official_domain: 'ibps.in', verification_status: 'PARTIAL', last_verified_at: '2026-12-02T07:18:00Z', enabled: 0 },
@@ -219,6 +250,7 @@ export function OperationsConsole() {
   const [journalHealth, setJournalHealth] = useState<JournalHealth | null>(null);
   const [auditLogs, setAuditLogs] = useState<AuditItem[]>([]);
   const [subsystems, setSubsystems] = useState<SubsystemStatus[]>([]);
+  const [systemStatus, setSystemStatus] = useState<SystemStatus | null>(null);
 
   async function apiFetch(path: string, method = 'GET', body?: unknown) {
     const res = await fetch(path, {
@@ -249,7 +281,7 @@ export function OperationsConsole() {
     }
     setLoading(true);
     try {
-      const [agtRes, srcRes, updRes, jobRes, delRes, audRes, intRes] = await Promise.all([
+      const [agtRes, srcRes, updRes, jobRes, delRes, audRes, intRes, sysRes] = await Promise.all([
         apiFetch('/api/admin/agents'),
         apiFetch('/api/admin/sources'),
         apiFetch('/api/admin/updates'),
@@ -257,7 +289,9 @@ export function OperationsConsole() {
         apiFetch('/api/admin/deliveries'),
         apiFetch('/api/admin/audit'),
         apiFetch('/api/admin/integrations'),
+        apiFetch('/api/admin/system-status'),
       ]);
+      setSystemStatus(sysRes as SystemStatus);
       setOrchestratorState(agtRes.orchestratorState ?? null);
       setAgents(agtRes.agents ?? []);
       setExecutions(agtRes.executions ?? []);
@@ -282,6 +316,7 @@ export function OperationsConsole() {
       setJournal([]); setObservations([]); setResolutions([]); setRereviews([]); setSuccessors([]); setSuccessorProposals([]); setHistoryView(null); setHistoryId(null); setHistoryNext(null); setJournalLoaded(false); setJournalTruncated(false);
       setAuditLogs([]);
       setSubsystems([]);
+      setSystemStatus(null);
       setErrorMsg(err instanceof Error ? err.message : 'Backend connection failed');
     } finally {
       setLoading(false);
@@ -301,6 +336,7 @@ export function OperationsConsole() {
     setJournal([]); setObservations([]); setResolutions([]); setRereviews([]); setSuccessors([]); setSuccessorProposals([]); setHistoryView(null); setHistoryId(null); setHistoryNext(null); setJournalLoaded(false); setJournalTruncated(false);
     setAuditLogs([]);
     setSubsystems(OFFLINE_FIXTURE_SUBSYSTEMS);
+    setSystemStatus(null);
     setMode('offline_fixture');
   }
 
@@ -499,13 +535,74 @@ export function OperationsConsole() {
           ) : (
             <>
               {tab === 'overview' && (
-                <div className="metric-grid">
-                  <div className="metric-card"><Bot size={18} /><b>{healthyAgents} / {agents.length}</b><span>Healthy / Registered Agents</span></div>
-                  <div className="metric-card"><Activity size={18} /><b>{orchestratorState?.lifecycle_state ?? 'STOPPED'}</b><span>Orchestrator Lifecycle</span></div>
-                  <div className="metric-card"><Database size={18} /><b>{activeCount} / {disabledCount}</b><span>Active / Disabled Sources</span></div>
-                  <div className="metric-card"><Clock size={18} /><b>{pendingCount}</b><span>Pending Approvals</span></div>
-                  <div className="metric-card"><Send size={18} /><b>{publishedCount}</b><span>Published Updates</span></div>
-                  <div className="metric-card"><AlertTriangle size={18} /><b>{failedJobsCount} / {failedDelivCount}</b><span>Failed Jobs / Deliveries</span></div>
+                <div>
+                  <div className="metric-grid">
+                    <div className="metric-card"><Bot size={18} /><b>{healthyAgents} / {agents.length}</b><span>Healthy / Registered Agents</span></div>
+                    <div className="metric-card"><Activity size={18} /><b>{orchestratorState?.lifecycle_state ?? 'STOPPED'}</b><span>Orchestrator Lifecycle</span></div>
+                    <div className="metric-card"><Database size={18} /><b>{activeCount} / {disabledCount}</b><span>Active / Disabled Sources</span></div>
+                    <div className="metric-card"><Clock size={18} /><b>{pendingCount}</b><span>Pending Approvals</span></div>
+                    <div className="metric-card"><Send size={18} /><b>{publishedCount}</b><span>Published Updates</span></div>
+                    <div className="metric-card"><AlertTriangle size={18} /><b>{failedJobsCount} / {failedDelivCount}</b><span>Failed Jobs / Deliveries</span></div>
+                  </div>
+
+                  {systemStatus ? (
+                    <div>
+                      <div className="metric-grid" style={{ marginTop: '14px' }}>
+                        <div className="metric-card"><Shield size={18} /><b>{systemStatus.releaseReadiness}</b><span>Release Readiness</span></div>
+                        <div className="metric-card"><Database size={18} /><b>{systemStatus.migration.version ?? (systemStatus.migration.applied ? 'applied' : 'NOT APPLIED')}</b><span>Database Migration Version</span></div>
+                        <div className="metric-card"><FileCheck2 size={18} /><b style={{ color: systemStatus.journalIntegrity.status === 'PROTECTED' ? '#1a7f37' : '#b42318' }}>{systemStatus.journalIntegrity.status}</b><span>Journal Integrity ({systemStatus.journalIntegrity.guardsPresent}/{systemStatus.journalIntegrity.guardsExpected} guards)</span></div>
+                        <div className="metric-card"><Clock size={18} /><b>{systemStatus.scheduler.lifecycle}</b><span>Scheduler Status</span></div>
+                        <div className="metric-card"><RefreshCw size={18} /><b>{systemStatus.scheduler.lastExecution ? `${systemStatus.scheduler.lastExecution.agent_id} · ${systemStatus.scheduler.lastExecution.status}` : 'No execution recorded'}</b><span>Last Execution {systemStatus.scheduler.lastExecution ? `(${systemStatus.scheduler.lastExecution.started_at})` : ''}</span></div>
+                        <div className="metric-card"><AlertTriangle size={18} /><b style={{ color: systemStatus.scheduler.lastError ? '#b42318' : '#1a7f37' }}>{systemStatus.scheduler.lastError ? 'ERROR RECORDED' : 'No error'}</b><span>Last Error{systemStatus.scheduler.lastError ? `: ${systemStatus.scheduler.lastError}` : ''}</span></div>
+                        <div className="metric-card"><Settings size={18} /><b>{systemStatus.environment === 'production' ? 'Production' : systemStatus.environment === 'staging' ? 'Staging' : 'Local'}</b><span>Environment ({systemStatus.environment})</span></div>
+                        <div className="metric-card"><Lock size={18} /><b style={{ color: systemStatus.collection.enabled ? '#1a7f37' : '#b42318' }}>{systemStatus.collection.status}</b><span>Source Collection · {systemStatus.collection.reason}</span></div>
+                      </div>
+
+                      <div className="metric-grid" style={{ marginTop: '14px' }}>
+                        <div className="metric-card"><Bot size={18} /><b>{systemStatus.telegram.publicPublishing}</b><span>Public Telegram Publishing</span></div>
+                        <div className="metric-card"><Send size={18} /><b>{systemStatus.telegram.privateStaging}</b><span>Private Staging Preview</span></div>
+                        <div className="metric-card"><Sliders size={18} /><b>{systemStatus.telegram.destination}</b><span>Configured Destination</span></div>
+                      </div>
+
+                      <h3 style={{ margin: '22px 0 8px', fontSize: '15px' }}>Security &amp; Operations — Release Gates</h3>
+                      <div className="table-wrap">
+                        <table className="console-table">
+                          <thead><tr><th>Gate</th><th>Status</th><th>Detail</th></tr></thead>
+                          <tbody>
+                            {systemStatus.gates.map(g => (
+                              <tr key={g.gate}>
+                                <td><code>{g.gate}</code></td>
+                                <td><b style={{ color: g.status === 'PASS' || g.status === 'DISABLED' ? '#1a7f37' : '#b42318' }}>{g.status}</b></td>
+                                <td>{g.detail}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+
+                      <h3 style={{ margin: '22px 0 8px', fontSize: '15px' }}>Unresolved Security Findings</h3>
+                      <div className="table-wrap">
+                        <table className="console-table">
+                          <thead><tr><th>ID</th><th>Severity</th><th>Status</th><th>Summary</th></tr></thead>
+                          <tbody>
+                            {systemStatus.unresolvedFindings.map(f => (
+                              <tr key={f.id}>
+                                <td><code>{f.id}</code></td>
+                                <td>{f.severity}</td>
+                                <td><b style={{ color: '#b42318' }}>{f.status}</b></td>
+                                <td>{f.summary}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="console-alert" style={{ marginTop: '14px' }}>
+                      <AlertTriangle size={16} />
+                      <span>System overview requires a live authenticated backend connection (GET /api/admin/system-status).</span>
+                    </div>
+                  )}
                 </div>
               )}
 

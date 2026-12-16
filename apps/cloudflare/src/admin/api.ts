@@ -363,6 +363,115 @@ export async function handleAdminRequest(
     });
   }
 
+  // 5b. System status for the dashboard: migration state, journal guards,
+  // release gates and scheduler recency. Derived only from the local database
+  // and configured runtime flags — never from user input, never exposing values.
+  if (request.method === 'GET' && path === '/api/admin/system-status') {
+    let migrationVersion: string | null = null;
+    let migrationTablePresent = false;
+    try {
+      const row = await db.prepare('SELECT name FROM d1_migrations ORDER BY id DESC LIMIT 1').first<{ name: string }>();
+      migrationVersion = row?.name ?? null;
+      migrationTablePresent = true;
+    } catch { migrationTablePresent = false; }
+
+    const expectedGuards = [
+      'phase8_publication_journal_insert_pending_only',
+      'phase6_publication_journal_no_conflicting_insert',
+      'phase6_telegram_attempt_no_update',
+      'phase6_delivery_no_update',
+      'publication_journal_immutable',
+      'publication_journal_no_delete',
+      'source_original_claim_fence',
+      'audit_no_replace',
+      'publication_source_binding_no_replace',
+    ];
+    const guardRows = await listQuery<{ name: string }>(
+      db,
+      `SELECT name FROM sqlite_master WHERE type='trigger' AND name IN (${expectedGuards.map(n => `'${n}'`).join(',')})`,
+    );
+    const presentGuards = guardRows.map(r => r.name);
+    const insertGuard = presentGuards.includes('phase8_publication_journal_insert_pending_only');
+    const replaceGuards = presentGuards.includes('phase6_publication_journal_no_conflicting_insert');
+    const authorityFence = presentGuards.includes('source_original_claim_fence');
+    const auditGuard = presentGuards.includes('audit_no_replace');
+    const journalIntegrityStatus = insertGuard && replaceGuards && authorityFence && auditGuard
+      ? 'PROTECTED' : 'DEGRADED';
+
+    // Release gates. The independent-review gate is a fixed fact of record
+    // (Phase 7 decision) and must not be closable through configuration.
+    const egressVerified = env.SOURCE_POLL_DEPLOYMENT_VERIFIED === 'true';
+    const collectionEnabled = egressVerified && env.SOURCE_POLL_SCHEDULER_ENABLED === 'true';
+    const privateTelegramConfigured = Boolean(
+      typeof env.TELEGRAM_EXAM_ALERT_BOT_TOKEN === 'string' && env.TELEGRAM_EXAM_ALERT_BOT_TOKEN.trim() &&
+      typeof env.TELEGRAM_EXAM_CHAT_ID === 'string' && env.TELEGRAM_EXAM_CHAT_ID.trim());
+    const publicSenderEnabled = env.PUBLICATION_SENDER_ENABLED === 'true' &&
+      env.PUBLICATION_SENDER_DEPLOYMENT_VERIFIED === 'true';
+    const deadManVerified = env.SAFETY_ALERTS_ENABLED === 'true' &&
+      env.SAFETY_ALERTS_DEPLOYMENT_VERIFIED === 'true';
+
+    const gates = [
+      { gate: 'journal_integrity_0016_0019', status: journalIntegrityStatus === 'PROTECTED' ? 'PASS' : 'BLOCKED', detail: journalIntegrityStatus },
+      { gate: 'controlled_source_egress', status: egressVerified ? 'PASS' : 'BLOCKED', detail: egressVerified ? 'deployment verified flag set' : 'DNS-pinned controlled egress not independently verified; hard hold active' },
+      { gate: 'source_rights_and_collection', status: collectionEnabled ? 'UNVERIFIED' : 'BLOCKED', detail: collectionEnabled ? 'scheduler enabled; rights authenticity still requires independent evidence' : 'live collection disabled pending verified egress and source rights' },
+      { gate: 'independent_security_review', status: 'BLOCKED', detail: 'Phase 7 decision: INDEPENDENT JOURNAL REVIEW FAILED OR INCOMPLETE; Phase 8 awaits a separate reviewer (fixed fact, not configurable)' },
+      { gate: 'telegram_private_e2e', status: privateTelegramConfigured ? 'CONFIGURED_UNTESTED' : 'BLOCKED', detail: privateTelegramConfigured ? 'staging bot and chat configured; E2E not yet witnessed' : 'no verified private staging bot and chat configured' },
+      { gate: 'public_telegram_publishing', status: publicSenderEnabled ? 'ENABLED' : 'DISABLED', detail: publicSenderEnabled ? 'explicitly enabled with verified deployment' : 'default-off; requires independent approval and release gates' },
+      { gate: 'ambiguous_delivery_controls', status: 'BLOCKED', detail: 'Phase 5 H-2 direct Telegram retry behavior remains open' },
+      { gate: 'monitoring_dead_man', status: deadManVerified ? 'CONFIGURED_UNTESTED' : 'BLOCKED', detail: deadManVerified ? 'safety alerts configured; independent acknowledgement not witnessed' : 'safety alert webhook/dead-man not configured and verified' },
+      { gate: 'github_ci', status: 'PENDING_PUSH', detail: 'integration branch validated locally; CI runs after push' },
+    ];
+    const blocking = gates.filter(g => g.status === 'BLOCKED');
+
+    let scheduler: { lifecycle: string; lastExecution: unknown; lastError: string | null } = {
+      lifecycle: 'UNKNOWN', lastExecution: null, lastError: null,
+    };
+    try {
+      const orch = await getOrchestratorState(db, timeIso);
+      const last = await listQuery<{ agent_id: string; status: string; started_at: string; completed_at: string | null; error_summary: string | null }>(
+        db, 'SELECT agent_id, status, started_at, completed_at, error_summary FROM agent_executions ORDER BY started_at DESC LIMIT 1');
+      scheduler = {
+        lifecycle: orch.lifecycle_state ?? 'STOPPED',
+        lastExecution: last[0] ?? null,
+        lastError: last[0]?.error_summary ?? null,
+      };
+    } catch { scheduler = { lifecycle: 'UNKNOWN', lastExecution: null, lastError: 'scheduler state unavailable' }; }
+
+    return Response.json({
+      environment: (typeof env.EXAM_HUB_ENV === 'string' && env.EXAM_HUB_ENV.trim()) || 'development',
+      migration: { applied: migrationTablePresent, version: migrationVersion, expected: '0019_publication_journal_insert_state_guard.sql' },
+      journalIntegrity: {
+        status: journalIntegrityStatus,
+        guardsPresent: presentGuards.length,
+        guardsExpected: expectedGuards.length,
+        insertGuard, replaceGuards, authorityFence, auditGuard,
+      },
+      collection: {
+        enabled: collectionEnabled,
+        status: collectionEnabled ? 'ENABLED' : 'BLOCKED',
+        reason: collectionEnabled ? 'flags enabled' : 'controlled egress and source rights not independently verified — hard hold',
+      },
+      scheduler,
+      telegram: {
+        publicPublishing: publicSenderEnabled ? 'ENABLED' : 'DISABLED',
+        privateStaging: privateTelegramConfigured ? 'CONFIGURED_UNTESTED' : 'NOT_CONFIGURED',
+        destination: (typeof env.TELEGRAM_EXAM_CHAT_ID === 'string' && env.TELEGRAM_EXAM_CHAT_ID.trim()) ? 'configured_private_or_channel' : DEFAULT_EXAM_ALERT_CHANNEL,
+        note: 'Bot tokens are never returned by this endpoint.',
+      },
+      gates,
+      releaseReadiness: blocking.length === 0 ? 'READY_FOR_OWNER_DECISION' : 'BLOCKED',
+      blockingGates: blocking.map(g => g.gate),
+      unresolvedFindings: [
+        { id: 'F-3', severity: 'LOW', status: 'OPEN', summary: 'Duplicate insert-guard aborts surface as HTTP 503 rather than 409 (fail-closed; availability only)' },
+        { id: 'F-4', severity: 'INFO', status: 'OPEN', summary: 'NULL exam_update_id does not deduplicate the legacy attempt composite key (no reset vector)' },
+        { id: 'F-5', severity: 'INFO', status: 'OPEN', summary: 'Unknown external writers of legacy delivery tables remain unverified' },
+        { id: 'F-6', severity: 'LOW', status: 'OPEN', summary: 'Rereview time-window uniqueness is not database-enforced under concurrency' },
+        { id: 'PHASE7-F-1', severity: 'CRITICAL', status: 'OPEN', summary: 'Independent review not established; separate reviewer required for Phase 6/8' },
+        { id: 'PHASE8-REVIEW', severity: 'HIGH', status: 'OPEN', summary: 'F-2 remediated locally; independent verification of migration 0019 outstanding' },
+      ],
+    });
+  }
+
   // 6. 14-Agent Registry, Master Orchestrator Controls & Synthetic Test Cycle
   if (request.method === 'GET' && path === '/api/admin/agents') {
     await ensureAll14AgentsRegistered(db, timeIso);
