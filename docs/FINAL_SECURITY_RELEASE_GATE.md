@@ -85,3 +85,11 @@ Rule enforced: no merge to `main`, no deployment, no collection enablement, no p
 - **Delivery path:** secure re-supply of a new repo-scoped PAT (preferred) or owner-run push of `/home/user/exam-update-hub-phase13-delivery.bundle` — exact commands in `PHASE13_GITHUB_DELIVERY_REPORT.md` §4.
 - **Status distinctions (unchanged, explicit):** Python egress guard **VERIFIED LOCALLY ONLY** · network-level egress **BLOCKED** · source rights authenticity **BLOCKED** · hosted D1 **NOT TESTED** · hosted backup/recovery **NOT TESTED** · Telegram staging **NOT CONFIGURED** · independent review **PENDING** · production **BLOCKED**.
 - Collection and public Telegram publishing remain disabled; no gate was weakened; no merge or deployment authorized.
+
+## Final delivery addendum (2026-12-16) — authenticated push + fresh CI complete
+
+- **Delivery:** fast-forward push (no force) of 8 verified commits; remote = local = `a4ece3a7457cc03cb784a12314b04c1679213316`; PR #26 OPEN, base `main`, head `a4ece3a…`, not merged; body updated (Phase 12–18).
+- **Fresh CI at `a4ece3a`: 6/6 success** (ci.yml / docs-check.yml / security.yml × push+PR) — run IDs and URLs in `docs/FINAL_DELIVERY_REPORT.md` §9; in-CI evidence: `Ran 113 tests` (19 egress included), `npm audit: 0 vulnerabilities`, D1 apply incl. `0019…`; Phase 11 runs not reused; manual workflows untouched.
+- **F-3 → RESOLVED_LOCALLY** (409 `INSERT_GUARD_CONFLICT`, fail-closed 503 preserved for unknown errors; unit-tested).
+- **Production: BLOCKED** — independent review, network-level egress, rights authenticity, hosted D1/backup, Telegram staging, dead-man, external principal review all outstanding (§ activation plan). No gate bypassed.
+- Review package index: `docs/RELEASE_REVIEW_PACKAGE.md`. Consolidated evidence: `docs/FINAL_DELIVERY_REPORT.md`.
