@@ -12,6 +12,15 @@
 - **GitHub push/PR/CI: BLOCKED** — no credentials; single auth check, no device-code retries (`PHASE10_GITHUB_DELIVERY_REPORT.md`).
 - **Independent review: BLOCKED** — package prepared (`PHASE10_INDEPENDENT_REVIEW_PACKAGE.md`); no reviewer channel; no approval manufactured.
 - Unchanged hard facts: collection held, public publishing disabled, no deployment, no merge.
+
+## Phase 11 addendum (2026-12-16) — authenticated GitHub delivery
+
+- **Push: VERIFIED** — branch `feat/final-system-integration` pushed without force; remote SHA = local = `9304788ba0142f63e1d56ae30adc5853423a9e24` (`git ls-remote` match). Authenticated as `upsssc360-byte` via owner-provided temporary fine-grained PAT used only as process env (removed after use; owner must revoke).
+- **PR: CREATED** — https://github.com/upsssc360-byte/exam-update-hub/pull/26 (OPEN, `mergeStateStatus: CLEAN`, **not merged**).
+- **CI: VERIFIED (GitHub Actions)** — all 6 runs success (Build and test, docs validate, gitleaks × push+PR); URLs in `PHASE11_CI_VERIFICATION_REPORT.md`. Row 13 below updated to PASS.
+- **Telegram: NOT CONFIGURED** (re-inspected; no send) — `PHASE11_TELEGRAM_STAGING_REPORT.md`.
+- **Independent review: still BLOCKED** — no reviewer channel; package at `PHASE10_INDEPENDENT_REVIEW_PACKAGE.md`.
+- Still blocked after this phase: controlled egress, source rights authenticity, Telegram private E2E, ambiguous-delivery (H-2), monitoring dead-man, Cloudflare/Drive isolation, hosted D1 + backup rehearsal, independent security review. Production remains disabled.
 Rule enforced: no merge to `main`, no deployment, no collection enablement, no public publishing while any mandatory gate below is BLOCKED/NOT TESTED. Completing the project is not permission to bypass independent review.
 
 ## Release readiness table (never PASS without evidence)
@@ -30,7 +39,7 @@ Rule enforced: no merge to `main`, no deployment, no collection enablement, no p
 | 10 | Correction / retraction workflow | **BLOCKED (independent verification)** | Successors, cancellations, resolutions, rereviews implemented + tested locally (durable suite); not independently reviewed |
 | 11 | Monitoring / dead-man | **BLOCKED** | Safety-alert webhook not configured/verified; monitoring notifications show `not_configured` honestly |
 | 12 | Cloudflare / Google Drive isolation | **BLOCKED** | Service account / Drive bindings not configured; subsystem `blocked` in configuration status |
-| 13 | GitHub CI on integration branch | **BLOCKED** | No credentials (single Phase 10 check; Phase 9 device-flow ×3 failed: expired/reset/expired); local CI equivalents pass (249/249 at tip, `phase10-node-check.log`); exact handoff + push commands in `PHASE10_GITHUB_DELIVERY_REPORT.md` |
+| 13 | GitHub CI on integration branch | **PASS (Phase 11)** | GitHub Actions: 6/6 runs success on push + pull_request for `9304788` — Build and test `49767428349`/`49767593541`, docs `49767428304`/`49767593422`, gitleaks `49767428254`/`49767593406` (URLs in `PHASE11_CI_VERIFICATION_REPORT.md`); PR #26 checks all pass |
 | 14 | **Independent security review (mandatory)** | **BLOCKED** | No reviewer independent of Phases 6/8/integration is available; gate is a fixed fact in code (`independent_security_review`, "not configurable") — cannot be bypassed via status/env/config |
 
 **Consequences while BLOCKED (all currently in force):**
