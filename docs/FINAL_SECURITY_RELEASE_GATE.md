@@ -1,7 +1,17 @@
 # FINAL SECURITY RELEASE GATE — Exam Update Hub
 
-**Assessment date:** 2026-12-16 · **Branch:** `feat/final-system-integration` @ `d96b133dcb0c3f4c09b4ff4ad50def0bd467f1cb`
+**Assessment date:** 2026-12-16 (Phase 10 refresh) · **Branch:** `feat/final-system-integration` @ `d05ad341272b1b9ff505e3c83520b2609b9c3b5d` (code commit `d96b133dcb0c3f4c09b4ff4ad50def0bd467f1cb`, Phase 8 base `c2e00c7a303b47fe72519450f53dd557ce58fa1e`)
 **Overall release state:** **BLOCKED — production release not permitted.**
+
+## Phase 10 addendum (2026-12-16) — re-verified evidence
+
+- **Dashboard/local integration: VERIFIED LOCALLY ONLY** — Worker+D1+Vite running; fresh Playwright walkthrough (zero page errors); demo sequence captured in `/home/user/phase10-evidence/demo-sequence.txt` (health, gates, idempotent re-ingest `deduplicatedCount:1`, approval stop `401 REVIEW_IDENTITY_REQUIRED`, scheduler `503 SOURCE_POLL_SAFETY_HOLD`, sender `503 PUBLICATION_SENDER_NOT_ENABLED`, 5-state journal, no live sends).
+- **Journal integrity: VERIFIED LOCALLY ONLY** — fresh D1 ledger=19, forged INSERT rejected, `integrity_check=ok`, `foreign_key_check=[]`, 15/15 critical triggers present.
+- **Tests at tip:** `npm run check` → **249/249 + typecheck + build** (`/home/user/phase10-node-check.log`); Python 94/94; validators PASS; gitleaks clean.
+- **Telegram private staging: NOT CONFIGURED** — no token/chat anywhere; no send attempted (`PHASE10_TELEGRAM_STAGING_REPORT.md`).
+- **GitHub push/PR/CI: BLOCKED** — no credentials; single auth check, no device-code retries (`PHASE10_GITHUB_DELIVERY_REPORT.md`).
+- **Independent review: BLOCKED** — package prepared (`PHASE10_INDEPENDENT_REVIEW_PACKAGE.md`); no reviewer channel; no approval manufactured.
+- Unchanged hard facts: collection held, public publishing disabled, no deployment, no merge.
 Rule enforced: no merge to `main`, no deployment, no collection enablement, no public publishing while any mandatory gate below is BLOCKED/NOT TESTED. Completing the project is not permission to bypass independent review.
 
 ## Release readiness table (never PASS without evidence)
@@ -15,12 +25,12 @@ Rule enforced: no merge to `main`, no deployment, no collection enablement, no p
 | 5 | Source rights (per-source evidence) | **BLOCKED** | Collection disabled; rights authenticity not independently verified (fixture evidence in local demo is labelled synthetic) |
 | 6 | Hosted Cloudflare D1 verification | **NOT TESTED** | Only local miniflare/wrangler D1 exercised; no authorized hosted deployment |
 | 7 | Backup / recovery rehearsal | **NOT TESTED** | No authorized rehearsal window; runbook prepared (`docs/DEPLOYMENT_AND_RECOVERY_RUNBOOK.md`) |
-| 8 | Telegram private staging E2E | **BLOCKED** | No verified private staging bot/chat configured; no message sent; local renderer preview only |
+| 8 | Telegram private staging E2E | **BLOCKED (NOT CONFIGURED)** | Phase 10 inspection: no `TELEGRAM_*` token/chat anywhere; no message sent, no message ID; secure setup steps in `PHASE10_TELEGRAM_STAGING_REPORT.md` |
 | 9 | Ambiguous-delivery controls | **BLOCKED** | Phase 5 H-2 (direct Telegram retry behavior) still open; durable journal handles ambiguity but provider-side direct-retry question unresolved |
 | 10 | Correction / retraction workflow | **BLOCKED (independent verification)** | Successors, cancellations, resolutions, rereviews implemented + tested locally (durable suite); not independently reviewed |
 | 11 | Monitoring / dead-man | **BLOCKED** | Safety-alert webhook not configured/verified; monitoring notifications show `not_configured` honestly |
 | 12 | Cloudflare / Google Drive isolation | **BLOCKED** | Service account / Drive bindings not configured; subsystem `blocked` in configuration status |
-| 13 | GitHub CI on integration branch | **BLOCKED** | Push impossible: GitHub device-flow authentication failed in all 3 permitted attempts (see completion report §8); local CI equivalents pass |
+| 13 | GitHub CI on integration branch | **BLOCKED** | No credentials (single Phase 10 check; Phase 9 device-flow ×3 failed: expired/reset/expired); local CI equivalents pass (249/249 at tip, `phase10-node-check.log`); exact handoff + push commands in `PHASE10_GITHUB_DELIVERY_REPORT.md` |
 | 14 | **Independent security review (mandatory)** | **BLOCKED** | No reviewer independent of Phases 6/8/integration is available; gate is a fixed fact in code (`independent_security_review`, "not configurable") — cannot be bypassed via status/env/config |
 
 **Consequences while BLOCKED (all currently in force):**
