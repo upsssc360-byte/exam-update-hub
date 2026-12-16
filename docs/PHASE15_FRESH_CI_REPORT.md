@@ -47,3 +47,9 @@ If any run fails: diagnose the real issue, fix it on the feature branch with a n
 ## 5. Status line
 
 **Fresh CI: PENDING** — waiting on the owner-executed fast-forward push of the verified bundle (`PHASE15_OWNER_PUSH_REPORT.md` §2). Local verification: PASS (249/249 Node, 113/113 Python, 19/19 egress, ruff, validators, gitleaks). **Local ≠ remote: remote branch and fresh CI remain independently unverified until the push occurs and actual GitHub Actions runs complete on `e243955…`.**
+
+---
+
+## Phase 16 addendum (2026-12-16)
+
+Re-verified at Phase 16: remote branch still `1d1cca820139fc943c541d9f058ce3987eb30c85`; check-runs for `e243955…` still absent (422). Fresh CI status remains **PENDING** — recording procedure unchanged (§3); Phase 11 runs still not reused.

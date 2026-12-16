@@ -80,3 +80,11 @@ Agent-side re-verification after the owner pushes (all doable unauthenticated on
 ## 4. Security posture (unchanged)
 
 No PAT in agent environment (verified: no token env vars) · no production deployment · no merge to `main` · no public Telegram publishing · no source collection · no security gate bypass · PR #26 remains OPEN pending independent security approval.
+
+---
+
+## Phase 16 addendum (2026-12-16)
+
+- Bundle SHA-256 re-verified: `be4f4f5d50eaa5d71c9f0cbfd645374a1cfbf204428fd27dcc3369ba6e0bdb06` — exact match; bytes preserved (28,395 bytes, untouched since Phase 14).
+- Full owner command sequence **pre-tested locally** against a clone pinned at `1d1cca8…` (bundle ref is `HEAD`; `HEAD:refs/heads/phase15-import` import → `e243955…`, ancestry OK, exactly 4 commits, ff-merge OK).
+- Owner push **still not executed**: `ls-remote` → `1d1cca8…`; PR #26 OPEN, head `1d1cca8…`, base `main`. Stage A handoff delivered in `PHASE16_OWNER_PUSH_REPORT.md` (downloadable bundle + Windows PowerShell steps + stop/recovery conditions). Status remains **PENDING**.
