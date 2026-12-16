@@ -53,3 +53,9 @@ If any run fails: diagnose the real issue, fix it on the feature branch with a n
 ## Phase 16 addendum (2026-12-16)
 
 Re-verified at Phase 16: remote branch still `1d1cca820139fc943c541d9f058ce3987eb30c85`; check-runs for `e243955…` still absent (422). Fresh CI status remains **PENDING** — recording procedure unchanged (§3); Phase 11 runs still not reused.
+
+---
+
+## Phase 17 addendum (2026-12-16)
+
+Credential check completed; push still blocked at Stage 1.8 → **fresh CI remains PENDING** for target `e243955…` (check-runs API still 422 until the push lands). Recording procedure (§3) unchanged; Phase 11 runs still not reused; manual workflows untouched.

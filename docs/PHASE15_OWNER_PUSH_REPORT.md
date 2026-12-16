@@ -88,3 +88,11 @@ No PAT in agent environment (verified: no token env vars) · no production deplo
 - Bundle SHA-256 re-verified: `be4f4f5d50eaa5d71c9f0cbfd645374a1cfbf204428fd27dcc3369ba6e0bdb06` — exact match; bytes preserved (28,395 bytes, untouched since Phase 14).
 - Full owner command sequence **pre-tested locally** against a clone pinned at `1d1cca8…` (bundle ref is `HEAD`; `HEAD:refs/heads/phase15-import` import → `e243955…`, ancestry OK, exactly 4 commits, ff-merge OK).
 - Owner push **still not executed**: `ls-remote` → `1d1cca8…`; PR #26 OPEN, head `1d1cca8…`, base `main`. Stage A handoff delivered in `PHASE16_OWNER_PUSH_REPORT.md` (downloadable bundle + Windows PowerShell steps + stop/recovery conditions). Status remains **PENDING**.
+
+---
+
+## Phase 17 addendum (2026-12-16)
+
+- Stage 3 pre-push verification **fully passed**: bundle SHA-256 exact (`be4f4f5d…bdb06`), `git bundle verify` → okay (target `e243955…`), genuine remote tip `1d1cca8…` re-fetched, ancestry OK, **exactly 4 intended commits** (`c5c6a66`, `cf4f4fb`, `e2cfda2`, `e243955`).
+- Credential availability sweep (names/keys only, no values): **no authorized credential exists** — no token-like env vars, no `/run/secrets`, no `~/.config/gh/hosts.yml`, no `.git-credentials`, no `.netrc`, no `~/.ssh`, `gh auth status` → "not logged into any GitHub hosts", global git config contains only helper registrations. Per Phase 17 Stage 1.8: **stopped and requesting secure credential input**; no insecure workaround; chat-transcript credentials are out of scope by rule and the Phase 11 PAT is revoked.
+- Owner push remains **PENDING**; the Phase 15 §2b/Phase 16 §A.4 command sequences remain valid as a no-PAT alternative.
