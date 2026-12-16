@@ -1,0 +1,58 @@
+# FINAL SECURITY RELEASE GATE — Exam Update Hub
+
+**Assessment date:** 2026-12-16 · **Branch:** `feat/final-system-integration` @ `d96b133dcb0c3f4c09b4ff4ad50def0bd467f1cb`
+**Overall release state:** **BLOCKED — production release not permitted.**
+Rule enforced: no merge to `main`, no deployment, no collection enablement, no public publishing while any mandatory gate below is BLOCKED/NOT TESTED. Completing the project is not permission to bypass independent review.
+
+## Release readiness table (never PASS without evidence)
+
+| # | Gate | Status | Evidence / reason |
+|---|---|---|---|
+| 1 | Phase 6 integrity (0018, prefilters, adversarial tests) | **BLOCKED (independent verification)** | Implemented + locally green (commit `c5a01dc…`, suites in 249 Node / 94 Python); Phase 7 found it unreviewed by an independent party |
+| 2 | Phase 7 checkpoint integrity | **BLOCKED** | Report: `INDEPENDENT JOURNAL REVIEW FAILED OR INCOMPLETE — RELEASE BLOCKED` (F-1 Critical process gap) |
+| 3 | Phase 8 integrity (0019 insert guard) | **BLOCKED (independent verification)** | F-2 remediated locally: pre-fix 20/48 forged inserts accepted → post-fix 0/48, exact guard message; commit `c2e00c7a…`; **independent reviewer still required** (Phase 8 agent is not an independent reviewer) |
+| 4 | Controlled egress (validated A/AAAA + IP-bound, no redirects, private/reserved deny, fail closed) | **BLOCKED** | `deploymentVerified=false` hard hold in `src/index.ts`; live: scheduler tick → `503 SOURCE_POLL_SAFETY_HOLD` |
+| 5 | Source rights (per-source evidence) | **BLOCKED** | Collection disabled; rights authenticity not independently verified (fixture evidence in local demo is labelled synthetic) |
+| 6 | Hosted Cloudflare D1 verification | **NOT TESTED** | Only local miniflare/wrangler D1 exercised; no authorized hosted deployment |
+| 7 | Backup / recovery rehearsal | **NOT TESTED** | No authorized rehearsal window; runbook prepared (`docs/DEPLOYMENT_AND_RECOVERY_RUNBOOK.md`) |
+| 8 | Telegram private staging E2E | **BLOCKED** | No verified private staging bot/chat configured; no message sent; local renderer preview only |
+| 9 | Ambiguous-delivery controls | **BLOCKED** | Phase 5 H-2 (direct Telegram retry behavior) still open; durable journal handles ambiguity but provider-side direct-retry question unresolved |
+| 10 | Correction / retraction workflow | **BLOCKED (independent verification)** | Successors, cancellations, resolutions, rereviews implemented + tested locally (durable suite); not independently reviewed |
+| 11 | Monitoring / dead-man | **BLOCKED** | Safety-alert webhook not configured/verified; monitoring notifications show `not_configured` honestly |
+| 12 | Cloudflare / Google Drive isolation | **BLOCKED** | Service account / Drive bindings not configured; subsystem `blocked` in configuration status |
+| 13 | GitHub CI on integration branch | **BLOCKED** | Push impossible: GitHub device-flow authentication failed in all 3 permitted attempts (see completion report §8); local CI equivalents pass |
+| 14 | **Independent security review (mandatory)** | **BLOCKED** | No reviewer independent of Phases 6/8/integration is available; gate is a fixed fact in code (`independent_security_review`, "not configurable") — cannot be bypassed via status/env/config |
+
+**Consequences while BLOCKED (all currently in force):**
+- Live source collection: **disabled** (hard hold).
+- Public Telegram publishing: **disabled** (`PUBLICATION_SENDER_ENABLED` unset; API returns `503 PUBLICATION_SENDER_NOT_ENABLED`).
+- Dashboard: safe staging/demo mode with synthetic fixtures; blocked subsystems displayed as BLOCKED.
+- No production migration, no deployment, no provisioning.
+
+## Journal security posture (re-verified this phase)
+
+- Migrations **0016, 0017, 0018, 0019** all present on a fresh local D1 (19 applied); `d1_migrations` ledger shows `0019_publication_journal_insert_state_guard.sql` last.
+- Guard inventory (9/9 detected live via `/api/admin/system-status`): `phase8_publication_journal_insert_pending_only`, `phase6_publication_journal_no_conflicting_insert`, `phase6_telegram_attempt_no_update`, `phase6_delivery_no_update`, `publication_journal_immutable`, `publication_journal_no_delete`, `source_original_claim_fence`, `audit_no_replace`, `publication_source_binding_no_replace`.
+- Live forged INSERT of a `sent` row on the applied database is rejected: `publication journal insert must start pending without claim or outcome fields`.
+- No exception handler reports a failed insert as publication success; no guard was weakened to pass tests; F-3–F-6 remain open and displayed.
+
+## Findings register (open)
+
+| ID | Severity | Status | Summary |
+|---|---|---|---|
+| F-1 (Phase 7) | CRITICAL | OPEN | Independent review process not established |
+| F-2 (Phase 7) | HIGH | REMEDIATED LOCALLY / AWAITING INDEPENDENT REVIEW | 0019 insert guard |
+| F-3 | LOW | OPEN | Duplicate insert-guard abort → HTTP 503 instead of 409 (fail-closed) |
+| F-4 | INFO | OPEN | NULL `exam_update_id` not deduplicated in legacy attempt key (no reset vector) |
+| F-5 | INFO | OPEN | Unknown external writers of legacy delivery tables unverified |
+| F-6 | LOW | OPEN | Rereview time-window uniqueness not DB-enforced under concurrency |
+| PHASE8-REVIEW | HIGH | OPEN | Independent verification of migration 0019 outstanding |
+
+## Conditions to lift the block (activation plan — requires explicit owner approval)
+
+1. Recruit a reviewer who did not implement Phase 6, Phase 8, or this integration; deliver the independent review package (Phase 5 report, Phase 6 bundle+report, Phase 7 report+evidence, Phase 8 bundle+report, integration diff `c2e00c7a..d96b133`, migration history, adversarial tests, this gate table); obtain recorded approval — no self-review.
+2. Restore GitHub credentials through the owner (device flow or org PAT stored as a secret), push `feat/final-system-integration`, obtain green GitHub Actions CI, open/update the PR with test evidence and these blockers; merge only after gate 14 passes.
+3. Implement and independently verify DNS-pinned controlled egress (validated addresses, connection bound to validated IP, no redirects, private/reserved deny, fail closed); evidence source rights per source.
+4. Configure a verified private Telegram staging bot + private chat (owner-provided), run the labelled staging E2E per `docs/TELEGRAM_STAGING_PREVIEW_REPORT.md`, witness ambiguous-delivery behavior.
+5. Hosted D1 migration run + verification, backup/recovery rehearsal, monitoring/dead-man configuration, Cloudflare/Drive isolation.
+6. Only when every row above is PASS with evidence: enable collection → staging → limited public publishing, each step with explicit owner approval recorded.
