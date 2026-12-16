@@ -27,6 +27,7 @@ const INSERT_GUARD_PATTERNS = [
   'telegram_delivery_attempts immutable conflict',
   'publication journal insert must start pending',
   'invalid publication transition',
+  'UNIQUE constraint failed',
 ];
 function isInsertGuardConflict(err: unknown): boolean {
   const message = err instanceof Error ? err.message
@@ -185,7 +186,7 @@ export async function handleManualPublicationSend(request:Request,db:AtomicDatab
     if(result==='not_configured')return Response.json({error:'PUBLICATION_SENDER_NOT_CONFIGURED'},{status:503});
     if(result==='not_claimed')return Response.json({error:'PUBLICATION_NOT_CLAIMED'},{status:409});
     return Response.json({result,retry:'forbidden'},{headers:{'cache-control':'no-store'}});
-  }catch{return Response.json({error:'PUBLICATION_SEND_FAILED_CHECK_JOURNAL_DO_NOT_RETRY'},{status:503});}
+  }catch(err){return isInsertGuardConflict(err)?Response.json({error:'PUBLICATION_SEND_CONFLICT_CHECK_JOURNAL_DO_NOT_RETRY'},{status:409}):Response.json({error:'PUBLICATION_SEND_FAILED_CHECK_JOURNAL_DO_NOT_RETRY'},{status:503});}
 }
 
 /** A fresh exact-text decision or its revocation; no new intent or retry. */
@@ -211,7 +212,7 @@ export async function handleRereview(request:Request,db:AtomicDatabase,config:Re
  if(result==='invalid')return Response.json({error:'INVALID_BODY'},{status:400});
  if(result==='conflict')return Response.json({error:'REREVIEW_CONFLICT'},{status:409});
  return Response.json({ok:true,decision:mode==='review'?'fresh_review_recorded':'review_revoked',publication:'pending_not_sent'});
- }catch{return Response.json({error:'REREVIEW_STORAGE_FAILED'},{status:503});}
+ }catch(err){return isInsertGuardConflict(err)?Response.json({error:'INSERT_GUARD_CONFLICT'},{status:409}):Response.json({error:'REREVIEW_STORAGE_FAILED'},{status:503});}
 }
 
 /** Fresh review plus independent authorization for one cancelled-before-claim successor. */
@@ -236,5 +237,5 @@ export async function handleSuccessor(request:Request,db:AtomicDatabase,config:R
  if(result==='invalid')return Response.json({error:'INVALID_BODY'},{status:400});
  if(result==='conflict')return Response.json({error:'SUCCESSOR_NOT_ELIGIBLE_OR_CONFLICT'},{status:409});
  return Response.json({ok:true,result:mode,publication:'no_message_sent'});
- }catch{return Response.json({error:'SUCCESSOR_STORAGE_FAILED'},{status:503});}
+ }catch(err){return isInsertGuardConflict(err)?Response.json({error:'INSERT_GUARD_CONFLICT'},{status:409}):Response.json({error:'SUCCESSOR_STORAGE_FAILED'},{status:503});}
 }

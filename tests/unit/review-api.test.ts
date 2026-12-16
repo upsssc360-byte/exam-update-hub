@@ -60,3 +60,17 @@ describe('observation API boundary',()=>{
     expect(response.status).toBe(200);expect(await response.json()).toEqual({ok:true,observation:'human_attestation_not_verified',publication:'unknown_not_retried'});
   });
 });
+
+describe('F-3 gap coverage (Phase 18 completion)',()=>{
+  beforeEach(()=>vi.clearAllMocks());
+  it('maps UNIQUE constraint clashes to 409 and keeps unknown failures at 503',async()=>{
+    vi.mocked(approveReviewedText).mockRejectedValueOnce(new Error('UNIQUE constraint failed: publication_journal.exam_update_id, publication_journal.destination'));
+    const conflict=await handleReviewApproval(request(),db,config,'item',now);
+    expect(conflict.status).toBe(409);
+    expect(await conflict.json()).toEqual({error:'INSERT_GUARD_CONFLICT'});
+    vi.mocked(approveReviewedText).mockRejectedValueOnce(new Error('network unreachable'));
+    const failed=await handleReviewApproval(request(),db,config,'item',now);
+    expect(failed.status).toBe(503);
+    expect(await failed.json()).toEqual({error:'REVIEW_STORAGE_FAILED'});
+  });
+});
