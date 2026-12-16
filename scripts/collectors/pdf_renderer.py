@@ -14,7 +14,7 @@ from google.auth.exceptions import GoogleAuthError
 from google.auth.transport.requests import Request as GoogleAuthRequest
 from google.oauth2 import service_account
 
-from scripts.collectors import network_hold
+from scripts.collectors import egress, network_hold
 from scripts.collectors.court_and_news import (
     classify_student_section,
     is_exam_relevant_news,
@@ -125,7 +125,7 @@ def _download_pdf_bytes(url: str, token: str, max_bytes: int = 35 * 1024 * 1024)
     network_hold.require_source_collection_ready()
     req = urllib.request.Request(url, headers={'Authorization': f'Bearer {token}'})
     try:
-        with urllib.request.urlopen(req, timeout=45) as resp:
+        with egress.urlopen(req, timeout=45) as resp:
             data = resp.read(max_bytes + 1)
         if len(data) > max_bytes or not data.startswith(b'%PDF-'):
             return None
@@ -162,7 +162,7 @@ def fetch_drive_epaper_cuttings(
     )
     req = urllib.request.Request(url, headers={'Authorization': f'Bearer {token}'})
     try:
-        with urllib.request.urlopen(req, timeout=20) as resp:
+        with egress.urlopen(req, timeout=20) as resp:
             files = json.loads(resp.read().decode('utf-8')).get('files', [])
     except (OSError, urllib.error.URLError, http.client.HTTPException, json.JSONDecodeError, ValueError):
         return []

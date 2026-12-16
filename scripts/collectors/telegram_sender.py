@@ -10,6 +10,8 @@ import urllib.request
 import uuid
 from pathlib import Path
 
+from scripts.collectors import egress
+
 
 def _redact(text: str, token: str) -> str:
     return text.replace(token, '[REDACTED]') if token else text
@@ -24,10 +26,10 @@ def is_chat_writable(bot_token: str, chat_id: str) -> bool:
         return True
     token = bot_token.strip()
     try:
-        with urllib.request.urlopen(f'https://api.telegram.org/bot{token}/getMe', timeout=15) as r:
+        with egress.urlopen(f'https://api.telegram.org/bot{token}/getMe', timeout=15) as r:
             bot_id = json.loads(r.read().decode('utf-8'))['result']['id']
         url = f'https://api.telegram.org/bot{token}/getChatMember?chat_id={urllib.parse.quote(cid)}&user_id={bot_id}'
-        with urllib.request.urlopen(url, timeout=15) as r:
+        with egress.urlopen(url, timeout=15) as r:
             cm = json.loads(r.read().decode('utf-8')).get('result') or {}
         status = cm.get('status')
         if status in {'creator', 'administrator'}:
@@ -58,7 +60,7 @@ def _post_telegram(
     last_err: dict = {'ok': False, 'error_code': 500, 'description': 'UNKNOWN_TELEGRAM_ERROR'}
     for attempt in range(attempts):
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
+            with egress.urlopen(req, timeout=timeout) as resp:
                 return json.loads(resp.read().decode('utf-8'))
         except urllib.error.HTTPError as exc:
             body = _redact(exc.read().decode('utf-8', errors='ignore'), token)[:200]

@@ -20,7 +20,7 @@ class ProductionSafetyTests(unittest.TestCase):
         for mode in ('sites', 'morning', 'all'):
             with self.subTest(mode=mode), \
                  patch.object(sys, 'argv', ['collector', '--mode', mode, '--target', 'dry-run']), \
-                 patch('urllib.request.urlopen') as request:
+                 patch('scripts.collectors.egress.urlopen') as request:
                 self.assertEqual(run_pipeline.main(), 2)
                 request.assert_not_called()
 
@@ -28,7 +28,7 @@ class ProductionSafetyTests(unittest.TestCase):
         # These malformed, local and public-looking hosts all hit the same hard hold.
         urls = ('https://127.0.0.1/', 'https://[::1]/', 'https://169.254.169.254/',
                 'https://agency.example/', 'https://bad..example/', 'http://internal/')
-        with patch('urllib.request.urlopen') as request:
+        with patch('scripts.collectors.egress.urlopen') as request:
             for url in urls:
                 with self.subTest(url=url), self.assertRaises(network_hold.SourceCollectionHeld):
                     official_sites.fetch_html(url)
@@ -45,7 +45,7 @@ class ProductionSafetyTests(unittest.TestCase):
     def test_drive_token_and_acl_switch_cannot_bypass_collection_hold(self):
         with patch.object(pdf_renderer, 'DRIVE_EPAPER_ACL_VERIFICATION_IMPLEMENTED', True), \
              patch.object(pdf_renderer, 'GoogleAuthRequest') as auth, \
-             patch('urllib.request.urlopen') as request:
+             patch('scripts.collectors.egress.urlopen') as request:
             with self.assertRaises(network_hold.SourceCollectionHeld):
                 pdf_renderer._load_drive_access_token('fixture')
             with self.assertRaises(network_hold.SourceCollectionHeld):
@@ -55,7 +55,7 @@ class ProductionSafetyTests(unittest.TestCase):
 
     def test_direct_collector_sync_and_discovery_cannot_open_network(self):
         notice = official_sites.CollectedNotice('src', 'Agency', 'notice', 'Title', 'https://example.invalid/', None, None, 'hash')
-        with patch('urllib.request.urlopen') as request:
+        with patch('scripts.collectors.egress.urlopen') as request:
             with self.assertRaises(network_hold.SourceCollectionHeld):
                 run_pipeline.sync_notices_to_worker('https://127.0.0.1', 'fixture', [notice])
             with self.assertRaises(network_hold.SourceCollectionHeld):
@@ -93,7 +93,7 @@ class ProductionSafetyTests(unittest.TestCase):
 
     def test_valid_looking_folder_still_cannot_access_drive_without_acl_implementation(self):
         with patch.object(pdf_renderer, '_load_drive_access_token') as token, \
-             patch('urllib.request.urlopen') as request:
+             patch('scripts.collectors.egress.urlopen') as request:
             self.assertEqual(pdf_renderer.fetch_drive_epaper_cuttings(Path('unused'), sa_json='fixture', folder_id='valid_folder_123'), [])
             token.assert_not_called()
             request.assert_not_called()
@@ -106,7 +106,7 @@ class ProductionSafetyTests(unittest.TestCase):
         err = urllib.error.HTTPError('https://gnews.invalid/', 429, 'rate limited', {}, None)
         with patch('scripts.collectors.network_hold.require_source_collection_ready'), \
              patch.object(court_and_news, '_GNEWS_RATE_LIMITED', False), \
-             patch('urllib.request.urlopen', side_effect=err) as request:
+             patch('scripts.collectors.egress.urlopen', side_effect=err) as request:
             self.assertEqual(court_and_news.fetch_gnews_student_items('synthetic'), [])
             self.assertEqual(court_and_news.fetch_gnews_student_items('synthetic', lang='hi'), [])
             self.assertEqual(request.call_count, 1)

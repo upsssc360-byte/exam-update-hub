@@ -14,7 +14,7 @@ import urllib.request
 from datetime import UTC, datetime
 from pathlib import Path
 
-from scripts.collectors import network_hold
+from scripts.collectors import egress, network_hold
 from scripts.collectors.court_and_news import (
     NewsDigestItem,
     fetch_geoblocked_portal_updates_via_serper,
@@ -163,7 +163,7 @@ def _try_download_official_pdf(url: str, dest_path: Path, max_bytes: int = 15 * 
         ctx = ssl.create_default_context()
         ctx.options |= getattr(ssl, 'OP_LEGACY_SERVER_CONNECT', 0x4)
         req = urllib.request.Request(url, headers={'User-Agent': 'ExamUpdateHubCollector/1.0'})
-        with urllib.request.urlopen(req, timeout=25, context=ctx) as resp:
+        with egress.urlopen(req, timeout=25, context=ctx) as resp:
             data = resp.read(max_bytes + 1)
         if len(data) > max_bytes or not data.startswith(b'%PDF-'):
             return None
@@ -248,7 +248,7 @@ def sync_notices_to_worker(
                 },
                 method='POST',
             )
-            with urllib.request.urlopen(req, timeout=25) as resp:
+            with egress.urlopen(req, timeout=25) as resp:
                 body = json.loads(resp.read().decode('utf-8'))
             inserted_hashes.update(item['contentHash'] for item in body.get('inserted', []) if 'contentHash' in item)
             total_dedup += int(body.get('deduplicatedCount', 0))
@@ -271,7 +271,7 @@ def resolve_worker_url_from_cloudflare(account_id: str, api_token: str, worker_n
         headers={'Authorization': f'Bearer {tok}', 'Content-Type': 'application/json', 'User-Agent': 'ExamUpdateHubCollector/1.0'},
     )
     try:
-        with urllib.request.urlopen(req, timeout=15) as resp:
+        with egress.urlopen(req, timeout=15) as resp:
             sub = ((json.loads(resp.read().decode('utf-8')).get('result') or {}).get('subdomain') or '').strip()
         return f'https://{worker_name}.{sub}.workers.dev' if sub else ''
     except (OSError, urllib.error.URLError, http.client.HTTPException, json.JSONDecodeError, ValueError):
