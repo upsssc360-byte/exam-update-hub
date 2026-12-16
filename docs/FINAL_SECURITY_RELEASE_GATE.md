@@ -39,7 +39,7 @@ Rule enforced: no merge to `main`, no deployment, no collection enablement, no p
 | 10 | Correction / retraction workflow | **BLOCKED (independent verification)** | Successors, cancellations, resolutions, rereviews implemented + tested locally (durable suite); not independently reviewed |
 | 11 | Monitoring / dead-man | **BLOCKED** | Safety-alert webhook not configured/verified; monitoring notifications show `not_configured` honestly |
 | 12 | Cloudflare / Google Drive isolation | **BLOCKED** | Service account / Drive bindings not configured; subsystem `blocked` in configuration status |
-| 13 | GitHub CI on integration branch | **PASS (Phase 11)** | GitHub Actions: 6/6 runs success on push + pull_request for `9304788` — Build and test `49767428349`/`49767593541`, docs `49767428304`/`49767593422`, gitleaks `49767428254`/`49767593406` (URLs in `PHASE11_CI_VERIFICATION_REPORT.md`); PR #26 checks all pass |
+| 13 | GitHub CI on integration branch | **PASS at `1d1cca8` (Phase 11) — Phase 12/13 commits PENDING** | GitHub Actions 6/6 success per push at `9304788`/`6b4c199`/`1d1cca8` (18/18, URLs in `PHASE11_CI_VERIFICATION_REPORT.md`); commits `c5c6a66…`/`cf4f4fb…` never pushed → zero runs (check-runs API 422 "No commit found"); fresh CI required after delivery (`PHASE13_CI_VERIFICATION_REPORT.md`) |
 | 14 | **Independent security review (mandatory)** | **BLOCKED** | No reviewer independent of Phases 6/8/integration is available; gate is a fixed fact in code (`independent_security_review`, "not configurable") — cannot be bypassed via status/env/config |
 
 **Consequences while BLOCKED (all currently in force):**
@@ -75,3 +75,13 @@ Rule enforced: no merge to `main`, no deployment, no collection enablement, no p
 4. Configure a verified private Telegram staging bot + private chat (owner-provided), run the labelled staging E2E per `docs/TELEGRAM_STAGING_PREVIEW_REPORT.md`, witness ambiguous-delivery behavior.
 5. Hosted D1 migration run + verification, backup/recovery rehearsal, monitoring/dead-man configuration, Cloudflare/Drive isolation.
 6. Only when every row above is PASS with evidence: enable collection → staging → limited public publishing, each step with explicit owner approval recorded.
+
+## Phase 13 addendum (2026-12-16) — Phase 12 delivery stopped at secure-auth handoff
+
+- **Authentication:** the assignment's secure secret input was **not provided** (placeholder only; no token in env/secrets/config). Per the task's stop rule: no push attempted, no fallback credential handling, **no token used or reused** (Phase 11 PAT untouched).
+- **Phase 12 local commits verified in full:** code `c5c6a66c262f5a1ae507a51b229c02c0483d4dfa`, report `cf4f4fb2fe5381923fcb17009c8ce509277a87f2` (parent chain → `1d1cca820139fc943c541d9f058ce3987eb30c85`); diff = 10 files +550/−29, no unrelated files, gitleaks clean; wiring 13/13 `egress.urlopen`, 0 direct urlopen; fresh local gates: Python **113/113** (egress **19/19**), Node **249/249** + tsc + build, ruff + 3 validators PASS.
+- **Remote/PR unchanged:** branch = `1d1cca820139fc943c541d9f058ce3987eb30c85`; PR #26 OPEN, base `main`, unmerged, `mergeable=clean`. Phase 12 commits absent from GitHub (check-runs API HTTP 422 "No commit found for SHA").
+- **Fresh CI: PENDING** — zero runs exist for Phase 12 commits; Phase 11's 18/18 results are **not** reused as Phase 12 evidence (`PHASE13_CI_VERIFICATION_REPORT.md`).
+- **Delivery path:** secure re-supply of a new repo-scoped PAT (preferred) or owner-run push of `/home/user/exam-update-hub-phase13-delivery.bundle` — exact commands in `PHASE13_GITHUB_DELIVERY_REPORT.md` §4.
+- **Status distinctions (unchanged, explicit):** Python egress guard **VERIFIED LOCALLY ONLY** · network-level egress **BLOCKED** · source rights authenticity **BLOCKED** · hosted D1 **NOT TESTED** · hosted backup/recovery **NOT TESTED** · Telegram staging **NOT CONFIGURED** · independent review **PENDING** · production **BLOCKED**.
+- Collection and public Telegram publishing remain disabled; no gate was weakened; no merge or deployment authorized.
