@@ -8,6 +8,32 @@ import { proposeResolution, confirmResolution } from '../telegram/resolution';
 import { approveReviewedText } from './reviewer_approval';
 import { recordObservedMessage, cancelPendingPublication } from '../telegram/reconciliation';
 
+/** F-3 fix: duplicate insert-guard aborts are conflicts (409), not availability
+ * failures (503). Only the exact RAISE(ABORT) texts from migrations 0008/0018/0019
+ * are mapped; every other storage failure keeps failing closed as 503. */
+const INSERT_GUARD_PATTERNS = [
+  'publication_journal immutable conflict',
+  'publication_reviews immutable conflict',
+  'publication_observations immutable conflict',
+  'publication_cancellations immutable conflict',
+  'publication_resolution_proposals immutable conflict',
+  'publication_resolution_confirmations immutable conflict',
+  'publication_rereviews immutable conflict',
+  'publication_rereview_revocations immutable conflict',
+  'publication_successor_proposals immutable conflict',
+  'publication_successors immutable conflict',
+  'publication_successor_cancellations immutable conflict',
+  'deliveries immutable conflict',
+  'telegram_delivery_attempts immutable conflict',
+  'publication journal insert must start pending',
+  'invalid publication transition',
+];
+function isInsertGuardConflict(err: unknown): boolean {
+  const message = err instanceof Error ? err.message
+    : String((err as { message?: string } | null)?.message ?? err ?? '');
+  return INSERT_GUARD_PATTERNS.some((pattern) => message.includes(pattern));
+}
+
 export interface ReviewApiConfig {
   REVIEW_APPROVAL_ENABLED?: string;
   REVIEW_ACCESS_ISSUER?: string;
@@ -55,7 +81,7 @@ export async function handleReviewApproval(request:Request,db:AtomicDatabase,con
     if(result.kind==='not_eligible')return Response.json({error:'REVIEW_NOT_ELIGIBLE'},{status:409});
     if(result.kind==='approved') return Response.json({ok:true,reviewId:result.reviewId,publication:'pending_not_sent'});
     return Response.json({error:'REVIEW_NOT_ELIGIBLE'},{status:409});
-  }catch{return Response.json({error:'REVIEW_STORAGE_FAILED'},{status:503});}
+  }catch(err){return isInsertGuardConflict(err)?Response.json({error:'INSERT_GUARD_CONFLICT'},{status:409}):Response.json({error:'REVIEW_STORAGE_FAILED'},{status:503});}
 }
 
 /** Records only an individually signed human observation; it never resends or resolves the journal. */
@@ -79,7 +105,7 @@ export async function handlePublicationObservation(request:Request,db:AtomicData
     if(result==='invalid')return Response.json({error:'INVALID_BODY'},{status:400});
     if(result==='already_recorded_or_not_unknown')return Response.json({error:'OBSERVATION_CONFLICT'},{status:409});
     return Response.json({ok:true,observation:'human_attestation_not_verified',publication:'unknown_not_retried'});
-  } catch {return Response.json({error:'OBSERVATION_STORAGE_FAILED'},{status:503});}
+  } catch (err) {return isInsertGuardConflict(err)?Response.json({error:'INSERT_GUARD_CONFLICT'},{status:409}):Response.json({error:'OBSERVATION_STORAGE_FAILED'},{status:503});}
 }
 
 /** Irreversible stop of pending only. Cannot cancel a claimed or ambiguous send. */
@@ -103,7 +129,7 @@ export async function handlePublicationCancellation(request:Request,db:AtomicDat
     if(result==='invalid')return Response.json({error:'INVALID_BODY'},{status:400});
     if(result==='not_pending_or_already_cancelled')return Response.json({error:'CANCELLATION_CONFLICT'},{status:409});
     return Response.json({ok:true,publication:'cancelled_permanently_no_resend'});
-  } catch{return Response.json({error:'CANCELLATION_STORAGE_FAILED'},{status:503});}
+  } catch(err){return isInsertGuardConflict(err)?Response.json({error:'INSERT_GUARD_CONFLICT'},{status:409}):Response.json({error:'CANCELLATION_STORAGE_FAILED'},{status:503});}
 }
 
 /** Signed human attestations require a second distinct signer for terminal findings. */
@@ -133,7 +159,7 @@ export async function handleResolution(request:Request,db:AtomicDatabase,config:
     if(result==='invalid')return Response.json({error:'INVALID_BODY'},{status:400});
     if(result==='conflict')return Response.json({error:'RESOLUTION_CONFLICT'},{status:409});
     return Response.json({ok:true,resolution:'human_attestation_not_provider_proof',publication:'unknown_not_retried'});
-  }catch{return Response.json({error:'RESOLUTION_STORAGE_FAILED'},{status:503});}
+  }catch(err){return isInsertGuardConflict(err)?Response.json({error:'INSERT_GUARD_CONFLICT'},{status:409}):Response.json({error:'RESOLUTION_STORAGE_FAILED'},{status:503});}
 }
 
 /** Explicitly gated public send; no queue, cron or automatic retry. */

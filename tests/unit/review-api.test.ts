@@ -33,6 +33,17 @@ describe('default-off signed review API boundary',()=>{
     expect(r.status).toBe(200);expect(await r.json()).toEqual({ok:true,reviewId:'test-review',publication:'pending_not_sent'});
     expect(approveReviewedText).toHaveBeenCalledOnce();
   });
+  it('maps duplicate insert-guard aborts to 409 and keeps other storage failures fail-closed at 503 (F-3)',async()=>{
+    vi.mocked(approveReviewedText).mockRejectedValueOnce(new Error('SQLite error: publication_journal immutable conflict'));
+    const conflict=await handleReviewApproval(request(),db,config,'item',now);
+    expect(conflict.status).toBe(409);
+    expect(await conflict.json()).toEqual({error:'INSERT_GUARD_CONFLICT'});
+    vi.mocked(approveReviewedText).mockRejectedValueOnce(new Error('disk I/O error'));
+    const failed=await handleReviewApproval(request(),db,config,'item',now);
+    expect(failed.status).toBe(503);
+    expect(await failed.json()).toEqual({error:'REVIEW_STORAGE_FAILED'});
+    expect(approveReviewedText).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe('observation API boundary',()=>{

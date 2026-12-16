@@ -462,7 +462,7 @@ export async function handleAdminRequest(
       releaseReadiness: blocking.length === 0 ? 'READY_FOR_OWNER_DECISION' : 'BLOCKED',
       blockingGates: blocking.map(g => g.gate),
       unresolvedFindings: [
-        { id: 'F-3', severity: 'LOW', status: 'OPEN', summary: 'Duplicate insert-guard aborts surface as HTTP 503 rather than 409 (fail-closed; availability only)' },
+        { id: 'F-3', severity: 'LOW', status: 'RESOLVED_LOCALLY', summary: 'Duplicate insert-guard aborts now map to HTTP 409 INSERT_GUARD_CONFLICT; unknown storage failures stay 503 fail-closed' },
         { id: 'F-4', severity: 'INFO', status: 'OPEN', summary: 'NULL exam_update_id does not deduplicate the legacy attempt composite key (no reset vector)' },
         { id: 'F-5', severity: 'INFO', status: 'OPEN', summary: 'Unknown external writers of legacy delivery tables remain unverified' },
         { id: 'F-6', severity: 'LOW', status: 'OPEN', summary: 'Rereview time-window uniqueness is not database-enforced under concurrency' },

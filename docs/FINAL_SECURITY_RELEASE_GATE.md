@@ -61,7 +61,7 @@ Rule enforced: no merge to `main`, no deployment, no collection enablement, no p
 |---|---|---|---|
 | F-1 (Phase 7) | CRITICAL | OPEN | Independent review process not established |
 | F-2 (Phase 7) | HIGH | REMEDIATED LOCALLY / AWAITING INDEPENDENT REVIEW | 0019 insert guard |
-| F-3 | LOW | OPEN | Duplicate insert-guard abort → HTTP 503 instead of 409 (fail-closed) |
+| F-3 | LOW | RESOLVED_LOCALLY | Duplicate insert-guard aborts → HTTP 503 instead of 409: now mapped to 409 `INSERT_GUARD_CONFLICT` (unknown failures stay 503 fail-closed; unit-tested in `review-api.test.ts`) |
 | F-4 | INFO | OPEN | NULL `exam_update_id` not deduplicated in legacy attempt key (no reset vector) |
 | F-5 | INFO | OPEN | Unknown external writers of legacy delivery tables unverified |
 | F-6 | LOW | OPEN | Rereview time-window uniqueness not DB-enforced under concurrency |
