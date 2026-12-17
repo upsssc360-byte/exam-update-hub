@@ -1,7 +1,7 @@
 # PHASE 18 EXECUTION REPORT — Recovery, Reconciliation, F-3 Completion, Authenticated Delivery & Fresh CI
 
 **Date:** 2026-12-16 · **Repo:** https://github.com/upsssc360-byte/exam-update-hub · **PR:** #26 (OPEN, base `main`, unmerged)
-**Final release/PR head: `9d57772d75ad616bca9f82127efd2e041cd66409`** — fresh CI 6/6 green on this exact SHA (§5).
+**Release verification head at time of writing: `9d57772d75ad616bca9f82127efd2e041cd66409`** — fresh CI 6/6 green on that SHA (§5); this report's own docs commit follows it on the same branch, and **PR #26's head is authoritative**. Follow-up CI also 6/6 green on `73bae4a6a5ef027d9d753cfced8c2701cf08e258` (the commit carrying this report): Build push 49863332599 · Build PR 49863349033 · Docs push 49863333003 · Docs PR 49863349023 · Gitleaks push 49863332739 · Gitleaks PR 49863348961 — all **success**, with in-log proof `Ran 113 tests … OK`, `PASS: validated 291 files`, `All checks passed!`.
 
 ## 1. Recovery (snapshot loss at message boundary — this session)
 
