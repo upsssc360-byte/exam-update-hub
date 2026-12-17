@@ -36,7 +36,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq fonts-noto-core fonts-lohit-deva fonts-dejavu-core
-          python -m pip install --quiet pymupdf google-auth pyyaml
+          python -m pip install --quiet pymupdf google-auth pyyaml requests
       - uses: actions/cache@v4
         with:
           path: state/published_hashes.json
