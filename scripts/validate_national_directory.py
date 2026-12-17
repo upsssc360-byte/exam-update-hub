@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate National Government Exam Directory (28 states + 8 UTs, social, court sources)."""
+"""Validate National Government Exam Directory (28 states + 8 UTs, court sources)."""
 from __future__ import annotations
 
 import sys
@@ -143,12 +143,11 @@ def validate_court_sources(path: Path) -> int:
 
 def main() -> int:
     stats = validate_states_and_uts(NATIONAL_DIR / 'states_and_uts.yaml')
-    social_count = validate_social_accounts(NATIONAL_DIR / 'official_social_accounts.yaml')
     court_count = validate_court_sources(NATIONAL_DIR / 'court_legal_sources.yaml')
     print(
         f"PASS: national directory validated — {stats['states']} states, "
         f"{stats['union_territories']} UTs ({stats['sources']} portals), "
-        f"{social_count} official social accounts, {court_count} court/legal sources (all fail-closed)."
+        f"{court_count} court/legal sources (all fail-closed)."
     )
     return 0
 

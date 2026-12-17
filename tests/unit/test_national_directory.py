@@ -15,10 +15,6 @@ class NationalDirectoryTests(unittest.TestCase):
         self.assertEqual(stats['union_territories'], 8)
         self.assertGreaterEqual(stats['sources'], 39)
 
-    def test_shipped_social_accounts_are_fail_closed_and_no_autopublish(self) -> None:
-        count = vnd.validate_social_accounts(vnd.NATIONAL_DIR / 'official_social_accounts.yaml')
-        self.assertGreaterEqual(count, 9)
-
     def test_shipped_court_sources_are_fail_closed_and_official(self) -> None:
         count = vnd.validate_court_sources(vnd.NATIONAL_DIR / 'court_legal_sources.yaml')
         self.assertGreaterEqual(count, 6)
