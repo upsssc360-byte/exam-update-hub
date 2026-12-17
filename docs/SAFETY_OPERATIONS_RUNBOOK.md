@@ -1,0 +1,55 @@
+# Safety operations runbook — hold remains in effect
+
+This is a plan for independent review and isolated staging, **not authorization to deploy, enable flags, send messages, replay jobs, or change production data**. The local branch is unmerged and may not describe the currently deployed revision. Do not infer current cron, bot or public-switch state from a repository variable. Establish the actual deployment and stop unsafe live paths with the owner before testing.
+
+## Roles and preparation
+
+- Assign an incident owner and an independently authenticated reviewer. Restrict production credentials, monitoring destination and incident records to authorized operators; do not place tokens, private user data, full Telegram URLs, or unsanitized job payloads in logs or tickets.
+- Verify the target account, Worker, D1 database, Queue, native DLQ, bot, destination, Access application and monitoring principal are isolated staging resources. Compare stable identifiers, test intended access and denial of unrelated resources, and record evidence without secrets. An environment variable or `*_DEPLOYMENT_VERIFIED` flag is an operator assertion, not evidence.
+- Review all migrations and take and test a restore of an isolated backup. Journal and audit entries are append-only. Do not assume a migration or external send can be undone by redeploying old code. Agree rollback triggers, cost limits, test time window and a human owner before any mutation.
+- Leave public delivery, unreviewed sources and paid providers off. A default-off manual public-send endpoint exists; keep it disabled and do not invoke it. Neither this runbook nor a passing probe makes it ready.
+
+## Optional point-in-time monitoring probe
+
+Local branch code provides `GET /api/monitor/safety`, disabled unless `SAFETY_PROBE_ENABLED=true` and `SAFETY_PROBE_PERIMETER_VERIFIED=true`. The latter is only a configuration assertion; verify an independently enforced, least-privilege perimeter and rate limiting before enabling it. This code has no distributed rate limit. Use TLS, restrict who can reach the route, ensure the external monitor cannot call admin routes, disable response caching and redirects, and avoid leaking authorization headers. Use a distinct, cryptographically random 32-byte-or-longer base64url token in `SAFETY_PROBE_TOKEN` stored as a runtime secret, not a repository variable or command-line argument. The code rejects malformed tokens and a token identical to `ADMIN_API_TOKEN`, but cannot measure entropy or prove the access perimeter. Never share the admin token with a monitoring service. Plan rotation and revoke leaked tokens.
+
+Authenticated responses contain only point-in-time boolean condition indicators and configuration flags, not individual records. `503` means a detected issue, disabled/incomplete component, unavailable database, or incomplete configuration; investigate, do not automatically enable a held component. `401`, `404`, `405`, a timeout, TLS failure, authentication or connection failure are monitoring failures and must alert an operator rather than appear green. A `200` means only the limited queries found no indicated issues with both components configured: **it does not prove cron ran recently, external alerts work, a Queue consumed, a message was delivered, the data is fresh, or the configuration is safe**. Set up a separately tested heartbeat/dead-man alert and independent notification channel. If either is missing, monitoring is incomplete. The probe is unreviewed for real perimeter/integration and has only local tests; leave it off until independently staged and approved.
+
+## Triage: preserve evidence and stop, never blindly replay
+
+1. Record the affected environment, UTC time, deployed commit, non-secret run or job identifiers, and sanitized alert category. Determine whether live side effects could have occurred; pause the appropriate paths under the owner's incident process, not by deleting records. Escalate if environment identity is uncertain.
+2. For source `jobIssue`/`outboxIssue`, inspect the authenticated operator view, D1 state, Queue and native DLQ together. A point-in-time check is not atomic with Queue activity. Stale records can reflect backlog, not definite loss; recovery can itself leave pending work. There is no complete authenticated terminal-failure clearing workflow. Do not modify records, retry, or re-enable scheduling just to clear an alert. Preserve the originals and obtain a reviewed recovery plan.
+3. For `agedPending`, check reviewed content, processing backlog, journal and queue without assuming a message was lost. For `staleSending` or `unknown`, inspect the actual isolated destination and any independently recorded transport evidence. Do **not** resend based on a timeout, missing response, or a human observation. For `rejected`, inspect the sanitized code and configuration; it is not permission to retry. The signed observation records a human claim, not provider proof, and does not change the journal state. No complete resolution or resend workflow exists.
+4. Do not delete or rewrite audit/journal records, bypass triggers, alter a failure state directly, reset idempotency keys, or claim exactly-once external delivery. If evidence is inconclusive, keep the hold and escalate. Any future resolution procedure needs explicit approval, individual attribution, independent evidence, crash/concurrency testing and a decision about duplicate risk.
+5. Return to service only after the owner and independent reviewer approve a documented recovery plan, determine actual side effects, verify protections and monitoring, and complete real staging acceptance. Keep the hold if any gate remains unverified.
+
+## Minimum isolated acceptance evidence
+
+Record pass/fail and observed revision, environment identifiers, time, test owner, sanitized evidence and cleanup for each item. Never use an actual public channel as a test destination.
+
+- Worker/D1 migrations and rollback/restore rehearsed; bindings, network policy and distinct credentials independently verified.
+- Individual Access identity, same-origin protections and denial of shared/unapproved identities exercised end to end.
+- Source ownership and collection permission verified; approved static source, bounded behavior, truncation holds, failures, duplicate jobs, crash windows, Queue/DLQ and source lease recovery tested on isolated resources.
+- An authorized private bot/destination test covers definitive rejection, ambiguous sends, no automatic resend and operator investigation. A simple one-message probe does not test the journal or establish public delivery readiness.
+- Monitoring probe authentication, no-store behavior, configuration failure, component hold, unavailable DB and simulated degraded state checked; independent dead-man detection and notification delivery demonstrated with the actual monitoring principal and restricted network. A local mock is not evidence of those controls.
+- Dedicated Drive principal can access only approved project resources and is denied a controlled unrelated file. Written, publisher-specific image redistribution rights and end-to-end India-day quota enforcement are verified before any licensed image mode; otherwise retain the rights hold.
+- Approval of budgets, retention, rollback and incident ownership documented. CI, review and the exact deployed revision match the accepted code.
+
+### Irreversibly stop a pending intent (local foundation only)
+
+After migration 0011 and separately verified Access/admin controls, a signed individual may cancel a pending intent in the journal or send a same-origin POST to `/api/admin/publications/{id}/cancel` with JSON `{"reason":"expired_review"}`. Allowed reasons are `expired_review`, `incorrect_content`, `source_changed`, and `other_safety_hold`. This is permanent: there is no reactivation or re-review flow, and no new intent can be created for that update/destination. A race with a claim either cancels before the claim or returns a conflict; it cannot stop an in-flight send. Unknown/rejected/sending entries require separate investigation and are not resolved by cancellation. Never infer non-delivery or retry from a conflict. This functionality is not deployed or live-verified.
+
+### Ambiguous delivery: record a two-person attestation
+
+Do not retry. In the default-off journal view, inspect the paged history and follow the separately protected evidence reference outside the application. A signed operator may propose `delivered`, `not_delivered`, or `uncertain` with a fixed reason and opaque evidence reference; never put secrets or personal data in that reference. Delivered requires a Telegram message ID. A different individually allowlisted operator must independently confirm a terminal proposal. Confirmation is immutable and does not authorize another send; the original journal remains unknown and the health signal remains active. Competing confirmations are fenced. Escalate unresolved or conflicting evidence. This workflow has not been verified with actual Access, D1 or Telegram.
+
+The new manual public-send endpoint is default-off. It is not an instruction or authorization to enable it; the production hold and separate approval remain mandatory. A successful local mock, configuration assertion, or human attestation is not evidence of live delivery.
+
+### Scheduled callback alerts (local tests only)
+
+`SAFETY_ALERTS_ENABLED` defaults off. The separately controlled `SAFETY_ALERTS_DEPLOYMENT_VERIFIED` assertion and secret `SAFETY_ALERT_WEBHOOK_URL` are required; the target must be a restricted, authorized Slack webhook. Apply migration 0013 only in approved isolated staging before testing. `scheduled_tick_heartbeat` records callback execution, not end-to-end health; configure an independent dead-man monitor to detect its absence. `scheduled_tick_failed` is generic and requires investigation of source and publication health. The 15-minute reservation may suppress an immediate repeat after an ambiguous failure, so use independent monitoring and inspect `safety_alert_attempts`; never infer a human received a 2xx acknowledgement. This is not a complete incident/alert system and has not been live-tested.
+
+
+### Exact-text re-review of a pending intent (local tests only)
+
+After independently verifying migration 0014, Access and the source evidence in isolated staging, an allowlisted reviewer can re-review an expired or revoked original approval on an unchanged, uncancelled pending intent. In the journal, inspect the original source and frozen text, record an opaque evidence reference and confirm the exact text. The new decision expires after 24 hours, and an authorized reviewer can revoke it while the intent remains pending. A source/content/text change, active re-review, cancellation or claim blocks the operation; it never creates a new intent or retries a send. A claimed send cannot be stopped through revocation. This has not been tested with real Access, D1, human reviewers or Telegram. Never enable the sender on this basis alone.

@@ -11,13 +11,14 @@ const plus = (date: Date, milliseconds: number) => new Date(date.getTime() + mil
 
 /** A single CAS claim per call; caller bounds how often it invokes the dispatcher. */
 export async function dispatchOne(db: Database, queue: QueueProducer, clock: Clock,
-  afterSend?: () => Promise<void>): Promise<'empty' | 'sent' | 'retry' | 'dead_letter' | 'lease_lost'> {
+  afterSend?: () => Promise<void>, onlyJobType: string | null = null): Promise<'empty' | 'sent' | 'retry' | 'dead_letter' | 'lease_lost'> {
   const now = clock(); const token = crypto.randomUUID();
   const event = await db.prepare(`UPDATE outbox_events SET status='leased', lease_owner=?, lease_expires_at=?,
       attempts=attempts+1, updated_at=? WHERE id=(SELECT id FROM outbox_events
-      WHERE status='pending' AND available_at<=? AND attempts<max_attempts ORDER BY available_at,id LIMIT 1)
+      WHERE status='pending' AND available_at<=? AND attempts<max_attempts
+      AND (? IS NULL OR job_id IN (SELECT id FROM jobs WHERE job_type=?)) ORDER BY available_at,id LIMIT 1)
       AND status='pending' AND attempts<max_attempts RETURNING *`)
-    .bind(token, plus(now, 60_000), now.toISOString(), now.toISOString()).first<EventRow>();
+    .bind(token, plus(now, 60_000), now.toISOString(), now.toISOString(), onlyJobType, onlyJobType).first<EventRow>();
   if (!event) return 'empty';
   const message: QueueMessage = {schemaVersion:1,eventId:event.id,eventType:'job.ready',jobId:event.job_id,
     createdAt:event.created_at,correlationId:event.correlation_id};
@@ -43,11 +44,12 @@ export async function dispatchOne(db: Database, queue: QueueProducer, clock: Clo
 }
 
 /** Expired claims are made pending (or dead-lettered) with one durable audited update. */
-export async function recoverOneExpired(db: Database, clock: Clock): Promise<boolean> {
+export async function recoverOneExpired(db: Database, clock: Clock, onlyJobType: string | null = null): Promise<boolean> {
   const time = clock().toISOString();
   const result = await db.prepare(`UPDATE outbox_events SET status=CASE WHEN attempts>=max_attempts THEN 'dead_letter' ELSE 'pending' END,
     lease_owner=NULL,lease_expires_at=NULL,available_at=?,last_error_code='LEASE_EXPIRED',last_error_message=NULL,updated_at=?
-    WHERE id=(SELECT id FROM outbox_events WHERE status='leased' AND lease_expires_at<=? ORDER BY lease_expires_at,id LIMIT 1)
-    AND status='leased' AND lease_expires_at<=?`).bind(time,time,time,time).run();
+    WHERE id=(SELECT id FROM outbox_events WHERE status='leased' AND lease_expires_at<=?
+      AND (? IS NULL OR job_id IN (SELECT id FROM jobs WHERE job_type=?)) ORDER BY lease_expires_at,id LIMIT 1)
+    AND status='leased' AND lease_expires_at<=?`).bind(time,time,time,onlyJobType,onlyJobType,time).run();
   return result.meta.changes > 0;
 }

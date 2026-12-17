@@ -1,0 +1,65 @@
+# Phase 19 — host-level egress boundary for the collector host (nftables)
+#
+# SCOPE (honest): this ruleset restricts the COLLECTOR user and the EGRESS
+# GATEWAY user on a single Linux host. It is the "independent enforcement
+# outside application-level URL validation" layer: collector processes get
+# no direct internet sockets; the only path is 127.0.0.1:8788 (gateway),
+# and the gateway itself may only open TCP/443 to addresses present in the
+# validated sets (maintained by the gateway after DNS validation).
+#
+# NOT included (by design): host-wide default-deny (would break SSH and
+# other services on a shared machine) and Cloudflare Workers egress (no
+# such primitive exists — see docs/CONTROLLED_EGRESS_HOLD.md).
+#
+# Install (owner-run, requires root):
+#   sudo nft -c -f deploy/nftables/egress-gateway.nft   # syntax check
+#   sudo nft -f deploy/nftables/egress-gateway.nft      # apply
+#   sudo nft list table inet egress_guard               # verify
+#
+# Verification checklist (owner-run, after install):
+#   1. As COLLECTOR_UID: curl https://example.com  -> must FAIL (no route)
+#   2. As COLLECTOR_UID: curl -x http://127.0.0.1:8788 ... (gateway) -> policy applies
+#   3. As GATEWAY_UID:   connect to any IP:443 not in validated_v4/v6 -> must FAIL
+#   4. DNS change mid-run, redirect to private IP, alternate IP forms,
+#      peer mismatch -> see docs/PHASE19_OWNER_CLOUDFLARE_STAGING_PROCEDURE.md
+#      adversarial checklist; every deny must appear in the gateway audit log.
+#   5. Stop the gateway -> collector fetch attempts must fail with
+#      connection refused (fail-closed, never bypass).
+
+# EDIT THESE TWO VALUES before applying (id -u <user>). Applying with the
+# placeholder UIDs protects NO real process — run the README verification
+# checklist (row 1: collector curl must FAIL) immediately after install.
+define COLLECTOR_UID = 10001
+define GATEWAY_UID = 10002
+
+table inet egress_guard {
+    # Addresses validated by the gateway (all answers public unicast).
+    # Updated by: nft add element inet egress_guard validated_v4 { 1.2.3.4 }
+    set validated_v4 { type ipv4_addr; flags interval; }
+    set validated_v6 { type ipv6_addr; flags interval; }
+
+    chain output {
+        type filter hook output priority filter; policy accept;
+
+        # Loopback stays up (gateway is reached via 127.0.0.1).
+        oifname "lo" accept
+
+        # Established flows (DNS replies, existing sessions) are not re-opened here.
+        ct state established,related accept
+
+        # --- Collector user: no direct internet; only the local gateway. ---
+        meta skuid $COLLECTOR_UID ip daddr 127.0.0.1 tcp dport 8788 accept
+        meta skuid $COLLECTOR_UID ip daddr 127.0.0.1 udp dport 8788 accept
+        meta skuid $COLLECTOR_UID drop
+
+        # --- Gateway user: DNS to the resolver (answers are re-validated
+        #     as all-public by the transport layer before any connect), then
+        #     only validated destinations on 443. ---
+        meta skuid $GATEWAY_UID udp dport 53 accept
+        meta skuid $GATEWAY_UID tcp dport 53 accept
+        meta skuid $GATEWAY_UID ip daddr @validated_v4 tcp dport 443 accept
+        meta skuid $GATEWAY_UID ip6 daddr @validated_v6 tcp dport 443 accept
+        meta skuid $GATEWAY_UID ct state new tcp dport 443 drop
+        meta skuid $GATEWAY_UID drop
+    }
+}

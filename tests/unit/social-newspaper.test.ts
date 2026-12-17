@@ -96,7 +96,7 @@ describe('Phase 2B X social intelligence & newspaper rights gate', () => {
     expect(evaluateNewspaperPublicationGate(modeARequest, [personalSubOnly]).allowed).toBe(false);
 
     const licensedEvidence: WrittenRightsEvidence = { ...personalSubOnly, personalSubscriptionOnly: false, evidenceDocumentRef: 'license-agreement-2026.pdf' };
-    expect(evaluateNewspaperPublicationGate(modeARequest, [licensedEvidence]).allowed).toBe(true);
+    expect(evaluateNewspaperPublicationGate(modeARequest, [licensedEvidence])).toMatchObject({ allowed: false, reason: 'LICENSE_AND_DAILY_QUOTA_ENFORCEMENT_NOT_IMPLEMENTED' });
 
     const headlines: DigestHeadline[] = Array.from({ length: 5 }, (_, i) => ({
       headline: `Policy Briefing ${i + 1}`,
@@ -116,6 +116,21 @@ describe('Phase 2B X social intelligence & newspaper rights gate', () => {
       includesPageImages: false,
       evaluatedAt: '2026-12-02T05:00:00.000Z',
     }, []).allowed).toBe(true);
+
+    const digestRequest = {
+      mode: 'mode_b_original_digest' as const, newspaperId: 'the_hindu' as const, editionDate: '2026-12-02',
+      selectedPages: [], digestHeadlines: headlines, includesFullArticleText: false, includesPageImages: false,
+      evaluatedAt: '2026-12-02T05:00:00.000Z',
+    };
+    expect(evaluateNewspaperPublicationGate({...digestRequest, editionDate:'2026-02-30'}, []).allowed).toBe(false);
+    expect(evaluateNewspaperPublicationGate({...digestRequest, evaluatedAt:'not-a-date'}, []).allowed).toBe(false);
+    expect(evaluateNewspaperPublicationGate({...digestRequest, selectedPages:[1]}, []).allowed).toBe(false);
+    expect(evaluateNewspaperPublicationGate({...digestRequest, mode:'invalid' as 'mode_b_original_digest'}, []).allowed).toBe(false);
+    expect(evaluateNewspaperPublicationGate({...digestRequest, newspaperId:'unknown' as 'the_hindu'}, []).allowed).toBe(false);
+    expect(evaluateNewspaperPublicationGate({...digestRequest, digestHeadlines:headlines.map(x=>({...x,sourceUrl:'http://example.invalid'}))}, []).allowed).toBe(false);
+    expect(evaluateNewspaperPublicationGate({...digestRequest, digestHeadlines:headlines.map(x=>({...x,relevanceTopic:''}))}, []).allowed).toBe(false);
+    expect(evaluateNewspaperPublicationGate({...modeARequest,selectedPages:[1,1]}, [licensedEvidence]).allowed).toBe(false);
+    expect(evaluateNewspaperPublicationGate(digestRequest, []).reason).toBe('DIGEST_METADATA_ONLY_REQUIRES_HUMAN_REVIEW');
 
     expect(evaluateNewspaperPublicationGate({
       mode: 'mode_b_original_digest',

@@ -263,7 +263,8 @@ export async function publishUpdateToTelegram(params: {
   const dailyCap = params.dailyCap ?? 20;
 
   // Guard 1: Verification & human approval requirement
-  if ((record.verificationStatus !== 'VERIFIED' && record.verificationStatus !== 'PUBLISHED') || !record.auditMetadata.approvedBy) {
+  if ((record.verificationStatus !== 'VERIFIED' && record.verificationStatus !== 'PUBLISHED') ||
+      !record.auditMetadata.approvedBy || record.auditMetadata.conflictFlags.length > 0) {
     return {
       status: 'unapproved_blocked',
       deliveryId: null,

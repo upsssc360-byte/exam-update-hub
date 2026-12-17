@@ -1,12 +1,15 @@
 """Offline unit tests for live collectors, PNG card renderer, and caption builders."""
-from pathlib import Path
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pymupdf
 
-from scripts.collectors.card_renderer import render_morning_digest_pack, render_notice_card
+from scripts.collectors.card_renderer import (
+    render_morning_digest_pack,
+    render_notice_card,
+)
 from scripts.collectors.court_and_news import (
     NewsDigestItem,
     classify_student_section,
@@ -20,8 +23,16 @@ from scripts.collectors.court_and_news import (
     is_official_exam_url,
     is_official_x_url,
 )
-from scripts.collectors.official_sites import CollectedNotice, LIVE_PORTAL_SPECS, parse_anchor_notices, parse_uppsc_notifications
-from scripts.collectors.pdf_renderer import extract_student_epaper_pages, render_pdf_first_page
+from scripts.collectors.official_sites import (
+    LIVE_PORTAL_SPECS,
+    CollectedNotice,
+    parse_anchor_notices,
+    parse_uppsc_notifications,
+)
+from scripts.collectors.pdf_renderer import (
+    extract_student_epaper_pages,
+    render_pdf_first_page,
+)
 from scripts.collectors.run_pipeline import (
     _try_download_official_pdf,
     format_digest_caption,
@@ -135,7 +146,7 @@ class CollectorsAndCardTests(unittest.TestCase):
         for required in ('uppsc', 'upsssc', 'upprpb', 'upsc', 'ibps', 'rrb', 'nta', 'bpsc', 'bssc'):
             self.assertIn(required, ids)
         self.assertGreaterEqual(len(LIVE_PORTAL_SPECS), 15)
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory() as tmp, patch('scripts.collectors.network_hold.require_source_collection_ready'), patch('scripts.collectors.authorization.require_collection_authorized'):
             self.assertIsNone(_try_download_official_pdf('https://evil.example.com/notice.pdf', Path(tmp) / 'x.pdf'))
             self.assertIsNone(_try_download_official_pdf('https://upsc.gov.in/page.html', Path(tmp) / 'y.pdf'))
 
@@ -144,7 +155,8 @@ class CollectorsAndCardTests(unittest.TestCase):
         mock_resp = MagicMock()
         mock_resp.read.return_value = b'{"ok":true,"inserted":[{"id":"u1","contentHash":"h-sync-1"}],"deduplicatedCount":0}'
         mock_resp.__enter__.return_value = mock_resp
-        with patch('urllib.request.urlopen', return_value=mock_resp) as mock_open:
+        with patch('scripts.collectors.network_hold.require_source_collection_ready'), \
+             patch('scripts.collectors.egress.urlopen', return_value=mock_resp) as mock_open:
             inserted = sync_notices_to_worker('https://staging.example.workers.dev', 'admin-tok', [notice])
             self.assertEqual(inserted, {'h-sync-1'})
             req = mock_open.call_args[0][0]
@@ -171,7 +183,7 @@ class CollectorsAndCardTests(unittest.TestCase):
             ]
         }'''
         mock_resp.__enter__.return_value = mock_resp
-        with patch('urllib.request.urlopen', return_value=mock_resp):
+        with patch('scripts.collectors.network_hold.require_source_collection_ready'), patch('scripts.collectors.authorization.require_collection_authorized'), patch('scripts.collectors.egress.urlopen', return_value=mock_resp):
             court = fetch_serper_court_and_exam_updates('k-test')
             self.assertEqual([c.source_url for c in court], ['https://ssc.gov.in/notice.pdf'])
             spa = fetch_spa_portal_updates_via_serper('k-test')
@@ -181,7 +193,7 @@ class CollectorsAndCardTests(unittest.TestCase):
         serper_jj = MagicMock()
         serper_jj.read.return_value = b'{"organic":[{"title":"RBI launches digital rupee update 2026","link":"https://www.jagranjosh.com/current-affairs/rbi-2026","snippet":"economy"}]}'
         serper_jj.__enter__.return_value = serper_jj
-        with patch('urllib.request.urlopen', return_value=serper_jj):
+        with patch('scripts.collectors.network_hold.require_source_collection_ready'), patch('scripts.collectors.authorization.require_collection_authorized'), patch('scripts.collectors.egress.urlopen', return_value=serper_jj):
             jj = fetch_jagranjosh_student_news('k-test')
             self.assertEqual(len(jj), 1)
             self.assertEqual(jj[0].source_name, 'Jagran Josh (Exam News)')
@@ -189,7 +201,7 @@ class CollectorsAndCardTests(unittest.TestCase):
         serper_x = MagicMock()
         serper_x.read.return_value = b'{"organic":[{"title":"PIB India: Cabinet approves recruitment mission","link":"https://x.com/PIB_India/status/987654","snippet":"Cabinet note"},{"title":"Fake Blog Post X Account","link":"https://x.com/fake_user/status/111","snippet":"spam"}]}'
         serper_x.__enter__.return_value = serper_x
-        with patch('urllib.request.urlopen', return_value=serper_x):
+        with patch('scripts.collectors.network_hold.require_source_collection_ready'), patch('scripts.collectors.authorization.require_collection_authorized'), patch('scripts.collectors.egress.urlopen', return_value=serper_x):
             x_posts = fetch_official_x_updates_via_serper('k-test')
             self.assertEqual([p.source_url for p in x_posts], ['https://x.com/PIB_India/status/987654'])
 
@@ -199,7 +211,7 @@ class CollectorsAndCardTests(unittest.TestCase):
         sr_page = MagicMock()
         sr_page.read.return_value = b'<a href="https://uppsc.up.nic.in/advt.pdf">Download Notification</a>'
         sr_page.__enter__.return_value = sr_page
-        with patch('urllib.request.urlopen', side_effect=[sr_search, sr_page]):
+        with patch('scripts.collectors.network_hold.require_source_collection_ready'), patch('scripts.collectors.authorization.require_collection_authorized'), patch('scripts.collectors.egress.urlopen', side_effect=[sr_search, sr_page]):
             sr_items = fetch_sarkariresult_verified_updates('k-test')
             self.assertEqual(len(sr_items), 1)
             self.assertEqual(sr_items[0].source_url, 'https://uppsc.up.nic.in/advt.pdf')
@@ -208,6 +220,7 @@ class CollectorsAndCardTests(unittest.TestCase):
         mock_resp = MagicMock()
         mock_resp.read.return_value = b'{"success":true,"result":{"subdomain":"examhub-sub"}}'
         mock_resp.__enter__.return_value = mock_resp
-        with patch('urllib.request.urlopen', return_value=mock_resp):
+        with patch('scripts.collectors.network_hold.require_source_collection_ready'), \
+             patch('scripts.collectors.egress.urlopen', return_value=mock_resp):
             url = resolve_worker_url_from_cloudflare('acc123', 'cf-tok')
             self.assertEqual(url, 'https://exam-update-hub-staging-worker.examhub-sub.workers.dev')

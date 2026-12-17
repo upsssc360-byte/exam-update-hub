@@ -141,8 +141,20 @@ describe('Agents 7, 8 & 9: Telegram templates, permission checks, delivery guard
     expect(body).not.toContain('secret-admin-token-123');
 
     const tick = await worker.fetch(new Request('https://example.test/api/admin/scheduler/tick', { method: 'POST', headers: { Authorization: 'Bearer secret-admin-token-123' } }), { DB: db, JOBS_QUEUE: { async send() {} }, ADMIN_API_TOKEN: 'secret-admin-token-123' });
-    expect(tick.status).toBe(200);
-    expect(((await tick.json()) as { executed: boolean }).executed).toBe(true);
+    expect(tick.status).toBe(503);
+    expect((await tick.json()) as { executed: boolean; reason: string }).toMatchObject({ executed: false, reason: 'SOURCE_POLL_SAFETY_HOLD' });
+    const original = await enqueueSourceIntelligenceJob(db, {
+      jobType: 'update.publish_dryrun', payload: { sourceId: 'ssc' }, idempotencyKey: 'replay-test',
+    }, new Date('2026-01-01T00:00:00Z'));
+    const jobsBefore = (await db.prepare('SELECT * FROM jobs ORDER BY id').all()).results;
+    const outboxBefore = (await db.prepare('SELECT * FROM outbox_events ORDER BY id').all()).results;
+    const replay = await worker.fetch(new Request(`https://example.test/api/admin/jobs/${original.job.id}/replay`, {
+      method: 'POST', headers: { Authorization: 'Bearer secret-admin-token-123' },
+    }), { DB: db, ADMIN_API_TOKEN: 'secret-admin-token-123' });
+    expect(replay.status).toBe(503);
+    expect(await replay.json()).toEqual({ error: 'SAFE_REPLAY_NOT_IMPLEMENTED' });
+    expect((await db.prepare('SELECT * FROM jobs ORDER BY id').all()).results).toEqual(jobsBefore);
+    expect((await db.prepare('SELECT * FROM outbox_events ORDER BY id').all()).results).toEqual(outboxBefore);
   });
 
   it('bounds Telegram message length <= 4096 and records ambiguous_unknown on timeout and retryable_failed on 429', async () => {
@@ -196,6 +208,12 @@ describe('Agents 7, 8 & 9: Telegram templates, permission checks, delivery guard
   it('ingests deduplicated notices via /api/admin/ingest, enforces approval before /publish, and runs Queue-less scheduled()', async () => {
     const env = { DB: db, ADMIN_API_TOKEN: 'stage-secret-token', TELEGRAM_EXAM_CHAT_ID: '@examupdatehub1', TELEGRAM_MONITOR_CHAT_ID: '-5412703849' };
     const authHdr = { Authorization: 'Bearer stage-secret-token', 'Content-Type': 'application/json' };
+    // Only pre-reviewed source profiles may be used for ingestion.
+    const section = { recruitment: { status: 'VERIFIED', url: 'https://uppsc.up.nic.in/CandidatePages/Notifications.aspx', evidence: 'fixture review' } };
+    await db.prepare(`INSERT INTO source_profiles (id, organization, jurisdiction, official_domain, verification_status,
+      last_verified_at, enabled, sections_json, created_at, updated_at)
+      VALUES ('uppsc','UPPSC','uttar_pradesh','uppsc.up.nic.in','PARTIAL',?,1,?,?,?)`)
+      .bind('2026-12-02T00:00:00.000Z', JSON.stringify(section), '2026-12-02T00:00:00.000Z', '2026-12-02T00:00:00.000Z').run();
 
     const ingestResp = await worker.fetch(new Request('https://staging.test/api/admin/ingest', {
       method: 'POST',
@@ -227,6 +245,17 @@ describe('Agents 7, 8 & 9: Telegram templates, permission checks, delivery guard
     expect(ingestJson.inserted).toHaveLength(1);
     const updateId = ingestJson.inserted[0].id;
 
+    // The source cannot assert its own authority, or self-approve.
+    const forged = await worker.fetch(new Request('https://staging.test/api/admin/ingest', {
+      method:'POST', headers:authHdr, body:JSON.stringify({items:[{sourceId:'uppsc',organization:'UPPSC',
+        title:'forged notice',sourceUrl:'https://unrelated.org.in/a',contentHash:'forged-1'}]})
+    }),env);
+    expect(((await forged.json()) as {inserted:unknown[]}).inserted).toHaveLength(0);
+    const auto = await worker.fetch(new Request('https://staging.test/api/admin/ingest', {
+      method:'POST', headers:authHdr, body:JSON.stringify({items:[{autoApprove:true}]})
+    }),env);
+    expect(auto.status).toBe(400);
+
     // Duplicate ingest is deduplicated
     const dupResp = await worker.fetch(new Request('https://staging.test/api/admin/ingest', {
       method: 'POST',
@@ -251,8 +280,16 @@ describe('Agents 7, 8 & 9: Telegram templates, permission checks, delivery guard
     }), env);
     expect(((await unapprovedPub.json()) as { ok: boolean; outcome: { status: string } }).outcome.status).toBe('unapproved_blocked');
 
-    // Approve then dry-run publish succeeds
-    await worker.fetch(new Request(`https://staging.test/api/admin/updates/${updateId}/approve`, { method: 'POST', headers: authHdr }), env);
+    // A shared admin bearer token alone must never approve content.
+    const legacyApproval = await worker.fetch(new Request(`https://staging.test/api/admin/updates/${updateId}/approve`,
+      {method:'POST',headers:authHdr}),env);
+    expect(legacyApproval.status).toBe(403);
+    const disabledReview = await worker.fetch(new Request(`https://staging.test/api/admin/updates/${updateId}/review`,
+      {method:'POST',headers:authHdr,body:'{}'}),env);
+    expect(disabledReview.status).toBe(503);
+    // Seed an already-verified row only to exercise the legacy dry-run route.
+    await db.prepare("UPDATE exam_updates SET verification_status='VERIFIED',approved_by='fixture',approved_at=? WHERE id=?")
+      .bind(new Date().toISOString(),updateId).run();
     const approvedPub = await worker.fetch(new Request(`https://staging.test/api/admin/updates/${updateId}/publish`, {
       method: 'POST',
       headers: authHdr,
@@ -261,6 +298,14 @@ describe('Agents 7, 8 & 9: Telegram templates, permission checks, delivery guard
     const pubJson = await approvedPub.json() as { ok: boolean; outcome: { status: string } };
     expect(pubJson.ok).toBe(true);
     expect(pubJson.outcome.status).toBe('dry_run_ok');
+    const livePub = await worker.fetch(new Request(`https://staging.test/api/admin/updates/${updateId}/publish`, {
+      method:'POST', headers:authHdr, body:JSON.stringify({target:'public',dryRun:false})
+    }),env);
+    expect(livePub.status).toBe(503);
+    const liveMonitor = await worker.fetch(new Request(`https://staging.test/api/admin/updates/${updateId}/publish`, {
+      method:'POST', headers:authHdr, body:JSON.stringify({target:'monitor',dryRun:false})
+    }),env);
+    expect(liveMonitor.status).toBe(503);
 
     // Queue-less scheduled() tick runs cleanly against D1 without JOBS_QUEUE binding
     await worker.scheduled({ cron: '0 * * * *' }, { DB: db });

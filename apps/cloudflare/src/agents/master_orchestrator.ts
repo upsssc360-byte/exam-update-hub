@@ -1,3 +1,4 @@
+import { requireSourceCollectionReady } from '../collection/source_hold';
 /**
  * Phase 3 — Dependency-Aware Master Orchestrator wiring all 14 specialized agents.
  * Manages lifecycle state (RUNNING / PAUSED / STOPPED), locks, retries, failure isolation,
@@ -182,6 +183,7 @@ export interface MasterCycleInput {
 }
 
 export async function runMasterOrchestrationCycle(input: MasterCycleInput): Promise<MasterCycleResult> {
+  if (input.profile.enabled) requireSourceCollectionReady();
   const { db, queue, profile, section, now } = input;
   const nowIso = now.toISOString();
   const cycleId = crypto.randomUUID();
@@ -191,7 +193,7 @@ export async function runMasterOrchestrationCycle(input: MasterCycleInput): Prom
 
   await ensureAll14AgentsRegistered(db, nowIso);
   const state = await getOrchestratorState(db, nowIso);
-  if (state.lifecycle_state === 'PAUSED') {
+  if (state.lifecycle_state !== 'RUNNING') {
     return { cycleId, executed: false, overallStatus: 'BLOCKED_OR_PAUSED', stepOutcomes, monitoringNotifications, publicChannelSent };
   }
   if (state.active_cycle_id && state.lock_expires_at && state.lock_expires_at > nowIso) {
@@ -199,9 +201,13 @@ export async function runMasterOrchestrationCycle(input: MasterCycleInput): Prom
   }
 
   const lockUntil = new Date(now.getTime() + 120_000).toISOString();
-  await db.prepare(`UPDATE orchestrator_state SET lifecycle_state = 'RUNNING', active_cycle_id = ?, lock_expires_at = ?, last_cycle_started_at = ?, updated_at = ? WHERE id = 'singleton'`)
-    .bind(cycleId, lockUntil, nowIso, nowIso)
+  const claim = await db.prepare(`UPDATE orchestrator_state SET active_cycle_id = ?, lock_expires_at = ?, last_cycle_started_at = ?, updated_at = ?
+    WHERE id = 'singleton' AND lifecycle_state = 'RUNNING' AND (active_cycle_id IS NULL OR lock_expires_at IS NULL OR lock_expires_at <= ?)`)
+    .bind(cycleId, lockUntil, nowIso, nowIso, nowIso)
     .run();
+  if (claim.meta.changes === 0) {
+    return { cycleId, executed: false, overallStatus: 'BLOCKED_OR_PAUSED', stepOutcomes, monitoringNotifications, publicChannelSent };
+  }
 
   const notify = async (payload: Parameters<typeof dispatchMonitoringNotification>[0]['payload']) => {
     const r = await dispatchMonitoringNotification({
@@ -231,6 +237,9 @@ export async function runMasterOrchestrationCycle(input: MasterCycleInput): Prom
       },
     });
     stepOutcomes.push(secRes.outcome);
+    if (secRes.outcome.status === 'FAILED' || secRes.outcome.status === 'BLOCKED') {
+      throw new Error('PIPELINE_ABORTED_AT_SECURITY');
+    }
 
     // 2. Agent 14 — DevOps & Release Manager
     const devopsRes = await runTrackedAgent({
@@ -462,6 +471,9 @@ export async function runMasterOrchestrationCycle(input: MasterCycleInput): Prom
         if (pub.status === 'delivered') {
           if (targetChat.toLowerCase() === '@examupdatehub1') publicChannelSent = true;
         }
+        if (pub.status !== 'delivered' && pub.status !== 'dry_run_ok') {
+          return { ok: false, error: pub.reason, status: 'BLOCKED', health: 'BLOCKED' };
+        }
         return { ok: true, value: pub, summary: `status=${pub.status}`, health: input.monitorChatId ? 'HEALTHY' : 'BLOCKED' };
       },
     });
@@ -497,7 +509,7 @@ export async function runMasterOrchestrationCycle(input: MasterCycleInput): Prom
     stepOutcomes.push(dashRes.outcome);
 
     // 14. Agent 01 — Architect & Master Orchestrator
-    const hasFailures = stepOutcomes.some(s => s.status === 'FAILED');
+    const hasFailures = stepOutcomes.some(s => s.status === 'FAILED' || s.status === 'BLOCKED');
     const overallStatus: MasterCycleResult['overallStatus'] = hasFailures ? 'DEGRADED' : 'SUCCEEDED';
     const archRes = await runTrackedAgent({
       db, cycleId, agentId: 'agent_01_architect', taskName: 'finalize_cycle', startedAt: now,
@@ -508,8 +520,8 @@ export async function runMasterOrchestrationCycle(input: MasterCycleInput): Prom
     });
     stepOutcomes.push(archRes.outcome);
 
-    await db.prepare(`UPDATE orchestrator_state SET active_cycle_id = NULL, lock_expires_at = NULL, last_cycle_completed_at = ?, last_cycle_outcome = ?, updated_at = ? WHERE id = 'singleton'`)
-      .bind(nowIso, overallStatus, nowIso)
+    await db.prepare(`UPDATE orchestrator_state SET active_cycle_id = NULL, lock_expires_at = NULL, last_cycle_completed_at = ?, last_cycle_outcome = ?, updated_at = ? WHERE id = 'singleton' AND active_cycle_id = ?`)
+      .bind(nowIso, overallStatus, nowIso, cycleId)
       .run();
 
     await writeSanitizedAuditLog(db, {
@@ -521,8 +533,8 @@ export async function runMasterOrchestrationCycle(input: MasterCycleInput): Prom
   } catch (err) {
     const endIso = now.toISOString();
     const safeErr = (err instanceof Error ? err.message : 'CYCLE_FAILED').slice(0, 240);
-    await db.prepare(`UPDATE orchestrator_state SET active_cycle_id = NULL, lock_expires_at = NULL, last_cycle_completed_at = ?, last_cycle_outcome = ?, updated_at = ? WHERE id = 'singleton'`)
-      .bind(endIso, `FAILED:${safeErr}`, endIso)
+    await db.prepare(`UPDATE orchestrator_state SET active_cycle_id = NULL, lock_expires_at = NULL, last_cycle_completed_at = ?, last_cycle_outcome = ?, updated_at = ? WHERE id = 'singleton' AND active_cycle_id = ?`)
+      .bind(endIso, `FAILED:${safeErr}`, endIso, cycleId)
       .run();
 
     // Mark Agent 01 FAILED so pipeline never silently reports success

@@ -1,89 +1,64 @@
-# EXAM UPDATE HUB
+# Exam Update Hub
 
-### Automated All-India Government Exam Intelligence, D1 Outbox & Telegram Platform
+**Safety hold: not ready for unattended public publishing.** This repository includes locally tested foundations, not a verified production delivery service. Existing deployments are unchanged by local commits. See [production safety hold](docs/PRODUCTION_SAFETY_HOLD.md) and the [release checklist](docs/RELEASE_CHECKLIST.md).
 
-**Right Information. Right Time. Every Student.**
-**Powered by Agri Learning Point · Target Channel:** [@examupdatehub1](https://t.me/examupdatehub1)
+## What exists
 
-![Stage](https://img.shields.io/badge/stage-staging%20ready-1c563d) ![Tests](https://img.shields.io/badge/tests-vitest%20%2B%20unittest-2563eb) ![License](https://img.shields.io/badge/license-all%20rights%20reserved-lightgrey)
+- A Cloudflare Worker, React dashboard, D1 migrations `0001`–`0014`, transactional source outbox, default-off reviewed-source scheduler/Queue consumer and lease-recovery foundation.
+- An individually authenticated, default-off reviewer API that freezes reviewed text, plus an append-only text publication journal. Its Telegram adapter is connected to a **default-off manual public-send endpoint**, not cron or Queue; do not enable it before all release gates and separate production authorization. Ambiguous sends become `unknown`; they are not automatically retried.
+- Source configuration examples for central, Uttar Pradesh, Bihar and other authorities. Registry entries are disabled examples, not proof of source ownership, crawl permission, coverage or accuracy. The static HTML polling implementation does not implement pagination.
+- Newspaper rights and per-publisher quota foundations. A quota reservation is not a licence. Automated Drive e-paper extraction and live Python collector targets are held.
+- A default-off read-only monitoring probe and incident guidance; no real alerting delivery or heartbeat has been verified. The legacy collector workflow in this branch is manual, credential-free, dry-run only. Even a manual dry run may contact external sites.
 
----
-
-## Platform Overview
-
-Exam Update Hub unifies All-India government recruitment monitoring, AI/deterministic verification, transactional outbox reliability, Mode B student current-affairs digests, and authenticated operations management into one repository:
-
-- **Cloudflare Worker Central Backend (`apps/cloudflare/`):** Transactional D1 outbox (`0001`–`0007` migrations), 14-agent dependency-aware Master Orchestrator, bounded cron `scheduled()` handler, Worker-compatible PDF extractor, Gemini/Groq/deterministic verifier, Admin API (`/api/admin/*`), and `@examupdatehub1` Telegram Bot API publisher (`sendMessage`, `sendPhoto`, `sendMediaGroup`).
-- **All-India Official Watchers & Visual Cards (`scripts/collectors/`):** Automated collectors across **18+ official portals** (UPSC, IBPS, RRB, NTA, EPFO, ESIC, India Post, FCI, ASRB, UPPSC, UPSSSC, UPPRPB, BPSC, BPSSC, CSBC, BSSC, BTSC + SSC/SBI index & High Court/Supreme Court exam updates), direct `.gov.in` `.pdf` relays (`sendDocument`), Mode B **10-Card Morning Student News Digest (`6 Hindi + 4 English` PNG cards)**, and D1 ingestion sync via `POST /api/admin/ingest`.
-- **Operations Console & Frontend (`apps/dashboard/`):** React + TypeScript + Vite portal featuring both the public overview and the authenticated 13-tab **Operations Console** (14 agents, source health, discovered/pending/published updates, live Telegram publish trigger, deliveries, jobs, scheduler, integrations, and audit logs).
-- **CI/CD & Security (`github/workflows/`):** Build/Test CI, Doc/Schema/Registry validation, Gitleaks secret scanning, manual environment-gated staging deployment ([`deploy-staging.yml`](.github/workflows/deploy-staging.yml)), and scheduled collection ([`collect-and-publish.yml`](.github/workflows/collect-and-publish.yml)).
-
----
-
-## Connected End-to-End Architecture
+## Actual flow and boundaries
 
 ```mermaid
 flowchart LR
-  A[18+ Official Exam Portals & PIB/GNews/Serper] --> B[Collectors + Visual PNG Card Pack]
-  B -->|POST /api/admin/ingest| C[(Cloudflare Worker + D1 0001-0007)]
-  C --> D[14-Agent Orchestrator & Outbox]
-  D --> E[Operations Console / Admin Approval]
-  D -->|Status & Errors| F[Private Monitoring Group]
-  E -->|POST /api/admin/updates/:id/publish| G[Telegram Channel @examupdatehub1]
+  A[Owner-reviewed static source] --> B[Bounded source poll: default off]
+  B --> C[(D1 pending item and approval)]
+  C --> D[Signed individual reviewer: default off]
+  D --> E[(Frozen text and publication journal)]
+  E -.-> F[Mock-tested sender: not wired live]
+  B --> G[(Source Queue and DLQ foundation)]
+  E --> H[Optional read-only safety probe: default off]
 ```
 
----
+Two-person unknown-delivery attestations, exact-text re-review of pending intents, and a default-off Slack scheduler alert adapter are local-tested foundations only. Attestations do not authorize retry; webhook acknowledgement is not proof a human received an alert.
 
-## Repository Structure
+This diagram describes branch code, not deployed infrastructure. Queue/DLQ, reviewer identity, source rights, monitoring, Telegram delivery and safe operator recovery require independent staging tests. The probe is not a heartbeat or end-to-end delivery check. Do not enable public publishing or apply migrations against production based on local test results.
 
-```text
-apps/cloudflare/          Worker API, D1 migrations (0001-0007), 14-agent orchestrator, Telegram & AI modules
-apps/dashboard/           React + Vite landing page and authenticated 13-tab Operations Console
-scripts/collectors/       Live portal watchers, court tracker, Mode B 10-card PNG generator & Telegram dispatcher
-scripts/                  Config, schema, Markdown link & source-intelligence validators
-config/                   Central environment examples & 38+ Source Intelligence YAML profiles
-docs/                     Architecture specs, setup wizard, Telegram runbook & audit reports
-tests/unit/               100+ TypeScript/Miniflare D1 tests & 37+ Python unit tests
-.github/workflows/        CI, docs-check, Gitleaks, manual staging deploy & scheduled collection
-```
+## Local verification
 
----
-
-## Key Capabilities & Policies
-
-- **All-India Exam Coverage:** Central commissions/banking/railways (`UPSC`, `SSC`, `IBPS`, `RRB`, `NTA`, `EPFO`, `ESIC`, `India Post`, `FCI`, `ASRB`), Uttar Pradesh (`UPPSC`, `UPSSSC`, `UPPRPB`), Bihar (`BPSC`, `BPSSC`, `CSBC`, `BSSC`, `BTSC`), and state PSC registry profiles (`config/source_intelligence/`).
-- **Channel Growth Formatting:** Concise Hindi-first notices (`🌀 ... ✔️` + verified official URL / PDF attachment) and morning viral 1-card-per-topic bursts (`🔰 ... ✔️`) carrying `https://t.me/examupdatehub1` footers.
-- **Rights-Aware Newspaper Policy:** Commercial/copyrighted newspaper e-paper scraping (`Mode A`) remains hard-blocked by [`rights_gate.ts`](apps/cloudflare/src/newspaper/rights_gate.ts) without written publisher redistribution evidence; the automated morning pack uses **Mode B** authorized summaries & original cards from PIB, GNews, and Serper.
-- **Strict Scope & Secret Separation:** GitHub Actions Secrets and Cloudflare Worker runtime bindings are managed separately and validated through [`environment.ts`](apps/cloudflare/src/config/environment.ts). Zero secrets are committed or printed in logs.
-
----
-
-## Local Setup & Verification
-
-Prerequisites: Node.js `>=22.12`, Python `>=3.10` (`Pillow`, `PyYAML`, `ruff`), and Git.
+Requires Node.js >=22.12, Python >=3.11 and Git. The migration command below uses **only** a local D1 emulator and fixture configuration; never use the fixture for deployment.
 
 ```bash
 npm ci
 python -m pip install -r requirements-dev.txt
-
-# Apply D1 migrations 0001-0007 locally
-npx wrangler d1 migrations apply phase2a-local-only --local --config tests/fixtures/wrangler.phase2a.local.jsonc
-
-# Run full TypeScript typecheck, Vitest (Miniflare D1), and Vite production build
+python -m pip install pip-audit==2.10.1
+python -m pip_audit -r requirements-dev.txt
 npm run check
-
-# Run static validators, Ruff, and Python unit tests
+npm audit --audit-level=high
+python -m unittest discover -s tests/unit -p 'test_*.py'
+ruff check .
 python scripts/validate.py
 python scripts/validate_environments.py
 python scripts/validate_source_registry.py
-ruff check scripts
-python -m unittest discover -s tests/unit -p "test_*.py"
+npx wrangler d1 migrations apply phase2a-local-only --local --config tests/fixtures/wrangler.phase2a.local.jsonc --persist-to .local-d1
 ```
 
-For staging provisioning, Worker secrets, and GitHub Actions deployment, follow [`docs/OWNER_SETUP_WIZARD.md`](docs/OWNER_SETUP_WIZARD.md) and [`docs/GITHUB_ACTIONS_STAGING_ARCHITECTURE.md`](docs/GITHUB_ACTIONS_STAGING_ARCHITECTURE.md).
+Tests use fixtures, local Miniflare D1 and mocked providers. They do not prove external permissions or uptime. No examples or runtime configuration should contain real credentials.
 
----
+## Operations and handover
 
-## Disclaimer & License
+- [Architecture and trust boundaries](docs/ARCHITECTURE.md)
+- [Safety operations and incident response](docs/SAFETY_OPERATIONS_RUNBOOK.md)
+- [Staging validation evidence template](docs/STAGING_VALIDATION.md)
+- [Release checklist and remaining gates](docs/RELEASE_CHECKLIST.md)
+- [Security policy](SECURITY.md) and [security findings](docs/SECURITY_FINDINGS.md)
+- [Environment examples](config/environments/) and [deployment strategy](docs/DEPLOYMENT_STRATEGY.md); examples do not establish safe isolation.
 
-[All rights reserved](LICENSE). Summaries and alerts do not replace official commission notices; candidates must verify dates, eligibility, and links on the respective official government portals before applying.
+Some historical phase documents describe earlier intentions or deployments; the safety hold and release checklist take precedence when descriptions conflict. External usage requires independent approval, budget and permissions checks. No production merge, deployment or public Telegram publication is authorized by this documentation.
+
+## License
+
+All rights reserved. See [LICENSE](LICENSE). Do not redistribute newspaper content without verified written permission.

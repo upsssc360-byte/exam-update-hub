@@ -33,9 +33,54 @@ class SchemaTests(unittest.TestCase):
                                   'source_snapshots', 'scheduler_runs', 'publication_caps',
                                   'telegram_delivery_attempts', 'ai_verification_assessments',
                                   'agent_registry', 'agent_executions', 'orchestrator_state',
-                                  'monitoring_notifications'})
+                                  'monitoring_notifications', 'publication_reviews', 'publication_journal', 'publication_observations',
+                                  'newspaper_page_reservations', 'publication_cancellations',
+                                  'publication_resolution_proposals', 'publication_resolution_confirmations',
+                                  'safety_alert_attempts', 'publication_rereviews', 'publication_rereview_revocations',
+                                  'publication_successor_proposals', 'publication_successors', 'publication_successor_cancellations',
+                                  'source_rights_evidence', 'source_evidence_revocations', 'source_version_events',
+                                  'source_fetch_permissions', 'publication_source_bindings'})
         self.assertEqual(self.db.execute('PRAGMA foreign_keys').fetchone()[0], 1)
         self.assertEqual(self.db.execute('PRAGMA foreign_key_check').fetchall(), [])
+
+    def test_source_evidence_revocation_is_immutable_and_disables_verified_content(self):
+        self.db.execute("INSERT INTO source_profiles(id,organization,jurisdiction,official_domain,verification_status,enabled,created_at,updated_at) VALUES('agency','Agency','central','agency.gov.in','VERIFIED',1,?,?)", (NOW, NOW))
+        self.db.execute("""INSERT INTO exam_updates(id,source_id,organization,exam_name,category,title,official_source_url,first_detected_at,last_checked_at,verification_status,confidence_score,content_hash,deduplication_key,source_adapter_id,created_at,updated_at) VALUES('u','agency','A','E','notice','T','https://agency.gov.in/n',?,?,'VERIFICATION_PENDING',1,?,'dedup','adapter',?,?)""", (NOW, NOW, 'a'*64, NOW, NOW))
+        self.db.execute("""INSERT INTO source_rights_evidence VALUES('e','agency','agency.gov.in','OWNER-REF','TERMS-REF','CRAWL-REF','allowed','allowed','allowed','allowed','cf-access:human',?,'2027-01-01T00:00:00Z')""", (NOW,))
+        self.db.execute("UPDATE source_profiles SET last_verified_at=? WHERE id='agency'", (NOW,))
+        self.db.execute("INSERT INTO source_fetch_permissions VALUES('e','allowed','cf-access:human',?)", (NOW,))
+        self.db.execute("INSERT INTO source_version_events VALUES('v','agency','u','baseline',NULL,?,'CASE-1111','cf-access:human',?)", ('b'*64, NOW))
+        self.db.execute("UPDATE exam_updates SET verification_status='VERIFIED',approved_at=? WHERE id='u'", (NOW,))
+        self.assertEqual(self.db.execute("SELECT enabled FROM source_profiles WHERE id='agency'").fetchone()[0], 1)  # evidence never enables a source
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("UPDATE source_rights_evidence SET storage_permission='denied' WHERE id='e'")
+        self.db.execute("INSERT INTO source_evidence_revocations VALUES('e','cf-access:reviewer','contradictory_evidence',?)", (NOW,))
+        self.assertEqual(self.db.execute("SELECT enabled,verification_status FROM source_profiles WHERE id='agency'").fetchone(), (0, 'DEGRADED'))
+        self.assertEqual(self.db.execute("SELECT verification_status FROM exam_updates WHERE id='u'").fetchone()[0], 'DEGRADED')
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("DELETE FROM source_evidence_revocations WHERE evidence_id='e'")
+        self.assertEqual(self.db.execute("SELECT actor_id FROM audit_logs WHERE action='source_rights_revoked'").fetchone()[0], 'cf-access:reviewer')
+
+    def test_expired_or_contradictory_permission_evidence_fails_closed(self):
+        for n, expiry, permission in ((1, '2000-01-02T00:00:00Z', 'allowed'), (2, '2099-01-01T00:00:00Z', 'denied')):
+            source = f'agency{n}'
+            self.db.execute("INSERT INTO source_profiles(id,organization,jurisdiction,official_domain,verification_status,enabled,created_at,updated_at) VALUES(?,'Agency','central','agency.gov.in','VERIFIED',1,?,?)", (source, NOW, NOW))
+            self.db.execute("INSERT INTO source_rights_evidence VALUES(?,?,'agency.gov.in','OWNER-REF','TERMS-REF','CRAWL-REF',?,'allowed','allowed','allowed','cf-access:human','2000-01-01T00:00:00Z',?)", (f'e{n}', source, permission, expiry))
+            self.assertEqual(self.db.execute('SELECT enabled,verification_status FROM source_profiles WHERE id=?', (source,)).fetchone(), (0, 'DEGRADED'))
+
+    def test_version_event_invalidates_and_audit_rows_are_append_only(self):
+        self.db.execute("INSERT INTO source_profiles(id,organization,jurisdiction,official_domain,verification_status,enabled,created_at,updated_at) VALUES('agency','Agency','central','agency.gov.in','VERIFIED',1,?,?)", (NOW, NOW))
+        self.db.execute("INSERT INTO source_version_events VALUES('v','agency',NULL,'modified',?,?,'CASE-1111','cf-access:reviewer',?)", ('a'*64, 'b'*64, NOW))
+        self.assertEqual(self.db.execute("SELECT enabled FROM source_profiles WHERE id='agency'").fetchone()[0], 0)
+        event = self.db.execute("SELECT id,actor_type,actor_id,action,resource_type,resource_id,result,metadata_json,created_at FROM audit_logs WHERE action='source_modified'").fetchone()
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute('DELETE FROM audit_logs WHERE id=?', (event[0],))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("UPDATE audit_logs SET actor_id='tampered' WHERE id=?", (event[0],))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute('INSERT OR REPLACE INTO audit_logs VALUES(?,?,?,?,?,?,?,?,?)', event)
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("DELETE FROM source_version_events WHERE id='v'")
 
     def test_idempotency_and_duplicate_id_are_rejected(self):
         self.job()

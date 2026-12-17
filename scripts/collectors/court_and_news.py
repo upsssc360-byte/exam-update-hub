@@ -12,6 +12,8 @@ import urllib.request
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 
+from scripts.collectors import authorization, egress, network_hold
+
 USER_AGENT = 'ExamUpdateHubCollector/1.0'
 
 STUDENT_SECTION_RULES = (
@@ -106,7 +108,9 @@ def fetch_pib_rss(lang: str = 'hi', limit: int = 8) -> list[NewsDigestItem]:
     lang_code = '2' if lang == 'hi' else '1'
     url = f'https://pib.gov.in/RssMain.aspx?ModId=6&Lang={lang_code}&Regid=3'
     req = urllib.request.Request(url, headers={'User-Agent': USER_AGENT})
-    with urllib.request.urlopen(req, timeout=15) as resp:
+    network_hold.require_source_collection_ready()
+    authorization.require_collection_authorized(source_id='pib_rss', url=url, method='https_fetch')
+    with egress.urlopen(req, timeout=15) as resp:
         root = ET.fromstring(resp.read().decode('utf-8', errors='ignore'))
     items: list[NewsDigestItem] = []
     for node in root.findall('.//item')[:limit]:
@@ -128,20 +132,43 @@ def fetch_pib_rss(lang: str = 'hi', limit: int = 8) -> list[NewsDigestItem]:
     return items
 
 
+# A provider 429 suspends further GNews requests for the current process.
+_GNEWS_RATE_LIMITED = False
+
+
 def fetch_gnews_student_items(api_key: str | None = None, *, lang: str = 'en', query: str | None = None, limit: int = 8) -> list[NewsDigestItem]:
     """Fetch authorized GNews headlines filtered for student exam relevance."""
+    global _GNEWS_RATE_LIMITED  # Per-run circuit breaker; not a persistent budget control.
     key = (api_key or os.environ.get('GNEWS_API_KEY') or '').strip()
-    if not key:
+    if not key or _GNEWS_RATE_LIMITED:
         return []
     if query:
         q = urllib.parse.quote_plus(query)
         url = f'https://gnews.io/api/v4/search?q={q}&country=in&lang={lang}&max={limit}&apikey={key}'
     else:
         url = f'https://gnews.io/api/v4/top-headlines?country=in&lang={lang}&max={limit}&apikey={key}'
-    with urllib.request.urlopen(url, timeout=15) as resp:
-        data = json.loads(resp.read().decode('utf-8'))
+    network_hold.require_source_collection_ready()
+    authorization.require_collection_authorized(source_id='gnews', url=url, method='https_fetch')
+    try:
+        with egress.urlopen(url, timeout=15) as resp:
+            data = json.loads(resp.read().decode('utf-8'))
+    except urllib.error.HTTPError as exc:
+        if exc.code == 429:
+            _GNEWS_RATE_LIMITED = True
+            print('WARN: GNews rate limited; disabled for this run.')
+        else:
+            print(f'WARN: GNews unavailable (HTTP {exc.code}); optional provider skipped.')
+        return []
+    except (OSError, http.client.HTTPException, json.JSONDecodeError, ValueError):
+        print('WARN: GNews unavailable; optional provider skipped.')
+        return []
+    if not isinstance(data, dict) or not isinstance(data.get('articles', []), list):
+        print('WARN: GNews returned an invalid response; optional provider skipped.')
+        return []
     out: list[NewsDigestItem] = []
     for art in data.get('articles', []):
+        if not isinstance(art, dict):
+            continue
         title = (art.get('title') or '').strip()
         desc = (art.get('description') or title).strip()
         src = ((art.get('source') or {}).get('name') or 'GNews').strip()
@@ -184,8 +211,10 @@ def _serper_search(query: str, *, api_key: str | None = None, num: int = 6, tbs:
         headers={'X-API-KEY': key, 'Content-Type': 'application/json', 'User-Agent': USER_AGENT},
         method='POST',
     )
+    network_hold.require_source_collection_ready()
+    authorization.require_collection_authorized(source_id='serper', url='https://google.serper.dev/search', method='https_fetch')
     try:
-        with urllib.request.urlopen(req, timeout=15) as resp:
+        with egress.urlopen(req, timeout=15) as resp:
             return list(json.loads(resp.read().decode('utf-8')).get('organic', []))
     except (OSError, urllib.error.URLError, http.client.HTTPException, json.JSONDecodeError, ValueError):
         return []
@@ -353,8 +382,10 @@ def _extract_official_link_from_page(detail_url: str) -> str | None:
     if parsed.scheme not in {'http', 'https'} or not _host_matches(host, 'sarkariresult.com'):
         return None
     req = urllib.request.Request(detail_url, headers={'User-Agent': USER_AGENT})
+    network_hold.require_source_collection_ready()
+    authorization.require_collection_authorized(source_id='sarkariresult', url=detail_url, method='https_fetch')
     try:
-        with urllib.request.urlopen(req, timeout=8) as resp:
+        with egress.urlopen(req, timeout=8) as resp:
             html_body = resp.read(250_000).decode('utf-8', errors='ignore')
     except (OSError, urllib.error.URLError, http.client.HTTPException, ValueError):
         return None

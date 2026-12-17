@@ -10,7 +10,6 @@ import {
   FileCheck2,
   Lock,
   PauseCircle,
-  PlayCircle,
   RefreshCw,
   Send,
   Settings,
@@ -27,6 +26,7 @@ export type ConsoleTab =
   | 'pending_approval'
   | 'published'
   | 'failed_deliveries'
+  | 'publication_journal'
   | 'job_queue'
   | 'scheduler'
   | 'integrations'
@@ -99,6 +99,7 @@ interface UpdateItem {
   category: string;
   title: string;
   official_source_url: string;
+  content_hash: string;
   verification_status: string;
   first_detected_at: string;
   approved_by: string | null;
@@ -124,6 +125,18 @@ interface DeliveryItem {
   created_at: string;
 }
 
+interface JournalItem {
+  id: string; state: string; outcome_code: string | null; external_message_id: string | null;
+  updated_at: string; title: string; reviewed_text: string; source_url: string; text_sha256:string; update_content_hash:string; reviewed_at:string; revoked_at:string|null;
+  cancellation_reason: string | null; cancelled_by: string | null; cancelled_at: string | null;
+}
+interface JournalHealth { agedPending: boolean; staleSending: boolean; unknown: boolean; rejected: boolean }
+interface SuccessorProposal {id:string;parent_id:string;reviewer_id:string;evidence_ref:string;reviewed_at:string}
+interface SuccessorItem {id:string;parent_id:string;proposal_id:string;confirmer_id:string;state:string;outcome_code:string|null;cancellation_reason:string|null}
+interface JournalRereview {id:string;publication_id:string;reviewer_id:string;evidence_ref:string;reviewed_at:string;revoked_by:string|null;revocation_reason:string|null;revoked_at:string|null}
+interface JournalResolution { id:string;publication_id:string;finding:string;reason:string;evidence_ref:string;external_message_id:string|null;proposer_id:string;proposed_at:string;confirmer_id:string|null;confirmed_at:string|null }
+interface JournalObservation { publication_id: string; external_message_id: string; observer_id: string; observed_at: string }
+
 interface AuditItem {
   id: string;
   actor_type: string;
@@ -139,6 +152,37 @@ interface SubsystemStatus {
   subsystem: string;
   status: string;
   mandatory: boolean;
+}
+
+interface SystemStatusGate {
+  gate: string;
+  status: string;
+  detail: string;
+}
+
+interface SystemStatus {
+  environment: string;
+  migration: { applied: boolean; version: string | null; expected: string };
+  journalIntegrity: {
+    status: string;
+    guardsPresent: number;
+    guardsExpected: number;
+    insertGuard: boolean;
+    replaceGuards: boolean;
+    authorityFence: boolean;
+    auditGuard: boolean;
+  };
+  collection: { enabled: boolean; status: string; reason: string };
+  scheduler: {
+    lifecycle: string;
+    lastExecution: { agent_id: string; status: string; started_at: string; completed_at: string | null; error_summary: string | null } | null;
+    lastError: string | null;
+  };
+  telegram: { publicPublishing: string; privateStaging: string; destination: string; note: string };
+  gates: SystemStatusGate[];
+  releaseReadiness: string;
+  blockingGates: string[];
+  unresolvedFindings: Array<{ id: string; severity: string; status: string; summary: string }>;
 }
 
 const OFFLINE_FIXTURE_SOURCES: SourceItem[] = [
@@ -165,6 +209,7 @@ const TABS: Array<{ id: ConsoleTab; label: string }> = [
   { id: 'pending_approval', label: 'Pending Approval' },
   { id: 'published', label: 'Published Updates' },
   { id: 'failed_deliveries', label: 'Telegram Deliveries' },
+  { id: 'publication_journal', label: 'Publication Journal' },
   { id: 'job_queue', label: 'Job Queue' },
   { id: 'scheduler', label: 'Scheduler Health' },
   { id: 'integrations', label: 'Integration Status' },
@@ -174,10 +219,8 @@ const TABS: Array<{ id: ConsoleTab; label: string }> = [
 
 export function OperationsConsole() {
   const [tab, setTab] = useState<ConsoleTab>('overview');
-  const [apiBase, setApiBase] = useState<string>('');
   const [adminToken, setAdminToken] = useState<string>('');
   const [mode, setMode] = useState<'unauthenticated' | 'connected' | 'offline_fixture'>('unauthenticated');
-  const [dryRunPublish, setDryRunPublish] = useState<boolean>(true);
   const [loading, setLoading] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [agents, setAgents] = useState<AgentItem[]>([]);
@@ -189,12 +232,28 @@ export function OperationsConsole() {
   const [updates, setUpdates] = useState<UpdateItem[]>([]);
   const [jobs, setJobs] = useState<JobItem[]>([]);
   const [deliveries, setDeliveries] = useState<DeliveryItem[]>([]);
+  const [journal, setJournal] = useState<JournalItem[]>([]);
+  const [observations, setObservations] = useState<JournalObservation[]>([]);
+  const [successorProposals,setSuccessorProposals]=useState<SuccessorProposal[]>([]);
+  const [successors,setSuccessors]=useState<SuccessorItem[]>([]);
+  const [successorsTruncated,setSuccessorsTruncated]=useState(false);
+  const [rereviews,setRereviews]=useState<JournalRereview[]>([]);
+  const [rereviewsTruncated,setRereviewsTruncated]=useState(false);
+  const [historyView, setHistoryView] = useState<string | null>(null);
+  const [historyId, setHistoryId] = useState<string | null>(null);
+  const [historyNext, setHistoryNext] = useState<number | null>(null);
+  const [resolutions, setResolutions] = useState<JournalResolution[]>([]);
+  const [resolutionsTruncated, setResolutionsTruncated] = useState(false);
+  const [journalLoaded, setJournalLoaded] = useState(false);
+  const [journalTruncated, setJournalTruncated] = useState(false);
+  const [observationsTruncated, setObservationsTruncated] = useState(false);
+  const [journalHealth, setJournalHealth] = useState<JournalHealth | null>(null);
   const [auditLogs, setAuditLogs] = useState<AuditItem[]>([]);
   const [subsystems, setSubsystems] = useState<SubsystemStatus[]>([]);
+  const [systemStatus, setSystemStatus] = useState<SystemStatus | null>(null);
 
   async function apiFetch(path: string, method = 'GET', body?: unknown) {
-    const base = apiBase.trim().replace(/\/$/, '');
-    const res = await fetch(`${base}${path}`, {
+    const res = await fetch(path, {
       method,
       headers: {
         Authorization: `Bearer ${adminToken.trim()}`,
@@ -206,7 +265,7 @@ export function OperationsConsole() {
       throw new Error(`Unauthorized (${res.status}): check Admin Bearer token or origin.`);
     }
     if (res.status === 503) {
-      throw new Error('Backend unavailable (503): ADMIN_API_TOKEN or DB binding not configured.');
+      throw new Error('Backend unavailable or requested feature is not enabled (503).');
     }
     if (!res.ok) {
       throw new Error(`Request failed (HTTP ${res.status})`);
@@ -222,7 +281,7 @@ export function OperationsConsole() {
     }
     setLoading(true);
     try {
-      const [agtRes, srcRes, updRes, jobRes, delRes, audRes, intRes] = await Promise.all([
+      const [agtRes, srcRes, updRes, jobRes, delRes, audRes, intRes, sysRes] = await Promise.all([
         apiFetch('/api/admin/agents'),
         apiFetch('/api/admin/sources'),
         apiFetch('/api/admin/updates'),
@@ -230,7 +289,9 @@ export function OperationsConsole() {
         apiFetch('/api/admin/deliveries'),
         apiFetch('/api/admin/audit'),
         apiFetch('/api/admin/integrations'),
+        apiFetch('/api/admin/system-status'),
       ]);
+      setSystemStatus(sysRes as SystemStatus);
       setOrchestratorState(agtRes.orchestratorState ?? null);
       setAgents(agtRes.agents ?? []);
       setExecutions(agtRes.executions ?? []);
@@ -252,8 +313,10 @@ export function OperationsConsole() {
       setUpdates([]);
       setJobs([]);
       setDeliveries([]);
+      setJournal([]); setObservations([]); setResolutions([]); setRereviews([]); setSuccessors([]); setSuccessorProposals([]); setHistoryView(null); setHistoryId(null); setHistoryNext(null); setJournalLoaded(false); setJournalTruncated(false);
       setAuditLogs([]);
       setSubsystems([]);
+      setSystemStatus(null);
       setErrorMsg(err instanceof Error ? err.message : 'Backend connection failed');
     } finally {
       setLoading(false);
@@ -270,8 +333,10 @@ export function OperationsConsole() {
     setUpdates([]);
     setJobs([]);
     setDeliveries([]);
+    setJournal([]); setObservations([]); setResolutions([]); setRereviews([]); setSuccessors([]); setSuccessorProposals([]); setHistoryView(null); setHistoryId(null); setHistoryNext(null); setJournalLoaded(false); setJournalTruncated(false);
     setAuditLogs([]);
     setSubsystems(OFFLINE_FIXTURE_SUBSYSTEMS);
+    setSystemStatus(null);
     setMode('offline_fixture');
   }
 
@@ -289,6 +354,112 @@ export function OperationsConsole() {
       setErrorMsg(err instanceof Error ? err.message : 'Action rejected');
       setLoading(false);
     }
+  }
+
+  async function loadJournal() {
+    if (mode !== 'connected') { setErrorMsg('A connected admin session is required.'); return; }
+    setLoading(true); setErrorMsg(null);
+    try {
+      const response = await apiFetch('/api/admin/publication-journal');
+      setJournal(response.publications ?? []); setObservations(response.observations ?? []); setResolutions(response.resolutions ?? []); setResolutionsTruncated(response.resolutionsTruncated === true); setSuccessorProposals(response.successorProposals ?? []); setSuccessors(response.successors ?? []); setSuccessorsTruncated(response.successorsTruncated === true || response.successorProposalsTruncated === true); setRereviews(response.rereviews ?? []); setRereviewsTruncated(response.rereviewsTruncated === true); setJournalTruncated(response.truncated === true);
+      setObservationsTruncated(response.observationsTruncated === true); setJournalHealth(response.health ?? null); setJournalLoaded(true);
+    } catch (err) { setJournal([]); setObservations([]); setResolutions([]); setRereviews([]); setSuccessors([]); setSuccessorProposals([]); setHistoryView(null); setHistoryId(null); setHistoryNext(null); setJournalLoaded(false); setJournalTruncated(false); setObservationsTruncated(false); setJournalHealth(null); setErrorMsg(err instanceof Error ? err.message : 'Journal unavailable'); }
+    finally { setLoading(false); }
+  }
+  async function cancelPending(item: JournalItem) {
+    if (mode !== 'connected' || item.state !== 'pending' || item.cancellation_reason) return;
+    const reason=window.prompt('Choose one exact reason: expired_review, incorrect_content, source_changed, other_safety_hold');
+    if (!reason || !['expired_review','incorrect_content','source_changed','other_safety_hold'].includes(reason)) { if(reason) setErrorMsg('Invalid cancellation reason.'); return; }
+    if (!window.confirm('Permanently cancel this pending intent? It cannot be reactivated or re-reviewed here. No message will be sent.')) return;
+    setLoading(true); setErrorMsg(null);
+    try { await apiFetch(`/api/admin/publications/${item.id}/cancel`, 'POST', {reason}); await loadJournal(); }
+    catch (err) { setErrorMsg(err instanceof Error ? err.message : 'Cancellation rejected'); }
+    finally { setLoading(false); }
+  }
+  async function loadHistory(id:string,offset=0) {
+    setLoading(true);setErrorMsg(null);
+    try {const result=await apiFetch(`/api/admin/publications/${id}/history?offset=${offset}`);
+      setHistoryId(id);setHistoryView(JSON.stringify(result,null,2));setHistoryNext(result.nextOffset ?? null);}
+    catch(err){setErrorMsg(err instanceof Error?err.message:'History unavailable');}
+    finally{setLoading(false);}
+  }
+  async function proposeSuccessor(item:JournalItem) {
+    const reviewedText=window.prompt('Fresh review of the exact prior text. Only a cancelled-before-claim parent is eligible:',item.reviewed_text);
+    if(!reviewedText)return;const evidenceRef=window.prompt('Opaque evidence reference (8–200 characters; no secrets):');if(!evidenceRef)return;
+    if(!window.confirm('Record a fresh decision? A different signed operator must authorize the one successor; this will not send.'))return;
+    setLoading(true);setErrorMsg(null);try{await apiFetch(`/api/admin/publications/${item.id}/successor/propose`,'POST',
+      {contentHash:item.update_content_hash,textHash:item.text_sha256,sourceUrl:item.source_url,reviewedText,evidenceRef});await loadJournal();}
+    catch(e){setErrorMsg(e instanceof Error?e.message:'Successor proposal rejected');}finally{setLoading(false);}
+  }
+  async function confirmSuccessor(item:SuccessorProposal) {
+    if(!window.confirm('Independently authorize this one successor? This does not send and is irreversible.'))return;
+    setLoading(true);setErrorMsg(null);try{await apiFetch(`/api/admin/publications/${item.parent_id}/successor/confirm`,'POST',{proposalId:item.id});await loadJournal();}
+    catch(e){setErrorMsg(e instanceof Error?e.message:'Successor authorization rejected');}finally{setLoading(false);}
+  }
+  async function cancelSuccessor(item:SuccessorItem) {
+    const reason=window.prompt('Reason: incorrect_content, source_changed, or other_safety_hold');
+    if(!reason||!['incorrect_content','source_changed','other_safety_hold'].includes(reason)||!window.confirm('Permanently cancel this pending successor?'))return;
+    setLoading(true);setErrorMsg(null);try{await apiFetch(`/api/admin/publications/${item.id}/successor/cancel`,'POST',{reason});await loadJournal();}
+    catch(e){setErrorMsg(e instanceof Error?e.message:'Successor cancellation rejected');}finally{setLoading(false);}
+  }
+  async function rereview(item:JournalItem) {
+    if(item.state!=='pending' || item.cancellation_reason)return;
+    const reviewedText=window.prompt('Re-check the official source and review this exact frozen text. Any change is rejected:',item.reviewed_text);
+    if(!reviewedText)return;
+    const evidenceRef=window.prompt('Opaque review evidence reference (8–200 letters, digits, dot, dash, underscore or colon; no secrets):');
+    if(!evidenceRef || !window.confirm('Record a new signed review of exactly this text? It will expire after 24 hours and does not send a message.'))return;
+    setLoading(true);setErrorMsg(null);
+    try {await apiFetch(`/api/admin/publications/${item.id}/rereview/review`,'POST',{contentHash:item.update_content_hash,textHash:item.text_sha256,sourceUrl:item.source_url,reviewedText,evidenceRef});await loadJournal();}
+    catch(err){setErrorMsg(err instanceof Error?err.message:'Re-review rejected');}finally{setLoading(false);}
+  }
+  async function revokeRereview(item:JournalRereview) {
+    const reason=window.prompt('Revocation reason: incorrect_content, source_changed, or other_safety_hold');
+    if(!reason || !['incorrect_content','source_changed','other_safety_hold'].includes(reason))return;
+    if(!window.confirm('Revoke this signed re-review? An already claimed send cannot be stopped.'))return;
+    setLoading(true);setErrorMsg(null);
+    try {await apiFetch(`/api/admin/publications/${item.publication_id}/rereview/revoke`,'POST',{rereviewId:item.id,reason});await loadJournal();}
+    catch(err){setErrorMsg(err instanceof Error?err.message:'Revocation rejected');}finally{setLoading(false);}
+  }
+  async function proposeFinding(item:JournalItem) {
+    const finding=window.prompt('Finding: delivered, not_delivered, or uncertain. These are human attestations, not provider proof.');
+    if(!finding || !['delivered','not_delivered','uncertain'].includes(finding))return;
+    const reason=window.prompt('Reason: provider_evidence, operator_investigation, or insufficient_evidence');
+    if(!reason || !['provider_evidence','operator_investigation','insufficient_evidence'].includes(reason))return;
+    const evidenceRef=window.prompt('Enter an opaque evidence reference (8–200 letters, digits, dot, dash, underscore or colon). Do not enter secrets or personal data.');
+    if(!evidenceRef)return;
+    const messageId=finding==='delivered'?window.prompt('Enter the observed Telegram message ID'):null;
+    if(finding==='delivered' && !messageId)return;
+    if(!window.confirm('Record this signed attestation? A distinct operator must confirm terminal findings. No retry or status reset is allowed.'))return;
+    setLoading(true);setErrorMsg(null);
+    try {await apiFetch(`/api/admin/publications/${item.id}/resolution/propose`,'POST',{finding,reason,evidenceRef,messageId});await loadJournal();}
+    catch(err){setErrorMsg(err instanceof Error?err.message:'Resolution rejected');}finally{setLoading(false);}
+  }
+  async function confirmFinding(item:JournalResolution) {
+    if(!window.confirm(`Independently confirm ${item.finding} based on ${item.evidence_ref}? This is an attestation, not provider proof, and never permits retry.`))return;
+    setLoading(true);setErrorMsg(null);
+    try {await apiFetch(`/api/admin/publications/${item.publication_id}/resolution/confirm`,'POST',{proposalId:item.id});await loadJournal();}
+    catch(err){setErrorMsg(err instanceof Error?err.message:'Confirmation rejected');}finally{setLoading(false);}
+  }
+  async function observeMessage(item: JournalItem) {
+    if (mode !== 'connected' || item.state !== 'unknown') return;
+    const raw=window.prompt('After checking the exact text in the channel, enter the observed Telegram message ID. This is your attestation, not automated proof:');
+    if (!raw || !/^[1-9][0-9]{0,15}$/.test(raw) || !Number.isSafeInteger(Number(raw))) { if(raw) setErrorMsg('Invalid Telegram message ID.'); return; }
+    if (!window.confirm(`Record your observation of message ${raw} for this unknown attempt? This does not change status or resend.`)) return;
+    setLoading(true); setErrorMsg(null);
+    try { await apiFetch(`/api/admin/publications/${item.id}/observe`, 'POST', {messageId:Number(raw)}); await loadJournal(); }
+    catch (err) { setErrorMsg(err instanceof Error ? err.message : 'Observation rejected'); }
+    finally { setLoading(false); }
+  }
+
+  function handleSignedReview(update: UpdateItem) {
+    if (mode !== 'connected') { setErrorMsg('Review requires an authenticated connection.'); return; }
+    const initial = `${update.title}\n\nआधिकारिक सूचना: ${update.official_source_url}`;
+    const reviewedText=window.prompt('Review and edit the exact text to approve. Check the official source first:',initial);
+    if (!reviewedText || !reviewedText.trim()) return;
+    if (!window.confirm(`Approve this exact text for the pending delivery journal? It will not be sent yet.\n\n${reviewedText}`)) return;
+    void triggerAction(`/api/admin/updates/${update.id}/review`, {
+      expectedContentHash:update.content_hash, expectedSourceUrl:update.official_source_url, reviewedText,
+    });
   }
 
   function handleEditSummary(updateId: string) {
@@ -318,13 +489,6 @@ export function OperationsConsole() {
             </p>
           </div>
           <div className="console-auth-box">
-            <input
-              type="text"
-              placeholder="Worker URL (e.g. http://127.0.0.1:8787)"
-              value={apiBase}
-              onChange={e => setApiBase(e.target.value)}
-              aria-label="Worker API Base URL"
-            />
             <input
               type="password"
               placeholder="Session Admin Bearer Token"
@@ -371,13 +535,74 @@ export function OperationsConsole() {
           ) : (
             <>
               {tab === 'overview' && (
-                <div className="metric-grid">
-                  <div className="metric-card"><Bot size={18} /><b>{healthyAgents} / {agents.length}</b><span>Healthy / Registered Agents</span></div>
-                  <div className="metric-card"><Activity size={18} /><b>{orchestratorState?.lifecycle_state ?? 'STOPPED'}</b><span>Orchestrator Lifecycle</span></div>
-                  <div className="metric-card"><Database size={18} /><b>{activeCount} / {disabledCount}</b><span>Active / Disabled Sources</span></div>
-                  <div className="metric-card"><Clock size={18} /><b>{pendingCount}</b><span>Pending Approvals</span></div>
-                  <div className="metric-card"><Send size={18} /><b>{publishedCount}</b><span>Published Updates</span></div>
-                  <div className="metric-card"><AlertTriangle size={18} /><b>{failedJobsCount} / {failedDelivCount}</b><span>Failed Jobs / Deliveries</span></div>
+                <div>
+                  <div className="metric-grid">
+                    <div className="metric-card"><Bot size={18} /><b>{healthyAgents} / {agents.length}</b><span>Healthy / Registered Agents</span></div>
+                    <div className="metric-card"><Activity size={18} /><b>{orchestratorState?.lifecycle_state ?? 'STOPPED'}</b><span>Orchestrator Lifecycle</span></div>
+                    <div className="metric-card"><Database size={18} /><b>{activeCount} / {disabledCount}</b><span>Active / Disabled Sources</span></div>
+                    <div className="metric-card"><Clock size={18} /><b>{pendingCount}</b><span>Pending Approvals</span></div>
+                    <div className="metric-card"><Send size={18} /><b>{publishedCount}</b><span>Published Updates</span></div>
+                    <div className="metric-card"><AlertTriangle size={18} /><b>{failedJobsCount} / {failedDelivCount}</b><span>Failed Jobs / Deliveries</span></div>
+                  </div>
+
+                  {systemStatus ? (
+                    <div>
+                      <div className="metric-grid" style={{ marginTop: '14px' }}>
+                        <div className="metric-card"><Shield size={18} /><b>{systemStatus.releaseReadiness}</b><span>Release Readiness</span></div>
+                        <div className="metric-card"><Database size={18} /><b>{systemStatus.migration.version ?? (systemStatus.migration.applied ? 'applied' : 'NOT APPLIED')}</b><span>Database Migration Version</span></div>
+                        <div className="metric-card"><FileCheck2 size={18} /><b style={{ color: systemStatus.journalIntegrity.status === 'PROTECTED' ? '#1a7f37' : '#b42318' }}>{systemStatus.journalIntegrity.status}</b><span>Journal Integrity ({systemStatus.journalIntegrity.guardsPresent}/{systemStatus.journalIntegrity.guardsExpected} guards)</span></div>
+                        <div className="metric-card"><Clock size={18} /><b>{systemStatus.scheduler.lifecycle}</b><span>Scheduler Status</span></div>
+                        <div className="metric-card"><RefreshCw size={18} /><b>{systemStatus.scheduler.lastExecution ? `${systemStatus.scheduler.lastExecution.agent_id} · ${systemStatus.scheduler.lastExecution.status}` : 'No execution recorded'}</b><span>Last Execution {systemStatus.scheduler.lastExecution ? `(${systemStatus.scheduler.lastExecution.started_at})` : ''}</span></div>
+                        <div className="metric-card"><AlertTriangle size={18} /><b style={{ color: systemStatus.scheduler.lastError ? '#b42318' : '#1a7f37' }}>{systemStatus.scheduler.lastError ? 'ERROR RECORDED' : 'No error'}</b><span>Last Error{systemStatus.scheduler.lastError ? `: ${systemStatus.scheduler.lastError}` : ''}</span></div>
+                        <div className="metric-card"><Settings size={18} /><b>{systemStatus.environment === 'production' ? 'Production' : systemStatus.environment === 'staging' ? 'Staging' : 'Local'}</b><span>Environment ({systemStatus.environment})</span></div>
+                        <div className="metric-card"><Lock size={18} /><b style={{ color: systemStatus.collection.enabled ? '#1a7f37' : '#b42318' }}>{systemStatus.collection.status}</b><span>Source Collection · {systemStatus.collection.reason}</span></div>
+                      </div>
+
+                      <div className="metric-grid" style={{ marginTop: '14px' }}>
+                        <div className="metric-card"><Bot size={18} /><b>{systemStatus.telegram.publicPublishing}</b><span>Public Telegram Publishing</span></div>
+                        <div className="metric-card"><Send size={18} /><b>{systemStatus.telegram.privateStaging}</b><span>Private Staging Preview</span></div>
+                        <div className="metric-card"><Sliders size={18} /><b>{systemStatus.telegram.destination}</b><span>Configured Destination</span></div>
+                      </div>
+
+                      <h3 style={{ margin: '22px 0 8px', fontSize: '15px' }}>Security &amp; Operations — Release Gates</h3>
+                      <div className="table-wrap">
+                        <table className="console-table">
+                          <thead><tr><th>Gate</th><th>Status</th><th>Detail</th></tr></thead>
+                          <tbody>
+                            {systemStatus.gates.map(g => (
+                              <tr key={g.gate}>
+                                <td><code>{g.gate}</code></td>
+                                <td><b style={{ color: g.status === 'PASS' || g.status === 'DISABLED' ? '#1a7f37' : '#b42318' }}>{g.status}</b></td>
+                                <td>{g.detail}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+
+                      <h3 style={{ margin: '22px 0 8px', fontSize: '15px' }}>Unresolved Security Findings</h3>
+                      <div className="table-wrap">
+                        <table className="console-table">
+                          <thead><tr><th>ID</th><th>Severity</th><th>Status</th><th>Summary</th></tr></thead>
+                          <tbody>
+                            {systemStatus.unresolvedFindings.map(f => (
+                              <tr key={f.id}>
+                                <td><code>{f.id}</code></td>
+                                <td>{f.severity}</td>
+                                <td><b style={{ color: '#b42318' }}>{f.status}</b></td>
+                                <td>{f.summary}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="console-alert" style={{ marginTop: '14px' }}>
+                      <AlertTriangle size={16} />
+                      <span>System overview requires a live authenticated backend connection (GET /api/admin/system-status).</span>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -459,7 +684,7 @@ export function OperationsConsole() {
                           <td>{s.enabled === 1 ? 'Active' : 'Disabled'}</td>
                           <td className="row-actions">
                             <button type="button" onClick={() => triggerAction(`/api/admin/sources/${s.id}/pause`)} title="Pause"><PauseCircle size={14} /></button>
-                            <button type="button" onClick={() => triggerAction(`/api/admin/sources/${s.id}/resume`)} title="Resume"><PlayCircle size={14} /></button>
+                            <span title="Controlled egress and source rights are not verified">Resume held</span>
                           </td>
                         </tr>
                       ))}
@@ -470,12 +695,9 @@ export function OperationsConsole() {
 
               {(tab === 'discovered' || tab === 'pending_approval' || tab === 'published') && (
                 <div>
-                  <div style={{ marginBottom: '12px', display: 'flex', alignItems: 'center', gap: '12px' }}>
-                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '13px' }}>
-                      <input type="checkbox" checked={dryRunPublish} onChange={e => setDryRunPublish(e.target.checked)} />
-                      Dry-Run Telegram Mode (uncheck for live delivery after approval)
-                    </label>
-                  </div>
+                  <p style={{ marginBottom: '12px', fontSize: '13px' }}>
+                    Signed human review requires Cloudflare Access. Approval records a pending delivery; live sending remains disabled.
+                  </p>
                   <div className="table-wrap">
                     <table className="console-table">
                       <thead><tr><th>ID</th><th>Institution</th><th>Category</th><th>Title</th><th>Status</th><th>Detected</th><th>Actions</th></tr></thead>
@@ -493,16 +715,62 @@ export function OperationsConsole() {
                               <td><span className="pill">{u.verification_status}</span></td>
                               <td>{u.first_detected_at}</td>
                               <td className="row-actions">
-                                <button type="button" onClick={() => triggerAction(`/api/admin/updates/${u.id}/approve`)} title="Approve"><CheckCircle2 size={14} /></button>
+                                <button type="button" disabled={mode !== 'connected' || u.verification_status !== 'VERIFICATION_PENDING'} onClick={() => handleSignedReview(u)} title="Review exact text and approve"><CheckCircle2 size={14} /></button>
                                 <button type="button" onClick={() => triggerAction(`/api/admin/updates/${u.id}/reject`)} title="Reject"><AlertTriangle size={14} /></button>
                                 <button type="button" onClick={() => handleEditSummary(u.id)} title="Edit Summary"><Edit3 size={14} /></button>
-                                <button type="button" onClick={() => triggerAction(`/api/admin/updates/${u.id}/publish`, { target: 'public', dryRun: dryRunPublish })} title={dryRunPublish ? 'Publish Dry-Run' : 'Publish Live to @examupdatehub1'}><Send size={14} /></button>
+                                <button type="button" disabled={mode !== 'connected' || u.verification_status !== 'VERIFIED'} onClick={() => triggerAction(`/api/admin/updates/${u.id}/publish`, { target: 'public', dryRun: true })} title="Preview only; no live message"><Send size={14} /></button>
                               </td>
                             </tr>
                           ))}
                       </tbody>
                     </table>
                   </div>
+                </div>
+              )}
+
+              {tab === 'publication_journal' && (
+                <div>
+                  <p>Unknown means delivery could not be confirmed. Observations are signed human claims, not automated proof; no resend occurs. Showing up to 100 entries with unresolved states first, and up to 200 latest observations.</p>
+                  {journalTruncated && <p role="alert">More journal entries exist than this view displays.</p>}
+                  {observationsTruncated && <p role="alert">More observations exist than this view displays.</p>}
+                  {resolutionsTruncated && <p role="alert">More resolution records exist than this view displays.</p>}
+                  {rereviewsTruncated && <p role="alert">More re-reviews exist than this view displays; inspect paged history.</p>}
+                  {successorsTruncated && <p role="alert">More successor records exist than this view displays; inspect paged history.</p>}
+                  {journalHealth && Object.values(journalHealth).some(Boolean) && <p role="alert">
+                    Attention: {[
+                      journalHealth.agedPending && 'approved publication pending over 5 minutes',
+                      journalHealth.staleSending && 'send in flight over 2 minutes',
+                      journalHealth.unknown && 'unknown delivery',
+                      journalHealth.rejected && 'rejected delivery',
+                    ].filter(Boolean).join(' · ')}. Pending age indicates backlog, not proof of loss; never blindly resend.
+                  </p>}
+                  <button type="button" className="nav-console-btn" disabled={mode !== 'connected' || loading} onClick={loadJournal}>Load publication journal</button>
+                  {historyView && <section><h3>Publication history (paged)</h3><pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{historyView}</pre>{historyNext !== null && historyId && <button type="button" disabled={loading} onClick={()=>loadHistory(historyId,historyNext)}>Next history page</button>}</section>}
+                  {!journalLoaded ? <p>Journal has not been loaded.</p> : journal.length === 0 ? <p>No journal entries found.</p> : journal.map(item => (
+                    <article key={item.id} className="metric-card" style={{marginTop:'12px'}}>
+                      <b>{item.title}</b><button type="button" disabled={mode !== 'connected' || loading} onClick={()=>loadHistory(item.id)}>Inspect full history</button><span>State: {item.state} · Outcome: {item.outcome_code ?? 'pending'} · {item.updated_at}</span>
+                      {item.cancellation_reason && !successors.some(n=>n.parent_id===item.id) && <button type="button" disabled={mode !== 'connected'||loading} onClick={()=>proposeSuccessor(item)}>Fresh review for one successor</button>}
+                      {successorProposals.filter(p=>p.parent_id===item.id).map(p=><div key={p.id}><span>Successor review {p.reviewer_id} · {p.reviewed_at} · evidence {p.evidence_ref}</span>
+                        {!successors.some(n=>n.parent_id===item.id) && <button type="button" disabled={mode !== 'connected'||loading} onClick={()=>confirmSuccessor(p)}>Independently authorize successor</button>}</div>)}
+                      {successors.filter(n=>n.parent_id===item.id).map(n=><div key={n.id}><span>Successor {n.id}: {n.state} · {n.outcome_code??'no outcome'} · authorized by {n.confirmer_id}{n.cancellation_reason?` · cancelled: ${n.cancellation_reason}`:''}</span>
+                        {n.state==='pending' && !n.cancellation_reason && <button type="button" disabled={mode !== 'connected'||loading} onClick={()=>cancelSuccessor(n)}>Permanently cancel successor</button>}</div>)}
+                      {item.cancellation_reason && <span role="status">Permanently cancelled: {item.cancellation_reason} · {item.cancelled_by} · {item.cancelled_at}. No reactivation or resend.</span>}
+                      {item.state === 'pending' && !item.cancellation_reason && <button type="button" className="nav-console-btn" disabled={mode !== 'connected' || loading} onClick={()=>cancelPending(item)}>Permanently cancel pending intent</button>}
+                      <span>Original review: {item.reviewed_at}{item.revoked_at ? ` · revoked ${item.revoked_at}` : ''}; expires after 24 hours.</span>
+                      {rereviews.filter(r=>r.publication_id===item.id).map(r=><div key={r.id}><span>Re-review {r.reviewer_id} · {r.reviewed_at} · evidence {r.evidence_ref}{r.revoked_at?` · revoked ${r.revoked_at} by ${r.revoked_by}`:''}</span>
+                        {!r.revoked_at && item.state==='pending' && !item.cancellation_reason && <button type="button" disabled={loading || mode !== 'connected'} onClick={()=>revokeRereview(r)}>Revoke re-review</button>}</div>)}
+                      {item.state==='pending' && !item.cancellation_reason && <button type="button" disabled={loading || mode !== 'connected'} onClick={()=>rereview(item)}>Re-review expired or revoked text</button>}
+                      <span>Reviewed text:</span><pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{item.reviewed_text}</pre>
+                      <a href={item.source_url} target="_blank" rel="noreferrer">Open official source</a>
+                      {observations.filter(o=>o.publication_id===item.id).map(o=><span key={`${o.external_message_id}-${o.observer_id}`}>Human observation: message {o.external_message_id} · {o.observer_id} · {o.observed_at}</span>)}
+                      {resolutions.filter(r=>r.publication_id===item.id).map(r=><div key={r.id}>
+                        <span>Attested {r.finding} · {r.reason} · evidence {r.evidence_ref} · {r.proposer_id} · {r.proposed_at}{r.external_message_id ? ` · message ${r.external_message_id}` : ''}</span>
+                        {r.confirmer_id ? <span> independently confirmed by {r.confirmer_id} · {r.confirmed_at}</span> : r.finding !== 'uncertain' && <button type="button" disabled={mode !== 'connected' || loading} onClick={()=>confirmFinding(r)}>Independently confirm</button>}
+                      </div>)}
+                      {item.state === 'unknown' && !resolutions.some(r=>r.publication_id===item.id && r.confirmer_id) && <button type="button" disabled={mode !== 'connected' || loading} onClick={()=>proposeFinding(item)}>Propose signed finding</button>}
+                      {item.state === 'unknown' && <button type="button" className="nav-console-btn" disabled={mode !== 'connected' || loading} onClick={()=>observeMessage(item)}>Record observation</button>}
+                    </article>
+                  ))}
                 </div>
               )}
 
@@ -539,21 +807,16 @@ export function OperationsConsole() {
 
               {(tab === 'job_queue' || tab === 'scheduler') && (
                 <div>
-                  <div style={{ marginBottom: '12px' }}>
-                    <button type="button" className="nav-console-btn" onClick={() => triggerAction('/api/admin/scheduler/tick')}>
-                      Trigger Bounded Scheduler Tick
-                    </button>
-                  </div>
+                  <p>Manual tick and replay are unavailable until safe recovery and staging verification are implemented.</p>
                   <div className="table-wrap">
                     <table className="console-table">
-                      <thead><tr><th>Job ID</th><th>Type</th><th>Status</th><th>Attempts</th><th>Error Code</th><th>Updated</th><th>Replay</th></tr></thead>
+                      <thead><tr><th>Job ID</th><th>Type</th><th>Status</th><th>Attempts</th><th>Error Code</th><th>Updated</th></tr></thead>
                       <tbody>
                         {jobs.length === 0 ? (
-                          <tr><td colSpan={7}>No jobs recorded.</td></tr>
+                          <tr><td colSpan={6}>No jobs recorded.</td></tr>
                         ) : jobs.map(j => (
                           <tr key={j.id}>
                             <td><code>{j.id}</code></td><td>{j.job_type}</td><td>{j.status}</td><td>{j.attempts}/{j.max_attempts}</td><td>{j.error_code ?? '-'}</td><td>{j.updated_at}</td>
-                            <td><button type="button" onClick={() => triggerAction(`/api/admin/jobs/${j.id}/replay`)} title="Replay"><RefreshCw size={14} /></button></td>
                           </tr>
                         ))}
                       </tbody>

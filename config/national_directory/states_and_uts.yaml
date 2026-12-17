@@ -1,0 +1,664 @@
+# National Government Exam Source Directory — All 28 Indian States + 8 Union Territories
+# Fail-closed: every source starts enabled: false and authorization_status: unverified.
+# Official URLs discovered from official government directories (UPPSC Other_PSC.aspx,
+# UPSC State PSC directory, and official state/UT .gov.in / .nic.in portals).
+# Never treat public accessibility as collection permission; owner rights approval is mandatory.
+version: 1
+directory_policy: fail_closed
+coverage:
+  states: 28
+  union_territories: 8
+  total_jurisdictions: 36
+
+jurisdictions:
+  # --- 28 INDIAN STATES ---
+  - code: IN-AP
+    name: Andhra Pradesh
+    type: state
+    sources:
+      - id: ap_psc
+        organization: Andhra Pradesh Public Service Commission (APPSC)
+        category: state_psc
+        official_domain: psc.ap.gov.in
+        official_url: https://psc.ap.gov.in/
+        monitoring_method: html_notice_board
+        polling_interval_minutes: 60
+        enabled: false
+        authorization_status: unverified
+        verification_evidence:
+          - https://uppsc.up.nic.in/OuterPages/Other_PSC.aspx
+        review_expiry: null
+
+  - code: IN-AR
+    name: Arunachal Pradesh
+    type: state
+    sources:
+      - id: ar_psc
+        organization: Arunachal Pradesh Public Service Commission (APPSC)
+        category: state_psc
+        official_domain: appsc.gov.in
+        official_url: https://appsc.gov.in/
+        monitoring_method: html_notice_board
+        polling_interval_minutes: 120
+        enabled: false
+        authorization_status: unverified
+        verification_evidence:
+          - https://uppsc.up.nic.in/OuterPages/Other_PSC.aspx
+        review_expiry: null
+
+  - code: IN-AS
+    name: Assam
+    type: state
+    sources:
+      - id: as_psc
+        organization: Assam Public Service Commission (APSC)
+        category: state_psc
+        official_domain: apsc.nic.in
+        official_url: https://apsc.nic.in/
+        monitoring_method: html_notice_board
+        polling_interval_minutes: 60
+        enabled: false
+        authorization_status: unverified
+        verification_evidence:
+          - https://uppsc.up.nic.in/OuterPages/Other_PSC.aspx
+        review_expiry: null
+
+  - code: IN-BR
+    name: Bihar
+    type: state
+    sources:
+      - id: br_bpsc
+        organization: Bihar Public Service Commission (BPSC)
+        category: state_psc
+        official_domain: bpsc.bih.nic.in
+        official_url: https://www.bpsc.bih.nic.in/
+        monitoring_method: html_notice_board
+        polling_interval_minutes: 30
+        enabled: false
+        authorization_status: unverified
+        verification_evidence:
+          - https://uppsc.up.nic.in/OuterPages/Other_PSC.aspx
+          - config/source_intelligence/bihar.yaml
+        review_expiry: null
+
+  - code: IN-CG
+    name: Chhattisgarh
+    type: state
+    sources:
+      - id: cg_psc
+        organization: Chhattisgarh Public Service Commission (CGPSC)
+        category: state_psc
+        official_domain: psc.cg.gov.in
+        official_url: https://psc.cg.gov.in/
+        monitoring_method: html_notice_board
+        polling_interval_minutes: 60
+        enabled: false
+        authorization_status: unverified
+        verification_evidence:
+          - https://uppsc.up.nic.in/OuterPages/Other_PSC.aspx
+        review_expiry: null
+
+  - code: IN-GA
+    name: Goa
+    type: state
+    sources:
+      - id: ga_psc
+        organization: Goa Public Service Commission (GPSC)
+        category: state_psc
+        official_domain: gpsc.goa.gov.in
+        official_url: https://gpsc.goa.gov.in/
+        monitoring_method: html_notice_board
+        polling_interval_minutes: 120
+        enabled: false
+        authorization_status: unverified
+        verification_evidence:
+          - https://uppsc.up.nic.in/OuterPages/Other_PSC.aspx
+        review_expiry: null
+
+  - code: IN-GJ
+    name: Gujarat
+    type: state
+    sources:
+      - id: gj_psc
+        organization: Gujarat Public Service Commission (GPSC)
+        category: state_psc
+        official_domain: gpsc.gujarat.gov.in
+        official_url: https://gpsc.gujarat.gov.in/
+        monitoring_method: html_notice_board
+        polling_interval_minutes: 60
+        enabled: false
+        authorization_status: unverified
+        verification_evidence:
+          - https://uppsc.up.nic.in/OuterPages/Other_PSC.aspx
+        review_expiry: null
+
+  - code: IN-HR
+    name: Haryana
+    type: state
+    sources:
+      - id: hr_psc
+        organization: Haryana Public Service Commission (HPSC)
+        category: state_psc
+        official_domain: hpsc.gov.in
+        official_url: https://hpsc.gov.in/
+        monitoring_method: html_notice_board
+        polling_interval_minutes: 60
+        enabled: false
+        authorization_status: unverified
+        verification_evidence:
+          - https://uppsc.up.nic.in/OuterPages/Other_PSC.aspx
+        review_expiry: null
+
+  - code: IN-HP
+    name: Himachal Pradesh
+    type: state
+    sources:
+      - id: hp_psc
+        organization: Himachal Pradesh Public Service Commission (HPPSC)
+        category: state_psc
+        official_domain: hppsc.hp.gov.in
+        official_url: https://hppsc.hp.gov.in/
+        monitoring_method: html_notice_board
+        polling_interval_minutes: 60
+        enabled: false
+        authorization_status: unverified
+        verification_evidence:
+          - https://uppsc.up.nic.in/OuterPages/Other_PSC.aspx
+        review_expiry: null
+
+  - code: IN-JH
+    name: Jharkhand
+    type: state
+    sources:
+      - id: jh_psc
+        organization: Jharkhand Public Service Commission (JPSC)
+        category: state_psc
+        official_domain: jpsc.gov.in
+        official_url: https://www.jpsc.gov.in/
+        monitoring_method: html_notice_board
+        polling_interval_minutes: 60
+        enabled: false
+        authorization_status: unverified
+        verification_evidence:
+          - https://uppsc.up.nic.in/OuterPages/Other_PSC.aspx
+        review_expiry: null
+
+  - code: IN-KA
+    name: Karnataka
+    type: state
+    sources:
+      - id: ka_psc
+        organization: Karnataka Public Service Commission (KPSC)
+        category: state_psc
+        official_domain: kpsc.kar.nic.in
+        official_url: https://kpsc.kar.nic.in/
+        monitoring_method: html_notice_board
+        polling_interval_minutes: 60
+        enabled: false
+        authorization_status: unverified
+        verification_evidence:
+          - https://uppsc.up.nic.in/OuterPages/Other_PSC.aspx
+        review_expiry: null
+
+  - code: IN-KL
+    name: Kerala
+    type: state
+    sources:
+      - id: kl_psc
+        organization: Kerala Public Service Commission (Kerala PSC)
+        category: state_psc
+        official_domain: keralapsc.gov.in
+        official_url: https://www.keralapsc.gov.in/
+        monitoring_method: html_notice_board
+        polling_interval_minutes: 60
+        enabled: false
+        authorization_status: unverified
+        verification_evidence:
+          - https://uppsc.up.nic.in/OuterPages/Other_PSC.aspx
+        review_expiry: null
+
+  - code: IN-MP
+    name: Madhya Pradesh
+    type: state
+    sources:
+      - id: mp_psc
+        organization: Madhya Pradesh Public Service Commission (MPPSC)
+        category: state_psc
+        official_domain: mppsc.mp.gov.in
+        official_url: https://mppsc.mp.gov.in/
+        monitoring_method: html_notice_board
+        polling_interval_minutes: 60
+        enabled: false
+        authorization_status: unverified
+        verification_evidence:
+          - https://uppsc.up.nic.in/OuterPages/Other_PSC.aspx
+        review_expiry: null
+
+  - code: IN-MH
+    name: Maharashtra
+    type: state
+    sources:
+      - id: mh_psc
+        organization: Maharashtra Public Service Commission (MPSC)
+        category: state_psc
+        official_domain: mpsc.gov.in
+        official_url: https://mpsc.gov.in/home
+        monitoring_method: html_notice_board
+        polling_interval_minutes: 60
+        enabled: false
+        authorization_status: unverified
+        verification_evidence:
+          - https://uppsc.up.nic.in/OuterPages/Other_PSC.aspx
+        review_expiry: null
+
+  - code: IN-MN
+    name: Manipur
+    type: state
+    sources:
+      - id: mn_psc
+        organization: Manipur Public Service Commission (MPSC)
+        category: state_psc
+        official_domain: mpscmanipur.gov.in
+        official_url: https://mpscmanipur.gov.in/
+        monitoring_method: html_notice_board
+        polling_interval_minutes: 120
+        enabled: false
+        authorization_status: unverified
+        verification_evidence:
+          - https://uppsc.up.nic.in/OuterPages/Other_PSC.aspx
+        review_expiry: null
+
+  - code: IN-ML
+    name: Meghalaya
+    type: state
+    sources:
+      - id: ml_psc
+        organization: Meghalaya Public Service Commission (MPSC)
+        category: state_psc
+        official_domain: mpsc.meghalaya.gov.in
+        official_url: https://mpsc.meghalaya.gov.in/
+        monitoring_method: html_notice_board
+        polling_interval_minutes: 120
+        enabled: false
+        authorization_status: unverified
+        verification_evidence:
+          - https://uppsc.up.nic.in/OuterPages/Other_PSC.aspx
+        review_expiry: null
+
+  - code: IN-MZ
+    name: Mizoram
+    type: state
+    sources:
+      - id: mz_psc
+        organization: Mizoram Public Service Commission (MPSC)
+        category: state_psc
+        official_domain: mpsc.mizoram.gov.in
+        official_url: https://mpsc.mizoram.gov.in/
+        monitoring_method: html_notice_board
+        polling_interval_minutes: 120
+        enabled: false
+        authorization_status: unverified
+        verification_evidence:
+          - https://uppsc.up.nic.in/OuterPages/Other_PSC.aspx
+        review_expiry: null
+
+  - code: IN-NL
+    name: Nagaland
+    type: state
+    sources:
+      - id: nl_psc
+        organization: Nagaland Public Service Commission (NPSC)
+        category: state_psc
+        official_domain: npsc.nagaland.gov.in
+        official_url: https://npsc.nagaland.gov.in/
+        monitoring_method: html_notice_board
+        polling_interval_minutes: 120
+        enabled: false
+        authorization_status: unverified
+        verification_evidence:
+          - https://uppsc.up.nic.in/OuterPages/Other_PSC.aspx
+        review_expiry: null
+
+  - code: IN-OD
+    name: Odisha
+    type: state
+    sources:
+      - id: od_psc
+        organization: Odisha Public Service Commission (OPSC)
+        category: state_psc
+        official_domain: opsc.gov.in
+        official_url: https://www.opsc.gov.in/
+        monitoring_method: html_notice_board
+        polling_interval_minutes: 60
+        enabled: false
+        authorization_status: unverified
+        verification_evidence:
+          - https://uppsc.up.nic.in/OuterPages/Other_PSC.aspx
+        review_expiry: null
+
+  - code: IN-PB
+    name: Punjab
+    type: state
+    sources:
+      - id: pb_psc
+        organization: Punjab Public Service Commission (PPSC)
+        category: state_psc
+        official_domain: ppsc.gov.in
+        official_url: https://www.ppsc.gov.in/
+        monitoring_method: html_notice_board
+        polling_interval_minutes: 60
+        enabled: false
+        authorization_status: unverified
+        verification_evidence:
+          - https://uppsc.up.nic.in/OuterPages/Other_PSC.aspx
+        review_expiry: null
+
+  - code: IN-RJ
+    name: Rajasthan
+    type: state
+    sources:
+      - id: rj_psc
+        organization: Rajasthan Public Service Commission (RPSC)
+        category: state_psc
+        official_domain: rpsc.rajasthan.gov.in
+        official_url: https://rpsc.rajasthan.gov.in/
+        monitoring_method: html_notice_board
+        polling_interval_minutes: 60
+        enabled: false
+        authorization_status: unverified
+        verification_evidence:
+          - https://uppsc.up.nic.in/OuterPages/Other_PSC.aspx
+        review_expiry: null
+
+  - code: IN-SK
+    name: Sikkim
+    type: state
+    sources:
+      - id: sk_psc
+        organization: Sikkim Public Service Commission (SPSC)
+        category: state_psc
+        official_domain: spsc.sikkim.gov.in
+        official_url: https://spsc.sikkim.gov.in/
+        monitoring_method: html_notice_board
+        polling_interval_minutes: 120
+        enabled: false
+        authorization_status: unverified
+        verification_evidence:
+          - https://uppsc.up.nic.in/OuterPages/Other_PSC.aspx
+        review_expiry: null
+
+  - code: IN-TN
+    name: Tamil Nadu
+    type: state
+    sources:
+      - id: tn_psc
+        organization: Tamil Nadu Public Service Commission (TNPSC)
+        category: state_psc
+        official_domain: tnpsc.gov.in
+        official_url: https://www.tnpsc.gov.in/
+        monitoring_method: html_notice_board
+        polling_interval_minutes: 60
+        enabled: false
+        authorization_status: unverified
+        verification_evidence:
+          - https://uppsc.up.nic.in/OuterPages/Other_PSC.aspx
+        review_expiry: null
+
+  - code: IN-TS
+    name: Telangana
+    type: state
+    sources:
+      - id: ts_psc
+        organization: Telangana Public Service Commission (TGPSC)
+        category: state_psc
+        official_domain: tgpsc.gov.in
+        official_url: https://www.tgpsc.gov.in/
+        monitoring_method: html_notice_board
+        polling_interval_minutes: 60
+        enabled: false
+        authorization_status: unverified
+        verification_evidence:
+          - https://uppsc.up.nic.in/OuterPages/Other_PSC.aspx
+        review_expiry: null
+
+  - code: IN-TR
+    name: Tripura
+    type: state
+    sources:
+      - id: tr_psc
+        organization: Tripura Public Service Commission (TPSC)
+        category: state_psc
+        official_domain: tpsc.tripura.gov.in
+        official_url: https://tpsc.tripura.gov.in/
+        monitoring_method: html_notice_board
+        polling_interval_minutes: 120
+        enabled: false
+        authorization_status: unverified
+        verification_evidence:
+          - https://uppsc.up.nic.in/OuterPages/Other_PSC.aspx
+        review_expiry: null
+
+  - code: IN-UP
+    name: Uttar Pradesh
+    type: state
+    priority: true
+    sources:
+      - id: up_psc
+        organization: Uttar Pradesh Public Service Commission (UPPSC)
+        category: state_psc
+        official_domain: uppsc.up.nic.in
+        official_url: https://uppsc.up.nic.in/
+        monitoring_method: html_notice_board
+        polling_interval_minutes: 15
+        enabled: false
+        authorization_status: unverified
+        verification_evidence:
+          - config/source_intelligence/uttar_pradesh.yaml
+        review_expiry: null
+      - id: up_sssc
+        organization: Uttar Pradesh Subordinate Services Selection Commission (UPSSSC)
+        category: subordinate_selection_board
+        official_domain: upsssc.gov.in
+        official_url: https://upsssc.gov.in/
+        monitoring_method: html_notice_board
+        polling_interval_minutes: 15
+        enabled: false
+        authorization_status: unverified
+        verification_evidence:
+          - config/source_intelligence/uttar_pradesh.yaml
+        review_expiry: null
+      - id: up_prpb
+        organization: Uttar Pradesh Police Recruitment and Promotion Board (UPPRPB)
+        category: state_police_board
+        official_domain: uppbpb.gov.in
+        official_url: https://uppbpb.gov.in/
+        monitoring_method: html_notice_board
+        polling_interval_minutes: 15
+        enabled: false
+        authorization_status: unverified
+        verification_evidence:
+          - config/source_intelligence/uttar_pradesh.yaml
+        review_expiry: null
+      - id: up_deled
+        organization: UP Examination Regulatory Authority (UPTET / UP D.El.Ed.)
+        category: state_teacher_board
+        official_domain: updeled.gov.in
+        official_url: https://updeled.gov.in/
+        monitoring_method: html_notice_board
+        polling_interval_minutes: 60
+        enabled: false
+        authorization_status: unverified
+        verification_evidence:
+          - https://updeled.gov.in/
+        review_expiry: null
+
+  - code: IN-UK
+    name: Uttarakhand
+    type: state
+    sources:
+      - id: uk_psc
+        organization: Uttarakhand Public Service Commission (UKPSC)
+        category: state_psc
+        official_domain: psc.uk.gov.in
+        official_url: https://psc.uk.gov.in/
+        monitoring_method: html_notice_board
+        polling_interval_minutes: 60
+        enabled: false
+        authorization_status: unverified
+        verification_evidence:
+          - https://uppsc.up.nic.in/OuterPages/Other_PSC.aspx
+        review_expiry: null
+
+  - code: IN-WB
+    name: West Bengal
+    type: state
+    sources:
+      - id: wb_psc
+        organization: Public Service Commission West Bengal (WBPSC)
+        category: state_psc
+        official_domain: pscwbapplication.in
+        official_url: https://pscwbapplication.in/
+        monitoring_method: html_notice_board
+        polling_interval_minutes: 60
+        enabled: false
+        authorization_status: unverified
+        verification_evidence:
+          - https://uppsc.up.nic.in/OuterPages/Other_PSC.aspx
+        review_expiry: null
+
+  # --- 8 UNION TERRITORIES ---
+  - code: IN-AN
+    name: Andaman and Nicobar Islands
+    type: union_territory
+    sources:
+      - id: an_erecruitment
+        organization: Andaman and Nicobar Administration e-Recruitment Portal
+        category: ut_recruitment_portal
+        official_domain: erecruitment.andamannicobar.gov.in
+        official_url: https://erecruitment.andamannicobar.gov.in/
+        monitoring_method: html_notice_board
+        polling_interval_minutes: 120
+        enabled: false
+        authorization_status: unverified
+        verification_evidence:
+          - https://erecruitment.andamannicobar.gov.in/
+        review_expiry: null
+
+  - code: IN-CH
+    name: Chandigarh
+    type: union_territory
+    sources:
+      - id: ch_education_recruitment
+        organization: Chandigarh Administration Education & Employment Recruitment
+        category: ut_recruitment_portal
+        official_domain: chdeducation.gov.in
+        official_url: https://chdeducation.gov.in/page/viewpage/43
+        monitoring_method: html_notice_board
+        polling_interval_minutes: 120
+        enabled: false
+        authorization_status: unverified
+        verification_evidence:
+          - https://chdeducation.gov.in/page/viewpage/43
+        review_expiry: null
+
+  - code: IN-DN
+    name: Dadra and Nagar Haveli and Daman and Diu
+    type: union_territory
+    sources:
+      - id: ddd_recruitment
+        organization: UT Administration of Dadra & Nagar Haveli and Daman & Diu Recruitments
+        category: ut_recruitment_portal
+        official_domain: ddd.gov.in
+        official_url: https://ddd.gov.in/notice-category/recruitments/
+        monitoring_method: html_notice_board
+        polling_interval_minutes: 120
+        enabled: false
+        authorization_status: unverified
+        verification_evidence:
+          - https://ddd.gov.in/notice-category/recruitments/
+        review_expiry: null
+
+  - code: IN-DL
+    name: Delhi (NCT)
+    type: union_territory
+    sources:
+      - id: dl_dsssb
+        organization: Delhi Subordinate Services Selection Board (DSSSB)
+        category: ut_selection_board
+        official_domain: dsssb.delhi.gov.in
+        official_url: https://dsssb.delhi.gov.in/recruitment
+        monitoring_method: html_notice_board
+        polling_interval_minutes: 30
+        enabled: false
+        authorization_status: unverified
+        verification_evidence:
+          - https://dsssb.delhi.gov.in/
+        review_expiry: null
+
+  - code: IN-JK
+    name: Jammu and Kashmir
+    type: union_territory
+    sources:
+      - id: jk_psc
+        organization: Jammu and Kashmir Public Service Commission (JKPSC)
+        category: ut_psc
+        official_domain: jkpsc.nic.in
+        official_url: https://jkpsc.nic.in/
+        monitoring_method: html_notice_board
+        polling_interval_minutes: 60
+        enabled: false
+        authorization_status: unverified
+        verification_evidence:
+          - https://uppsc.up.nic.in/OuterPages/Other_PSC.aspx
+        review_expiry: null
+
+  - code: IN-LA
+    name: Ladakh
+    type: union_territory
+    sources:
+      - id: la_recruitment
+        organization: UT Administration of Ladakh Recruitment Corner
+        category: ut_recruitment_portal
+        official_domain: ladakh.gov.in
+        official_url: https://ladakh.gov.in/recruitment-corner/
+        monitoring_method: html_notice_board
+        polling_interval_minutes: 120
+        enabled: false
+        authorization_status: unverified
+        verification_evidence:
+          - https://ladakh.gov.in/recruitment-corner/
+        review_expiry: null
+
+  - code: IN-LD
+    name: Lakshadweep
+    type: union_territory
+    sources:
+      - id: ld_recruitment
+        organization: UT Administration of Lakshadweep Recruitments
+        category: ut_recruitment_portal
+        official_domain: lakshadweep.gov.in
+        official_url: https://lakshadweep.gov.in/notice_category/recruitment/
+        monitoring_method: html_notice_board
+        polling_interval_minutes: 120
+        enabled: false
+        authorization_status: unverified
+        verification_evidence:
+          - https://lakshadweep.gov.in/notice_category/recruitment/
+        review_expiry: null
+
+  - code: IN-PY
+    name: Puducherry
+    type: union_territory
+    sources:
+      - id: py_recruitment
+        organization: Government of Puducherry Recruitment Portal
+        category: ut_recruitment_portal
+        official_domain: py.gov.in
+        official_url: https://py.gov.in/recruitment
+        monitoring_method: html_notice_board
+        polling_interval_minutes: 120
+        enabled: false
+        authorization_status: unverified
+        verification_evidence:
+          - https://py.gov.in/recruitment
+        review_expiry: null

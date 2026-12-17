@@ -1,0 +1,205 @@
+name: Deploy Production (Protected Main Environment)
+
+on:
+  workflow_dispatch:
+    inputs:
+      apply_migrations:
+        description: Apply D1 migrations 0001-0019 to production D1 database (after pre-migration backup)
+        type: boolean
+        required: true
+        default: true
+      sync_worker_secrets:
+        description: Sync production Worker secrets via wrangler secret put (stdin only)
+        type: boolean
+        required: true
+        default: true
+      deploy_worker:
+        description: Build dashboard and deploy production Cloudflare Worker (with 10-min cron)
+        type: boolean
+        required: true
+        default: true
+      verify_telegram:
+        description: Verify production bot identity and @examupdatehub1 admin post permission (read-only)
+        type: boolean
+        required: true
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy-production:
+    name: Protected Production Provision & Deploy
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - name: Enforce main branch only
+        run: |
+          if [ "${GITHUB_REF_NAME}" != "main" ]; then
+            echo "BLOCKED: Production deployment is permitted from main branch only (got ${GITHUB_REF_NAME})." >&2
+            exit 1
+          fi
+
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Validate required production secrets and variables (names only)
+        env:
+          ADMIN_API_TOKEN: ${{ secrets.ADMIN_API_TOKEN }}
+          TELEGRAM_EXAM_ALERT_BOT_TOKEN: ${{ secrets.TELEGRAM_EXAM_ALERT_BOT_TOKEN }}
+          TELEGRAM_EXAM_CHAT_ID: ${{ vars.TELEGRAM_EXAM_CHAT_ID }}
+          TELEGRAM_MONITOR_CHAT_ID: ${{ vars.TELEGRAM_MONITOR_CHAT_ID }}
+        run: |
+          node -e '
+          const required = [
+            "CLOUDFLARE_API_TOKEN",
+            "CLOUDFLARE_ACCOUNT_ID",
+            "ADMIN_API_TOKEN",
+            "TELEGRAM_EXAM_ALERT_BOT_TOKEN",
+            "TELEGRAM_EXAM_CHAT_ID",
+            "TELEGRAM_MONITOR_CHAT_ID",
+          ];
+          const missing = required.filter(k => !(process.env[k] || "").trim());
+          if (missing.length) {
+            console.error("Missing required production credentials:", missing.join(", "));
+            process.exit(1);
+          }
+          console.log("All required production secret/variable names present.");
+          '
+
+      - name: Verify Cloudflare authentication and resolve/create production D1 database
+        id: d1
+        run: |
+          set -euo pipefail
+          npx wrangler whoami
+          DB_NAME="exam-update-hub-prod-db"
+          D1_ID="$(npx wrangler d1 list --json | node -e '
+            const fs = require("fs");
+            const list = JSON.parse(fs.readFileSync(0, "utf8"));
+            const matches = list.filter(x => x.name === "exam-update-hub-prod-db");
+            if (matches.length === 1) process.stdout.write(matches[0].uuid);
+          ')"
+          if [ -z "${D1_ID}" ]; then
+            echo "Creating production D1 database ${DB_NAME}..."
+            npx wrangler d1 create "${DB_NAME}"
+            D1_ID="$(npx wrangler d1 list --json | node -e '
+              const fs = require("fs");
+              const list = JSON.parse(fs.readFileSync(0, "utf8"));
+              const matches = list.filter(x => x.name === "exam-update-hub-prod-db");
+              if (matches.length !== 1) process.exit(1);
+              process.stdout.write(matches[0].uuid);
+            ')"
+          fi
+          echo "d1_id=${D1_ID}" >> "${GITHUB_OUTPUT}"
+          echo "Resolved production D1 database ${DB_NAME} (${D1_ID})."
+
+      - name: Generate ephemeral production wrangler.jsonc (with 10-min cron)
+        env:
+          PROD_D1_ID: ${{ steps.d1.outputs.d1_id }}
+          TELEGRAM_EXAM_CHAT_ID: ${{ vars.TELEGRAM_EXAM_CHAT_ID }}
+          TELEGRAM_MONITOR_CHAT_ID: ${{ vars.TELEGRAM_MONITOR_CHAT_ID }}
+          ENABLE_AUTOMATED_COLLECTION: ${{ vars.ENABLE_AUTOMATED_COLLECTION }}
+          PUBLISH_PUBLIC_CHANNEL: ${{ vars.PUBLISH_PUBLIC_CHANNEL }}
+        run: |
+          node -e '
+          const fs = require("fs");
+          const cfg = {
+            name: "exam-update-hub-prod-worker",
+            main: "src/index.ts",
+            compatibility_date: "2026-12-01",
+            assets: {
+              directory: "../web/dist",
+              binding: "ASSETS",
+              not_found_handling: "single-page-application"
+            },
+            triggers: {
+              crons: ["*/10 * * * *"]
+            },
+            d1_databases: [
+              {
+                binding: "DB",
+                database_name: "exam-update-hub-prod-db",
+                database_id: process.env.PROD_D1_ID,
+                migrations_dir: "migrations"
+              }
+            ],
+            vars: {
+              APP_ENV: "production",
+              TELEGRAM_EXAM_CHAT_ID: process.env.TELEGRAM_EXAM_CHAT_ID,
+              TELEGRAM_MONITOR_CHAT_ID: process.env.TELEGRAM_MONITOR_CHAT_ID,
+              ENABLE_AUTOMATED_COLLECTION: process.env.ENABLE_AUTOMATED_COLLECTION || "false",
+              PUBLISH_PUBLIC_CHANNEL: process.env.PUBLISH_PUBLIC_CHANNEL || "false"
+            }
+          };
+          fs.writeFileSync("apps/cloudflare/wrangler.prod.generated.jsonc", JSON.stringify(cfg, null, 2));
+          '
+
+      - name: Export pre-migration production D1 backup (SHA-256)
+        if: inputs.apply_migrations
+        run: |
+          set -euo pipefail
+          npx wrangler d1 export exam-update-hub-prod-db --remote --config apps/cloudflare/wrangler.prod.generated.jsonc --output /tmp/prod_d1_pre_migration.sql || true
+          if [ -f /tmp/prod_d1_pre_migration.sql ]; then
+            sha256sum /tmp/prod_d1_pre_migration.sql
+          fi
+
+      - name: Apply D1 migrations 0001-0019 to production D1
+        if: inputs.apply_migrations
+        run: |
+          npx wrangler d1 migrations apply exam-update-hub-prod-db --remote --config apps/cloudflare/wrangler.prod.generated.jsonc
+
+      - name: Build dashboard frontend
+        if: inputs.deploy_worker
+        run: npm run build:web
+
+      - name: Deploy production Cloudflare Worker & Dashboard
+        if: inputs.deploy_worker
+        run: |
+          npx wrangler deploy --config apps/cloudflare/wrangler.prod.generated.jsonc
+
+      - name: Sync production Worker secrets via stdin (never logged)
+        if: inputs.sync_worker_secrets
+        env:
+          ADMIN_API_TOKEN: ${{ secrets.ADMIN_API_TOKEN }}
+          TELEGRAM_EXAM_ALERT_BOT_TOKEN: ${{ secrets.TELEGRAM_EXAM_ALERT_BOT_TOKEN }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+        run: |
+          set -euo pipefail
+          printf '%s' "${ADMIN_API_TOKEN}" | npx wrangler secret put ADMIN_API_TOKEN --config apps/cloudflare/wrangler.prod.generated.jsonc
+          printf '%s' "${TELEGRAM_EXAM_ALERT_BOT_TOKEN}" | npx wrangler secret put TELEGRAM_EXAM_ALERT_BOT_TOKEN --config apps/cloudflare/wrangler.prod.generated.jsonc
+          if [ -n "${GEMINI_API_KEY}" ]; then
+            printf '%s' "${GEMINI_API_KEY}" | npx wrangler secret put GEMINI_API_KEY --config apps/cloudflare/wrangler.prod.generated.jsonc
+          fi
+          if [ -n "${GROQ_API_KEY}" ]; then
+            printf '%s' "${GROQ_API_KEY}" | npx wrangler secret put GROQ_API_KEY --config apps/cloudflare/wrangler.prod.generated.jsonc
+          fi
+
+      - name: Verify production Telegram bot and @examupdatehub1 permissions (read-only)
+        if: inputs.verify_telegram
+        env:
+          TELEGRAM_EXAM_ALERT_BOT_TOKEN: ${{ secrets.TELEGRAM_EXAM_ALERT_BOT_TOKEN }}
+          TELEGRAM_EXAM_CHAT_ID: ${{ vars.TELEGRAM_EXAM_CHAT_ID }}
+          TELEGRAM_MONITOR_CHAT_ID: ${{ vars.TELEGRAM_MONITOR_CHAT_ID }}
+        run: |
+          node scripts/staging/telegram_preflight.mjs
+
+      - name: Cleanup ephemeral generated config
+        if: always()
+        run: rm -f apps/cloudflare/wrangler.prod.generated.jsonc /tmp/prod_d1_pre_migration.sql

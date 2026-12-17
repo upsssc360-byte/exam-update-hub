@@ -2,7 +2,7 @@
 
 ## Scope and boundaries
 
-Phase 0 implements only a static project page, an isolated health endpoint and validation. Phase 1 adds offline environment examples, validation and plans. The owner subsequently deployed a health-only production Worker manually; no other integrations are verified. All integrations below are proposed. See [infrastructure plan](INFRASTRUCTURE_PLAN.md).
+The repository now contains local implementations beyond Phase 0, including a guarded source Queue pipeline, reviewer approval and publication journal. They are not evidence of a deployed or fully integrated service. The owner previously deployed a health-only production Worker; the current deployed revision and cron state are not established by this document. The following infrastructure describes the intended design, not verified live integrations. See [production safety hold](PRODUCTION_SAFETY_HOLD.md), [release checklist](RELEASE_CHECKLIST.md) and [infrastructure plan](INFRASTRUCTURE_PLAN.md).
 
 ## Proposed hybrid
 

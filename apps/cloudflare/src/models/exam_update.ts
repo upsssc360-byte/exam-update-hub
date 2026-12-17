@@ -1,7 +1,8 @@
 /**
- * Common normalized Exam Update Data Model for Phase 2B.
- * Enforces strict separation between official publication date, detection date,
- * and last modified date. Never substitutes detection time for publication time.
+ * Common normalized Exam Update Data Model for EXAM UPDATE HUB.
+ * Covers all 24 government-exam notification categories, priority levels,
+ * court/legal update distinctions (pending case vs court order), and strict
+ * separation between official publication date, detection date, and last modified date.
  */
 
 export type ExamUpdateCategory =
@@ -16,10 +17,12 @@ export type ExamUpdateCategory =
   | 'application_correction_window'
   | 'correction_window'
   | 'eligibility_change'
+  | 'syllabus_change'
   | 'corrigendum'
   | 'exam_date'
   | 'exam_schedule'
   | 'exam_postponement'
+  | 'exam_cancellation'
   | 'exam_city_slip'
   | 'admit_card'
   | 'answer_key'
@@ -31,7 +34,26 @@ export type ExamUpdateCategory =
   | 'interview'
   | 'selection_list'
   | 'final_selection'
-  | 'official_clarification';
+  | 'court_case'
+  | 'court_order'
+  | 'official_clarification'
+  | 'other_important_update';
+
+export type UpdatePriority = 'critical' | 'high' | 'normal' | 'informational';
+
+export type CourtCaseStage = 'pending_case' | 'court_order' | 'judgment';
+
+export interface CourtLegalUpdateMetadata {
+  readonly courtName: string;
+  readonly caseNumber: string | null;
+  readonly caseStage: CourtCaseStage;
+  readonly orderDate: string | null;
+  readonly relevantExam: string;
+  readonly officialSourceUrl: string;
+  readonly documentUrl: string | null;
+  readonly factualSummary: string;
+  readonly verificationStatus: ExamUpdateLifecycleState;
+}
 
 export type ExamUpdateLifecycleState =
   | 'DISCOVERED'
@@ -91,10 +113,12 @@ export const CRITICAL_UPDATE_CATEGORIES: ReadonlySet<ExamUpdateCategory> = new S
   'application_deadline',
   'deadline_extended',
   'eligibility_change',
+  'syllabus_change',
   'corrigendum',
   'exam_date',
   'exam_schedule',
   'exam_postponement',
+  'exam_cancellation',
   'admit_card',
   'answer_key',
   'result',
@@ -103,7 +127,61 @@ export const CRITICAL_UPDATE_CATEGORIES: ReadonlySet<ExamUpdateCategory> = new S
   'interview',
   'selection_list',
   'final_selection',
+  'court_order',
 ]);
+
+export function classifyUpdatePriority(category: ExamUpdateCategory): UpdatePriority {
+  switch (category) {
+    case 'exam_postponement':
+    case 'exam_cancellation':
+    case 'court_order':
+    case 'admit_card':
+    case 'result':
+    case 'application_deadline':
+      return 'critical';
+    case 'new_vacancy':
+    case 'new_recruitment':
+    case 'recruitment_announcement':
+    case 'advertisement':
+    case 'exam_date':
+    case 'exam_schedule':
+    case 'answer_key':
+    case 'objection_window':
+    case 'corrigendum':
+    case 'eligibility_change':
+    case 'syllabus_change':
+    case 'merit_list':
+    case 'selection_list':
+    case 'final_selection':
+    case 'document_verification':
+    case 'interview':
+      return 'high';
+    case 'application_opening':
+    case 'application_started':
+    case 'deadline_extended':
+    case 'application_correction_window':
+    case 'correction_window':
+    case 'exam_city_slip':
+    case 'cut_off':
+    case 'court_case':
+      return 'normal';
+    default:
+      return 'informational';
+  }
+}
+
+export function validateCourtLegalUpdate(meta: CourtLegalUpdateMetadata): CourtLegalUpdateMetadata {
+  if (!meta.courtName.trim() || !meta.relevantExam.trim() || !meta.factualSummary.trim()) {
+    throw new ExamUpdateModelError('Court update requires courtName, relevantExam, and factualSummary');
+  }
+  if (!meta.officialSourceUrl.startsWith('https://')) {
+    throw new ExamUpdateModelError('Court update requires an official https:// source URL');
+  }
+  if (meta.caseStage !== 'pending_case' && meta.orderDate !== null && !/^\d{4}-\d{2}-\d{2}/.test(meta.orderDate)) {
+    throw new ExamUpdateModelError('Court orderDate must be YYYY-MM-DD or null when unavailable');
+  }
+  return meta;
+}
 
 const ISO_UTC_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{3})?Z$/;
 

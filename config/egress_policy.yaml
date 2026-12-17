@@ -1,0 +1,10 @@
+# Explicit outbound destination policy for the Phase 19 egress gateway.
+# Fail-closed: an empty allow list denies every destination. Entries are
+# added ONLY after the matching source-authorization register entry is
+# approved with rights evidence (config/source_authorization_register.yaml).
+# Public accessibility never justifies an entry.
+version: 1
+policy: fail_closed
+# Exact hosts or dot-suffix domains (sub.example.org matches example.org).
+# Siblings do not match (evil-example.org / example.org.evil.com never match).
+allow_domains: []

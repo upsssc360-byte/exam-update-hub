@@ -1,3 +1,6 @@
+import { vi } from 'vitest';
+// Fixture behavior only; production's non-configurable hold is independently tested.
+vi.mock('../../apps/cloudflare/src/collection/source_hold',()=>({requireSourceCollectionReady:()=>{}}));
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';

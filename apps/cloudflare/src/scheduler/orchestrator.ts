@@ -4,12 +4,15 @@
  * Telegram delivery, and reconciliation directly onto the Phase 2A outbox/D1 tables.
  */
 
+import { requireSourceCollectionReady } from '../collection/source_hold';
+import { scheduleReviewedSourcePolls } from './reviewed_source_scheduler';
 import { verifyNoticeWithOptionalAi, type AiCompletionTransport } from '../ai/verifier';
 import { extractPdfContent } from '../extraction/pdf_extractor';
 import { buildDeduplicationKey, computeContentHash, type ExamUpdateRecord } from '../models/exam_update';
 import type { AtomicDatabase } from '../outbox/create';
 import { dispatchOne, recoverOneExpired, type QueueProducer } from '../outbox/dispatcher';
 import { inspectReconciliation } from '../outbox/reconcile';
+import { inspectBlockingSourcePollFailures, inspectSourcePollHealth } from './source_poll_health';
 import { enqueueSourceIntelligenceJob, writeSanitizedAuditLog } from '../outbox/source_jobs';
 import { parseHtmlSectionFixture } from '../sources/adapters';
 import type { SourceProfile, SourceSectionKey } from '../sources/registry';
@@ -35,6 +38,7 @@ export async function runBoundedSchedulerCycle(params: {
   now: Date;
   maxJobsPerTick?: number;
 }): Promise<SchedulerCycleResult> {
+  requireSourceCollectionReady();
   const { db, profiles, now } = params;
   const maxJobs = Math.min(25, Math.max(1, params.maxJobsPerTick ?? 10));
   const runId = crypto.randomUUID();
@@ -89,74 +93,70 @@ export async function runBoundedSchedulerCycle(params: {
 }
 
 /**
- * Worker scheduled() entrypoint helper: runs bounded scheduler, dispatches up to
- * 5 outbox events, recovers expired leases, and performs read-only reconciliation.
- * Supports Queue-less Cloudflare Free tier deployments by using a bounded no-op fallback.
+ * Worker scheduled() helper: opt-in reviewed-source scheduling and bounded
+ * source.poll outbox dispatch. Defaults to a safety hold; no no-op Queue fallback.
  */
 export async function handleScheduledTick(params: {
   db?: AtomicDatabase;
   queue?: QueueProducer;
   profiles?: readonly SourceProfile[];
   now?: Date;
+  reviewedSourcePollingEnabled?: boolean;
+  consumerEnabled?: boolean;
+  deploymentVerified?: boolean;
 }): Promise<{ executed: boolean; reason: string; dispatched: number; recovered: number; issues: number }> {
   const now = params.now ?? new Date();
   if (!params.db) {
     return { executed: false, reason: 'BINDINGS_NOT_CONFIGURED', dispatched: 0, recovered: 0, issues: 0 };
   }
-  const queue = params.queue ?? { async send() {} };
-
-  let activeProfiles: readonly SourceProfile[] = params.profiles ?? [];
-  if (!params.profiles) {
-    const stmt = params.db.prepare(
-      'SELECT id, organization, jurisdiction, official_domain, verification_status, enabled FROM source_profiles WHERE enabled = 1 LIMIT 25'
-    ) as unknown as { all<T>(): Promise<{ results: T[] }> };
-    const rows = (await stmt.all<{
-      id: string; organization: string; jurisdiction: string; official_domain: string | null; verification_status: string; enabled: number;
-    }>()).results;
-    activeProfiles = rows.map(r => ({
-      id: r.id,
-      organization: r.organization,
-      category: 'state_commission',
-      jurisdiction: r.jurisdiction as SourceProfile['jurisdiction'],
-      officialDomain: r.official_domain,
-      allowedSubdomains: [],
-      officialHomepage: r.official_domain ? `https://${r.official_domain}/` : 'https://example.invalid/',
-      pageRenderMode: 'dynamic_server',
-      sections: {} as SourceProfile['sections'],
-      pdfLocations: [],
-      navigationMappings: [],
-      extractionMethod: 'html',
-      updateFrequencyMinutes: 15,
-      lastVerifiedAt: null,
-      lastSuccessfulVerificationAt: null,
-      verificationStatus: (r.verification_status as SourceProfile['verificationStatus']) || 'PARTIAL',
-      knownRestrictions: [],
-      failurePolicy: 'disable_and_reverify',
-      degradedReason: null,
-      testCaseIds: [],
-      enabled: r.enabled === 1,
-    }));
+  // Explicit deploymentVerified must be set only after DLQ, budgets, reviewed
+  // source config and staging are independently verified. It is not evidence itself.
+  if (!params.queue || !params.reviewedSourcePollingEnabled || !params.consumerEnabled || !params.deploymentVerified) {
+    return { executed: false, reason: 'SOURCE_POLL_SAFETY_HOLD', dispatched: 0, recovered: 0, issues: 0 };
   }
-
-  await runBoundedSchedulerCycle({ db: params.db, profiles: activeProfiles, now });
-
-  let recovered = 0;
-  for (let i = 0; i < 5; i++) {
-    if (await recoverOneExpired(params.db, () => now)) recovered++;
-    else break;
+  try { requireSourceCollectionReady(); } catch {
+    return { executed: false, reason: 'SOURCE_POLL_SAFETY_HOLD', dispatched: 0, recovered: 0, issues: 0 };
   }
-
-  let dispatched = 0;
-  if (params.queue) {
-    for (let i = 0; i < 5; i++) {
-      const res = await dispatchOne(params.db, queue, () => now);
-      if (res === 'empty') break;
-      if (res === 'sent') dispatched++;
+  const runId=crypto.randomUUID(), timestamp=now.toISOString();
+  await params.db.prepare(`INSERT INTO scheduler_runs(id,correlation_id,started_at,sources_scanned,jobs_enqueued,status)
+    VALUES(?,?,?,0,0,'running')`).bind(runId,crypto.randomUUID(),timestamp).run();
+  try {
+    // Do not enqueue more work while a prior source job is terminal or stuck.
+    // Recoverable pending/outbox leases are intentionally not blockers here.
+    const blockers=await inspectBlockingSourcePollFailures(params.db,now);
+    if(blockers.jobIssue || blockers.outboxIssue) {
+      const completedAt=new Date().toISOString();
+      await params.db.batch([
+        params.db.prepare("UPDATE scheduler_runs SET completed_at=?,status='failed' WHERE id=? AND status='running'")
+          .bind(completedAt,runId),
+        params.db.prepare(`INSERT INTO audit_logs(id,actor_type,actor_id,action,resource_type,resource_id,result,metadata_json,created_at)
+          VALUES(?,'system','source_scheduler','scheduler_degraded','scheduler_run',?,'failed',?,?)`)
+          .bind(crypto.randomUUID(),runId,JSON.stringify({reason:'SOURCE_POLL_UNRESOLVED_FAILURES',jobIssue:blockers.jobIssue,outboxIssue:blockers.outboxIssue}),completedAt),
+      ]);
+      return {executed:false,reason:'SOURCE_POLL_UNRESOLVED_FAILURES',dispatched:0,recovered:0,
+        issues:Number(blockers.jobIssue)+Number(blockers.outboxIssue)};
     }
+    const result=await scheduleReviewedSourcePolls(params.db,params.queue,now);
+    const health=await inspectSourcePollHealth(params.db,now);
+    const issueCount=Number(result.eligible===0)+Number(result.degraded)+Number(health.jobIssue)+Number(health.outboxIssue);
+    const failed=issueCount>0;
+    const reason=result.eligible===0?'NO_REVIEWED_SOURCES':result.degraded?'QUEUE_DISPATCH_DEGRADED':
+      health.jobIssue || health.outboxIssue?'SOURCE_POLL_UNRESOLVED_FAILURES':'SOURCE_POLL_TICK_COMPLETE';
+    const completedAt=new Date().toISOString();
+    const update=params.db.prepare(`UPDATE scheduler_runs SET completed_at=?,sources_scanned=?,jobs_enqueued=?,status=? WHERE id=? AND status='running'`)
+      .bind(completedAt,result.eligible,result.enqueued,failed?'failed':'completed',runId);
+    if(failed) {
+      const audit=params.db.prepare(`INSERT INTO audit_logs(id,actor_type,actor_id,action,resource_type,resource_id,result,metadata_json,created_at)
+        VALUES(?,'system','source_scheduler','scheduler_degraded','scheduler_run',?,'failed',?,?)`)
+        .bind(crypto.randomUUID(),runId,JSON.stringify({reason,jobIssue:health.jobIssue,outboxIssue:health.outboxIssue}),completedAt);
+      await params.db.batch([update,audit]);
+    } else await update.run();
+    return {executed:!failed,reason,dispatched:result.dispatched,recovered:result.recovered,issues:issueCount};
+  } catch(error) {
+    await params.db.prepare("UPDATE scheduler_runs SET completed_at=?,status='failed' WHERE id=? AND status='running'")
+      .bind(new Date().toISOString(),runId).run();
+    throw error;
   }
-
-  const issues = await inspectReconciliation(params.db, now);
-  return { executed: true, reason: 'SCHEDULED_TICK_COMPLETED', dispatched, recovered, issues: issues.length };
 }
 
 export interface PipelineFixtureInput {
@@ -195,6 +195,7 @@ export async function executeOrchestratedPipelineCycle(params: {
   input: PipelineFixtureInput;
   now: Date;
 }): Promise<PipelineRunResult> {
+  if (params.input.profile.enabled) requireSourceCollectionReady();
   const { db, queue, input, now } = params;
   const timeIso = now.toISOString();
   const { profile, section } = input;

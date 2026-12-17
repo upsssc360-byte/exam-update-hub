@@ -1,4 +1,7 @@
-name: Collect & Publish Exam Alerts and Morning Digest
+# Safety hold: this legacy runner does not share the reviewed journal sender.
+# It must not receive production tokens or run on a timer until an independently
+# verified replacement is approved. The Python CLI currently hard-holds even dry runs.
+name: Legacy collector safety-held dry run
 
 on:
   workflow_dispatch:
@@ -13,25 +16,17 @@ on:
           - morning
           - all
       target:
-        description: Delivery target (dry-run, admin, monitor, public)
+        description: Only dry-run is permitted until reviewed delivery is integrated
         type: choice
         required: true
-        default: monitor
+        default: dry-run
         options:
           - dry-run
-          - admin
-          - monitor
-          - public
       force_initial:
-        description: One-time manual override to send latest official batch ignoring D1 prior state
+        description: Must remain false; force-initial bypasses deduplication
         type: boolean
         required: false
         default: false
-  schedule:
-    # 08:30 IST daily morning student news burst (03:00 UTC)
-    - cron: '0 3 * * *'
-    # Every 10 minutes All-India official exam websites + court/PIB checks
-    - cron: '*/10 * * * *'
 
 permissions:
   contents: read
@@ -42,60 +37,31 @@ concurrency:
 
 jobs:
   collect-and-publish:
-    name: Exam Site Watchers & Student News Pack
+    name: Safety-held collector dry run
     runs-on: ubuntu-latest
-    if: github.event_name == 'workflow_dispatch' || vars.ENABLE_AUTOMATED_COLLECTION == 'true'
     steps:
+      - name: Fail closed on unsafe dispatch inputs
+        env:
+          INPUT_TARGET: ${{ inputs.target }}
+          INPUT_FORCE_INITIAL: ${{ inputs.force_initial }}
+        run: |
+          if [ "${INPUT_TARGET}" != "dry-run" ] || [ "${INPUT_FORCE_INITIAL}" != "false" ]; then
+            echo 'BLOCKED: legacy collector permits only dry-run without force-initial.' >&2
+            exit 1
+          fi
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-
       - name: Setup Python 3.12
         uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.12'
-
       - name: Install collector dependencies & Devanagari fonts
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq fonts-noto-core fonts-lohit-deva fonts-dejavu-core
           python -m pip install -r requirements-dev.txt
-
-      - name: Run official site, court & Mode B morning digest collector
+      - name: Run legacy collector without delivery credentials
         env:
-          TELEGRAM_EXAM_ALERT_BOT_TOKEN: ${{ secrets.TELEGRAM_EXAM_ALERT_BOT_TOKEN }}
-          TELEGRAM_ADMIN_CHAT_ID: ${{ vars.TELEGRAM_ADMIN_CHAT_ID }}
-          TELEGRAM_MONITOR_CHAT_ID: ${{ vars.TELEGRAM_MONITOR_CHAT_ID }}
-          TELEGRAM_EXAM_CHAT_ID: ${{ vars.TELEGRAM_EXAM_CHAT_ID }}
-          GNEWS_API_KEY: ${{ secrets.GNEWS_API_KEY }}
-          SERPER_API_KEY: ${{ secrets.SERPER_API_KEY }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
-          ADMIN_API_TOKEN: ${{ secrets.ADMIN_API_TOKEN }}
-          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
-          GOOGLE_DRIVE_FOLDER_ID: ${{ vars.GOOGLE_DRIVE_FOLDER_ID }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          STAGING_WORKER_URL: ${{ vars.STAGING_WORKER_URL }}
           INPUT_MODE: ${{ inputs.mode }}
-          INPUT_TARGET: ${{ inputs.target }}
-          INPUT_FORCE_INITIAL: ${{ inputs.force_initial }}
-          SCHEDULE_CRON: ${{ github.event.schedule }}
-          VAR_PUBLIC_ENABLE: ${{ vars.PUBLISH_PUBLIC_CHANNEL }}
         run: |
-          MODE="${INPUT_MODE:-sites}"
-          if [ "${SCHEDULE_CRON}" = "0 3 * * *" ]; then
-            MODE="morning"
-          fi
-          TARGET="${INPUT_TARGET:-dry-run}"
-          if [ "${GITHUB_EVENT_NAME}" = "schedule" ]; then
-            if [ "${VAR_PUBLIC_ENABLE}" = "true" ]; then
-              TARGET="public"
-            else
-              TARGET="monitor"
-            fi
-          fi
-          EXTRA_FLAG=""
-          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ] && [ "${INPUT_FORCE_INITIAL}" = "true" ]; then
-            EXTRA_FLAG="--force-initial --limit 5"
-          fi
-          python -m scripts.collectors.run_pipeline --mode "${MODE}" --morning-style burst --target "${TARGET}" ${EXTRA_FLAG}
+          python -m scripts.collectors.run_pipeline --mode "${INPUT_MODE}" --morning-style burst --target dry-run

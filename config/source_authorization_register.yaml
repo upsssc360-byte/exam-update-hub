@@ -1,0 +1,661 @@
+# Source authorization register — fail-closed. Generated from config/source_registry/*
+# and collector portal specs (Phase 19). All entries start approval_status: unverified.
+# Do not infer permission from public accessibility. Approve only with real rights evidence.
+version: 1
+register_policy: fail_closed
+description: Source authorization register (Phase 19). Collection for a source is
+  authorized only when approval_status == approved AND canonical_domain is verified
+  AND matches the requested host AND allowed_method covers the method AND review_expiry
+  is in the future AND evidence_location is set. Every entry starts unverified; public
+  accessibility never implies permission. The non-configurable collection hard hold
+  (network_hold) applies independently and first.
+sources:
+- id: pib_rss
+  source_name: Press Information Bureau RSS (provider)
+  kind: provider
+  canonical_domain: null
+  candidate_homepage: pib.gov.in
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: null
+  notes: Provider entry for wired fetch point fetch_pib_rss; unverified — collection denied until approved with evidence.
+- id: gnews
+  source_name: GNews API (provider)
+  kind: provider
+  canonical_domain: null
+  candidate_homepage: gnews.io
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: null
+  notes: Provider entry for wired fetch point fetch_gnews_student_items; unverified — collection denied until approved with evidence.
+- id: serper
+  source_name: Serper search API (provider)
+  kind: provider
+  canonical_domain: null
+  candidate_homepage: google.serper.dev
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: null
+  notes: Provider entry for wired fetch point _serper_search; unverified — collection denied until approved with evidence.
+- id: sarkariresult
+  source_name: SarkariResult listing (provider link discovery)
+  kind: provider
+  canonical_domain: null
+  candidate_homepage: sarkariresult.com
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: null
+  notes: Provider entry for wired fetch point _extract_official_link_from_page; unverified — collection denied until approved with evidence.
+- id: google_drive_epaper
+  source_name: Google Drive epaper drop (provider)
+  kind: provider
+  canonical_domain: null
+  candidate_homepage: drive.google.com
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: null
+  notes: Provider entry for wired Drive fetch points; unverified — collection denied until approved with evidence.
+- id: appsc
+  source_name: Andhra Pradesh Public Service Commission
+  canonical_domain: null
+  candidate_homepage: null
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_registry/future_states.yaml
+  notes: Unverified planning entry; no collection permitted.
+- id: asrb
+  source_name: Agricultural Scientists Recruitment Board
+  canonical_domain: null
+  candidate_homepage: asrb.gov.in
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_registry/central.yaml
+  notes: Unverified planning entry; no collection permitted.
+- id: bpsc
+  source_name: Bihar Public Service Commission
+  canonical_domain: null
+  candidate_homepage: bpsc.bihar.gov.in
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_registry/bihar.yaml
+  notes: Unverified planning entry; no collection permitted.
+- id: bpssc
+  source_name: Bihar Police Subordinate Services Commission
+  canonical_domain: null
+  candidate_homepage: bpssc.bihar.gov.in
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_registry/bihar.yaml
+  notes: Unverified planning entry; no collection permitted.
+- id: bssc
+  source_name: Bihar Staff Selection Commission
+  canonical_domain: null
+  candidate_homepage: bssc.bihar.gov.in
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_registry/bihar.yaml
+  notes: Unverified planning entry; no collection permitted.
+- id: btsc
+  source_name: Bihar Technical Service Commission
+  canonical_domain: null
+  candidate_homepage: btsc.bihar.gov.in
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_registry/bihar.yaml
+  notes: Unverified planning entry; no collection permitted.
+- id: cgpsc
+  source_name: Chhattisgarh Public Service Commission
+  canonical_domain: null
+  candidate_homepage: null
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_registry/future_states.yaml
+  notes: Unverified planning entry; no collection permitted.
+- id: csbc
+  source_name: Central Selection Board of Constables Bihar
+  canonical_domain: null
+  candidate_homepage: csbc.bihar.gov.in
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_registry/bihar.yaml
+  notes: Unverified planning entry; no collection permitted.
+- id: employment_news
+  source_name: Employment News
+  canonical_domain: null
+  candidate_homepage: null
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_registry/central.yaml
+  notes: Unverified planning entry; no collection permitted.
+- id: epfo
+  source_name: Employees Provident Fund Organisation
+  canonical_domain: null
+  candidate_homepage: www.epfo.gov.in
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_registry/central.yaml
+  notes: Unverified planning entry; no collection permitted.
+- id: esic
+  source_name: Employees State Insurance Corporation
+  canonical_domain: null
+  candidate_homepage: esic.gov.in
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_registry/central.yaml
+  notes: Unverified planning entry; no collection permitted.
+- id: fci
+  source_name: Food Corporation of India
+  canonical_domain: null
+  candidate_homepage: fci.gov.in
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_registry/central.yaml
+  notes: Unverified planning entry; no collection permitted.
+- id: gpsc
+  source_name: Gujarat Public Service Commission
+  canonical_domain: null
+  candidate_homepage: null
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_registry/future_states.yaml
+  notes: Unverified planning entry; no collection permitted.
+- id: hpsc
+  source_name: Haryana Public Service Commission
+  canonical_domain: null
+  candidate_homepage: null
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_registry/future_states.yaml
+  notes: Unverified planning entry; no collection permitted.
+- id: iari
+  source_name: Indian Agricultural Research Institute
+  canonical_domain: null
+  candidate_homepage: null
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_registry/central.yaml
+  notes: Unverified planning entry; no collection permitted.
+- id: ibps
+  source_name: Institute of Banking Personnel Selection
+  canonical_domain: null
+  candidate_homepage: www.ibps.in
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_registry/central.yaml
+  notes: Unverified planning entry; no collection permitted.
+- id: icar
+  source_name: Indian Council of Agricultural Research
+  canonical_domain: null
+  candidate_homepage: null
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_registry/central.yaml
+  notes: Unverified planning entry; no collection permitted.
+- id: iffco
+  source_name: Indian Farmers Fertiliser Cooperative
+  canonical_domain: null
+  candidate_homepage: null
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_registry/central.yaml
+  notes: Unverified planning entry; no collection permitted.
+- id: india_post
+  source_name: India Post
+  canonical_domain: null
+  candidate_homepage: www.indiapost.gov.in
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_registry/central.yaml
+  notes: Unverified planning entry; no collection permitted.
+- id: jpsc
+  source_name: Jharkhand Public Service Commission
+  canonical_domain: null
+  candidate_homepage: null
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_registry/future_states.yaml
+  notes: Unverified planning entry; no collection permitted.
+- id: kerala_psc
+  source_name: Kerala Public Service Commission
+  canonical_domain: null
+  candidate_homepage: null
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_registry/future_states.yaml
+  notes: Unverified planning entry; no collection permitted.
+- id: mppsc
+  source_name: Madhya Pradesh Public Service Commission
+  canonical_domain: null
+  candidate_homepage: null
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_registry/future_states.yaml
+  notes: Unverified planning entry; no collection permitted.
+- id: mpsc
+  source_name: Maharashtra Public Service Commission
+  canonical_domain: null
+  candidate_homepage: null
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_registry/future_states.yaml
+  notes: Unverified planning entry; no collection permitted.
+- id: nabard
+  source_name: National Bank for Agriculture and Rural Development
+  canonical_domain: null
+  candidate_homepage: null
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_registry/central.yaml
+  notes: Unverified planning entry; no collection permitted.
+- id: nta
+  source_name: National Testing Agency
+  canonical_domain: null
+  candidate_homepage: nta.ac.in
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_registry/central.yaml
+  notes: Unverified planning entry; no collection permitted.
+- id: opsc
+  source_name: Odisha Public Service Commission
+  canonical_domain: null
+  candidate_homepage: null
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_registry/future_states.yaml
+  notes: Unverified planning entry; no collection permitted.
+- id: rpsc
+  source_name: Rajasthan Public Service Commission
+  canonical_domain: null
+  candidate_homepage: null
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_registry/future_states.yaml
+  notes: Unverified planning entry; no collection permitted.
+- id: rrb
+  source_name: Railway Recruitment Boards — regional boards
+  canonical_domain: null
+  candidate_homepage: indianrailways.gov.in
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_registry/central.yaml
+  notes: Unverified planning entry; no collection permitted.
+- id: sbi_careers
+  source_name: State Bank of India Careers
+  canonical_domain: null
+  candidate_homepage: null
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_registry/central.yaml
+  notes: Unverified planning entry; no collection permitted.
+- id: ssc
+  source_name: Staff Selection Commission
+  canonical_domain: null
+  candidate_homepage: null
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_registry/central.yaml
+  notes: Unverified planning entry; no collection permitted.
+- id: tnpsc
+  source_name: Tamil Nadu Public Service Commission
+  canonical_domain: null
+  candidate_homepage: null
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_registry/future_states.yaml
+  notes: Unverified planning entry; no collection permitted.
+- id: tspsc
+  source_name: Telangana State Public Service Commission
+  canonical_domain: null
+  candidate_homepage: null
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_registry/future_states.yaml
+  notes: Unverified planning entry; no collection permitted.
+- id: ukpsc
+  source_name: Uttarakhand Public Service Commission
+  canonical_domain: null
+  candidate_homepage: null
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_registry/future_states.yaml
+  notes: Unverified planning entry; no collection permitted.
+- id: up_hesc
+  source_name: Uttar Pradesh Higher Education Services Commission
+  canonical_domain: null
+  candidate_homepage: null
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_registry/uttar_pradesh.yaml
+  notes: Unverified planning entry; no collection permitted.
+- id: up_police
+  source_name: Uttar Pradesh Police
+  canonical_domain: null
+  candidate_homepage: null
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_registry/uttar_pradesh.yaml
+  notes: Unverified planning entry; no collection permitted.
+- id: upprpb
+  source_name: Uttar Pradesh Police Recruitment and Promotion Board
+  canonical_domain: null
+  candidate_homepage: uppbpb.gov.in
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_registry/uttar_pradesh.yaml
+  notes: Unverified planning entry; no collection permitted.
+- id: uppsc
+  source_name: Uttar Pradesh Public Service Commission
+  canonical_domain: null
+  candidate_homepage: uppsc.up.nic.in
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_registry/uttar_pradesh.yaml
+  notes: Unverified planning entry; no collection permitted.
+- id: upsc
+  source_name: Union Public Service Commission
+  canonical_domain: null
+  candidate_homepage: www.upsc.gov.in
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_registry/central.yaml
+  notes: Unverified planning entry; no collection permitted.
+- id: upsc_advt
+  source_name: UPSC Advt
+  canonical_domain: null
+  candidate_homepage: www.upsc.gov.in
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: null
+  notes: collector spec id not present in planning registry
+- id: upsssc
+  source_name: Uttar Pradesh Subordinate Services Selection Commission
+  canonical_domain: null
+  candidate_homepage: upsssc.gov.in
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_registry/uttar_pradesh.yaml
+  notes: Unverified planning entry; no collection permitted.
+- id: wbpsc
+  source_name: West Bengal Public Service Commission
+  canonical_domain: null
+  candidate_homepage: null
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_registry/future_states.yaml
+  notes: Unverified planning entry; no collection permitted.

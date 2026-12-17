@@ -1,0 +1,26 @@
+apps/cloudflare/migrations/0017_source_authority_fences.sql:106:-- INSERT OR REPLACE must not silently erase immutable rows with recursive_triggers off.
+apps/cloudflare/src/agents/master_orchestrator.ts:55:    VALUES ('singleton', 'STOPPED', ?) ON CONFLICT(id) DO NOTHING`)
+apps/cloudflare/src/agents/master_orchestrator.ts:294:          ON CONFLICT(id) DO UPDATE SET updated_at = excluded.updated_at`)
+apps/cloudflare/src/agents/master_orchestrator.ts:413:          ON CONFLICT(content_hash) DO NOTHING`)
+apps/cloudflare/src/agents/registry.ts:211:      ON CONFLICT(agent_id) DO UPDATE SET agent_name = excluded.agent_name, role = excluded.role`)
+apps/cloudflare/src/collection/source_poll.ts:141:      ON CONFLICT(content_hash) DO NOTHING`)
+apps/cloudflare/src/monitoring/alert_adapter.ts:14:    VALUES(?,?,?,'reserved',?,?) ON CONFLICT DO NOTHING`).bind(input.event,windowStart,severity,time,time).run();
+apps/cloudflare/src/queue/consumer.ts:75:    ON CONFLICT(job_id) DO NOTHING`)
+apps/cloudflare/src/repositories/jobs.ts:28:      VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?) ON CONFLICT(idempotency_key) DO NOTHING`)
+apps/cloudflare/src/scheduler/orchestrator.ts:207:    ON CONFLICT(id) DO UPDATE SET updated_at = excluded.updated_at`)
+apps/cloudflare/src/scheduler/orchestrator.ts:335:      ON CONFLICT(content_hash) DO NOTHING`)
+apps/cloudflare/src/security/publication_rereview.ts:41: WHERE r.id=? AND j.id=? AND j.state='pending' ON CONFLICT DO NOTHING`)
+apps/cloudflare/src/security/reviewer_approval.ts:48:    ON CONFLICT(exam_update_id,update_content_hash) DO NOTHING`)
+apps/cloudflare/src/telegram/durable_journal.ts:70:    ON CONFLICT(exam_update_id,destination) DO NOTHING`)
+apps/cloudflare/src/telegram/publisher.ts:376:        ON CONFLICT(channel_id) DO UPDATE SET
+apps/cloudflare/src/telegram/reconciliation.ts:22:    ON CONFLICT DO NOTHING`)
+apps/cloudflare/src/telegram/reconciliation.ts:68:    SELECT id,?,?,? FROM publication_journal WHERE id=? AND state='pending' ON CONFLICT DO NOTHING`)
+apps/cloudflare/src/telegram/resolution.ts:30:    AND p.proposer_id<>? AND p.proposed_at<=? ON CONFLICT DO NOTHING`)
+apps/cloudflare/src/telegram/successor.ts:48: AND s.enabled=1 AND s.verification_status='VERIFIED' AND s.last_verified_at IS NOT NULL ON CONFLICT DO NOTHING`)
+apps/cloudflare/src/telegram/successor.ts:55: SELECT id,?,?,? FROM publication_successors WHERE id=? AND state='pending' ON CONFLICT DO NOTHING`)
+tests/unit/test_phase2_schema.py:81:            self.db.execute('INSERT OR REPLACE INTO audit_logs VALUES(?,?,?,?,?,?,?,?,?)', event)
+tests/unit/test_source_authority.py:122:            "INSERT OR REPLACE INTO source_rights_evidence SELECT * FROM source_rights_evidence WHERE id='e'",
+tests/unit/test_source_authority.py:123:            "INSERT OR REPLACE INTO source_fetch_permissions SELECT * FROM source_fetch_permissions WHERE evidence_id='e'",
+tests/unit/test_source_authority.py:124:            "INSERT OR REPLACE INTO source_version_events SELECT * FROM source_version_events WHERE id='v'",
+tests/unit/test_source_authority.py:125:            "INSERT OR REPLACE INTO publication_source_bindings SELECT * FROM publication_source_bindings WHERE review_id='r'",
+tests/unit/test_source_authority.py:133:            self.db.execute("INSERT OR REPLACE INTO source_evidence_revocations SELECT * FROM source_evidence_revocations WHERE evidence_id='e'")

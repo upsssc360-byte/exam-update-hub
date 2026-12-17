@@ -14,26 +14,78 @@ from google.auth.exceptions import GoogleAuthError
 from google.auth.transport.requests import Request as GoogleAuthRequest
 from google.oauth2 import service_account
 
+from scripts.collectors import authorization, egress, network_hold
 from scripts.collectors.court_and_news import (
     classify_student_section,
     is_exam_relevant_news,
 )
 
 DRIVE_SCOPES = ('https://www.googleapis.com/auth/drive.readonly',)
+# An operator flag or folder ID cannot prove principal isolation and ACL denial.
+# Keep Drive e-paper downloads disabled until those controls are implemented and tested.
+DRIVE_EPAPER_ACL_VERIFICATION_IMPLEMENTED = False
 EPAPER_SKIP_KEYWORDS = ('matrimonial', 'astrology', 'horoscope', 'classifieds', 'bollywood', 'obituary', 'राशिफल')
 
 
-def render_pdf_first_page(pdf_path: Path, out_png: Path, *, dpi: int = 160) -> Path | None:
-    """Render Page 1 (front page) of a genuine official PDF document as a PNG image."""
+DEFAULT_WATERMARK_TEXT = 'Join Now: @examupdatehub1'
+
+
+def build_branded_pdf_filename(org: str, title: str, *, handle: str = '@examupdatehub1') -> str:
+    """Create a clean, shareable official PDF filename containing the channel handle."""
+    import re
+    clean_org = re.sub(r'[^A-Za-z0-9]+', '_', (org or 'Official').strip()).strip('_')[:24] or 'Official'
+    clean_title = re.sub(r'[^A-Za-z0-9]+', '_', (title or 'Notice').strip()).strip('_')[:48] or 'Notice'
+    clean_handle = handle.strip() if handle.strip().startswith('@') else f'@{handle.strip()}'
+    return f'{clean_org}_{clean_title}_{clean_handle}.pdf'
+
+
+def render_pdf_first_page(
+    pdf_path: Path,
+    out_png: Path,
+    *,
+    dpi: int = 160,
+    watermark_text: str | None = DEFAULT_WATERMARK_TEXT,
+) -> Path | None:
+    """Render Page 1 (front page) of a genuine official PDF document as a PNG image.
+
+    When watermark_text is set, appends a slim non-overlapping footer strip below the
+    official notice page so original text is never obscured while preserving channel attribution.
+    """
     if not pdf_path.exists():
         return None
     try:
         with pymupdf.open(pdf_path) as doc:
             if doc.page_count < 1:
                 return None
-            page = doc.load_page(0)
+            src_page = doc.load_page(0)
             scale = dpi / 72.0
-            pix = page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), alpha=False)
+            if watermark_text:
+                rect = src_page.rect
+                strip_h = 24.0
+                out_doc = pymupdf.open()
+                try:
+                    canvas = out_doc.new_page(width=rect.width, height=rect.height + strip_h)
+                    canvas.show_pdf_page(pymupdf.Rect(0, 0, rect.width, rect.height), doc, 0)
+                    strip_rect = pymupdf.Rect(0, rect.height, rect.width, rect.height + strip_h)
+                    canvas.draw_rect(strip_rect, color=None, fill=(0.95, 0.96, 0.98))
+                    canvas.draw_line(
+                        pymupdf.Point(0, rect.height),
+                        pymupdf.Point(rect.width, rect.height),
+                        color=(0.82, 0.85, 0.90),
+                        width=0.6,
+                    )
+                    canvas.insert_textbox(
+                        pymupdf.Rect(10, rect.height + 5, rect.width - 10, rect.height + strip_h - 3),
+                        watermark_text,
+                        fontsize=9.5,
+                        color=(0.15, 0.25, 0.42),
+                        align=pymupdf.TEXT_ALIGN_RIGHT,
+                    )
+                    pix = canvas.get_pixmap(matrix=pymupdf.Matrix(scale, scale), alpha=False)
+                finally:
+                    out_doc.close()
+            else:
+                pix = src_page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), alpha=False)
             out_png.parent.mkdir(parents=True, exist_ok=True)
             pix.save(str(out_png))
             return out_png
@@ -104,6 +156,8 @@ def extract_student_epaper_pages(
 
 def _load_drive_access_token(sa_raw: str) -> str | None:
     """Obtain an OAuth2 bearer token from GOOGLE_SERVICE_ACCOUNT_JSON (JSON string or file path)."""
+    network_hold.require_source_collection_ready()
+    authorization.require_collection_authorized(source_id='google_drive_epaper')
     raw = sa_raw.strip()
     if not raw:
         return None
@@ -117,9 +171,11 @@ def _load_drive_access_token(sa_raw: str) -> str | None:
 
 
 def _download_pdf_bytes(url: str, token: str, max_bytes: int = 35 * 1024 * 1024) -> bytes | None:
+    network_hold.require_source_collection_ready()
+    authorization.require_collection_authorized(url=url, method='https_fetch')
     req = urllib.request.Request(url, headers={'Authorization': f'Bearer {token}'})
     try:
-        with urllib.request.urlopen(req, timeout=45) as resp:
+        with egress.urlopen(req, timeout=45) as resp:
             data = resp.read(max_bytes + 1)
         if len(data) > max_bytes or not data.startswith(b'%PDF-'):
             return None
@@ -136,15 +192,20 @@ def fetch_drive_epaper_cuttings(
     max_pdfs: int = 3,
     max_total_pages: int = 10,
 ) -> list[tuple[Path, str]]:
-    """Fetch owner-dropped newspaper PDFs from Google Drive and extract student page PNGs."""
+    """Fetch owner-dropped PDFs only after independent project-folder ACL enforcement exists."""
+    if not DRIVE_EPAPER_ACL_VERIFICATION_IMPLEMENTED:
+        return []
+    network_hold.require_source_collection_ready()
+    authorization.require_collection_authorized(source_id='google_drive_epaper')
+    # Missing or malformed folder ID must never broaden this query to all accessible files.
+    fid = (folder_id if folder_id is not None else os.environ.get('GOOGLE_DRIVE_FOLDER_ID', '')).strip()
+    if not fid or not all(c.isascii() and (c.isalnum() or c in '_-') for c in fid):
+        return []
     raw = (sa_json if sa_json is not None else os.environ.get('GOOGLE_SERVICE_ACCOUNT_JSON', '')).strip()
     token = _load_drive_access_token(raw)
     if not token:
         return []
-    fid = (folder_id if folder_id is not None else os.environ.get('GOOGLE_DRIVE_FOLDER_ID', '')).strip()
-    clauses = ["mimeType='application/pdf'", 'trashed=false']
-    if fid:
-        clauses.append(f"'{fid}' in parents")
+    clauses = ["mimeType='application/pdf'", 'trashed=false', f"'{fid}' in parents"]
     query = urllib.parse.quote(' and '.join(clauses))
     url = (
         f'https://www.googleapis.com/drive/v3/files?q={query}'
@@ -152,7 +213,7 @@ def fetch_drive_epaper_cuttings(
     )
     req = urllib.request.Request(url, headers={'Authorization': f'Bearer {token}'})
     try:
-        with urllib.request.urlopen(req, timeout=20) as resp:
+        with egress.urlopen(req, timeout=20) as resp:
             files = json.loads(resp.read().decode('utf-8')).get('files', [])
     except (OSError, urllib.error.URLError, http.client.HTTPException, json.JSONDecodeError, ValueError):
         return []
