@@ -114,7 +114,23 @@ class _PinnedHTTPSConnection(http.client.HTTPSConnection):
             (self._pinned_ip, self.port or ALLOWED_PORT), self.timeout,
             source_address=self.source_address)
         if self._tunnel_host:  # proxies are disabled; belt-and-braces
+            sock.close()
             raise EgressError('egress_tunnel_denied')
+        # Connected-peer binding: the kernel socket must actually terminate on
+        # the validated address. Anything else (route rewrite, transparent
+        # proxy, socket substitution) aborts before TLS.
+        try:
+            peer_ip = sock.getpeername()[0]
+        except OSError as exc:
+            sock.close()
+            raise EgressError(f'peer_unverifiable:{self.host}') from exc
+        try:
+            peer_matches = ipaddress.ip_address(peer_ip) == ipaddress.ip_address(self._pinned_ip)
+        except ValueError:
+            peer_matches = False
+        if not peer_matches:
+            sock.close()
+            raise EgressError(f'peer_mismatch:{self.host}')
         self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
 
 

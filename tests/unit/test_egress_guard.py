@@ -95,6 +95,7 @@ class PinningTests(unittest.TestCase):
             context=ssl.create_default_context())
         conn._context = MagicMock()
         fake_sock = MagicMock()
+        fake_sock.getpeername.return_value = ('93.184.216.34', 443)
         with patch('socket.create_connection', return_value=fake_sock) as create:
             conn.connect()
         create.assert_called_once()
