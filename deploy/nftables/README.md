@@ -22,11 +22,10 @@ procedure and records the results.
 sudo useradd -r -s /usr/sbin/nologin egresvgw
 sudo useradd -r -s /usr/sbin/nologin examhub-collector
 
-# 2) edit the ruleset UIDs, then syntax-check and apply
-sudo sed -e "s/\$COLLECTOR_UID/$(id -u examhub-collector)/" \
-         -e "s/\$GATEWAY_UID/$(id -u egresvgw)/" \
-         deploy/nftables/egress-gateway.nft > /tmp/egress.nft
-sudo nft -c -f /tmp/egress.nft && sudo nft -f /tmp/egress.nft
+# 2) edit define COLLECTOR_UID / define GATEWAY_UID at the top of the file
+#    to the real UIDs (placeholders protect NO real process), then
+sudo nft -c -f deploy/nftables/egress-gateway.nft && \
+sudo nft -f deploy/nftables/egress-gateway.nft
 sudo nft list table inet egress_guard
 
 # 3) start the gateway as egresvgw, localhost only, with a token

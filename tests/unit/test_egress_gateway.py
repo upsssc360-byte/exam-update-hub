@@ -8,6 +8,7 @@ network-perimeter evidence (see deploy/nftables/README.md checklist).
 """
 from __future__ import annotations
 
+import io
 import json
 import socket
 import tempfile
@@ -145,6 +146,22 @@ class FetchAndAuditTests(unittest.TestCase):
                               audit_path=audit, opener=MagicMock(return_value=resp))
             rec = json.loads(audit.read_text().splitlines()[-1])
             self.assertEqual(rec['reason'], 'response_too_large')
+
+    def test_upstream_http_status_is_proxied_not_masked(self):
+        import urllib.error
+        err = urllib.error.HTTPError(
+            'https://example.gov.in/missing', 404, 'Not Found', {}, io.BytesIO(b'gone'))
+        opener = MagicMock(side_effect=err)
+        with tempfile.TemporaryDirectory() as tmp:
+            audit = Path(tmp) / 'a.jsonl'
+            status, body, _ctype = gateway.fetch(
+                'https://example.gov.in/missing', policy=POLICY_OK, audit_path=audit,
+                opener=opener)
+            self.assertEqual(status, 404)
+            self.assertEqual(body, b'gone')
+            rec = json.loads(audit.read_text().splitlines()[-1])
+            self.assertEqual(rec['decision'], 'upstream_status')
+            self.assertEqual(rec['reason'], 'http_404')
 
     def test_transport_failure_is_audited_and_propagated(self):
         opener = MagicMock(side_effect=egress.EgressError('peer_mismatch:example.gov.in'))

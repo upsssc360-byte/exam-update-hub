@@ -14,7 +14,7 @@ from google.auth.exceptions import GoogleAuthError
 from google.auth.transport.requests import Request as GoogleAuthRequest
 from google.oauth2 import service_account
 
-from scripts.collectors import egress, network_hold
+from scripts.collectors import authorization, egress, network_hold
 from scripts.collectors.court_and_news import (
     classify_student_section,
     is_exam_relevant_news,
@@ -109,6 +109,7 @@ def extract_student_epaper_pages(
 def _load_drive_access_token(sa_raw: str) -> str | None:
     """Obtain an OAuth2 bearer token from GOOGLE_SERVICE_ACCOUNT_JSON (JSON string or file path)."""
     network_hold.require_source_collection_ready()
+    authorization.require_collection_authorized(source_id='google_drive_epaper')
     raw = sa_raw.strip()
     if not raw:
         return None
@@ -123,6 +124,7 @@ def _load_drive_access_token(sa_raw: str) -> str | None:
 
 def _download_pdf_bytes(url: str, token: str, max_bytes: int = 35 * 1024 * 1024) -> bytes | None:
     network_hold.require_source_collection_ready()
+    authorization.require_collection_authorized(url=url, method='https_fetch')
     req = urllib.request.Request(url, headers={'Authorization': f'Bearer {token}'})
     try:
         with egress.urlopen(req, timeout=45) as resp:
@@ -146,6 +148,7 @@ def fetch_drive_epaper_cuttings(
     if not DRIVE_EPAPER_ACL_VERIFICATION_IMPLEMENTED:
         return []
     network_hold.require_source_collection_ready()
+    authorization.require_collection_authorized(source_id='google_drive_epaper')
     # Missing or malformed folder ID must never broaden this query to all accessible files.
     fid = (folder_id if folder_id is not None else os.environ.get('GOOGLE_DRIVE_FOLDER_ID', '')).strip()
     if not fid or not all(c.isascii() and (c.isalnum() or c in '_-') for c in fid):

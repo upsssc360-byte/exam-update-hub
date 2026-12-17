@@ -10,6 +10,81 @@ description: Source authorization register (Phase 19). Collection for a source i
   accessibility never implies permission. The non-configurable collection hard hold
   (network_hold) applies independently and first.
 sources:
+- id: pib_rss
+  source_name: Press Information Bureau RSS (provider)
+  kind: provider
+  canonical_domain: null
+  candidate_homepage: pib.gov.in
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: null
+  notes: Provider entry for wired fetch point fetch_pib_rss; unverified — collection denied until approved with evidence.
+- id: gnews
+  source_name: GNews API (provider)
+  kind: provider
+  canonical_domain: null
+  candidate_homepage: gnews.io
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: null
+  notes: Provider entry for wired fetch point fetch_gnews_student_items; unverified — collection denied until approved with evidence.
+- id: serper
+  source_name: Serper search API (provider)
+  kind: provider
+  canonical_domain: null
+  candidate_homepage: google.serper.dev
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: null
+  notes: Provider entry for wired fetch point _serper_search; unverified — collection denied until approved with evidence.
+- id: sarkariresult
+  source_name: SarkariResult listing (provider link discovery)
+  kind: provider
+  canonical_domain: null
+  candidate_homepage: sarkariresult.com
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: null
+  notes: Provider entry for wired fetch point _extract_official_link_from_page; unverified — collection denied until approved with evidence.
+- id: google_drive_epaper
+  source_name: Google Drive epaper drop (provider)
+  kind: provider
+  canonical_domain: null
+  candidate_homepage: drive.google.com
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: null
+  notes: Provider entry for wired Drive fetch points; unverified — collection denied until approved with evidence.
 - id: appsc
   source_name: Andhra Pradesh Public Service Commission
   canonical_domain: null

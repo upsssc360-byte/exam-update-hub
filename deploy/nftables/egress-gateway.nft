@@ -15,8 +15,6 @@
 #   sudo nft -c -f deploy/nftables/egress-gateway.nft   # syntax check
 #   sudo nft -f deploy/nftables/egress-gateway.nft      # apply
 #   sudo nft list table inet egress_guard               # verify
-# Set the real UIDs first (getent passwd examhub egresvgw):
-#   COLLECTOR_UID=10001  GATEWAY_UID=10002
 #
 # Verification checklist (owner-run, after install):
 #   1. As COLLECTOR_UID: curl https://example.com  -> must FAIL (no route)
@@ -27,6 +25,12 @@
 #      adversarial checklist; every deny must appear in the gateway audit log.
 #   5. Stop the gateway -> collector fetch attempts must fail with
 #      connection refused (fail-closed, never bypass).
+
+# EDIT THESE TWO VALUES before applying (id -u <user>). Applying with the
+# placeholder UIDs protects NO real process — run the README verification
+# checklist (row 1: collector curl must FAIL) immediately after install.
+define COLLECTOR_UID = 10001
+define GATEWAY_UID = 10002
 
 table inet egress_guard {
     # Addresses validated by the gateway (all answers public unicast).
@@ -48,7 +52,11 @@ table inet egress_guard {
         meta skuid $COLLECTOR_UID ip daddr 127.0.0.1 udp dport 8788 accept
         meta skuid $COLLECTOR_UID drop
 
-        # --- Gateway user: only validated destinations on 443. ---
+        # --- Gateway user: DNS to the resolver (answers are re-validated
+        #     as all-public by the transport layer before any connect), then
+        #     only validated destinations on 443. ---
+        meta skuid $GATEWAY_UID udp dport 53 accept
+        meta skuid $GATEWAY_UID tcp dport 53 accept
         meta skuid $GATEWAY_UID ip daddr @validated_v4 tcp dport 443 accept
         meta skuid $GATEWAY_UID ip6 daddr @validated_v6 tcp dport 443 accept
         meta skuid $GATEWAY_UID ct state new tcp dport 443 drop

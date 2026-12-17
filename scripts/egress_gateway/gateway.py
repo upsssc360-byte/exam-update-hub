@@ -133,11 +133,25 @@ def fetch(url: str, *, policy: dict[str, Any] | None = None,
         host = _strip_url_for_error(url)
         audit_decision(audit, 'deny', host, reason)
         raise
+    import urllib.error
     try:
         with opener(url, timeout=timeout) as resp:
             body = resp.read(MAX_RESPONSE_BYTES + 1)
             status = int(getattr(resp, 'status', 200) or 200)
             ctype = (resp.headers.get('Content-Type', '') if resp.headers else '')[:100]
+    except urllib.error.HTTPError as upstream:
+        # Proxy the upstream status (404/403/…) instead of masking it as 502;
+        # the transport rules already applied to this exchange.
+        try:
+            body = upstream.read(MAX_RESPONSE_BYTES + 1)
+        except OSError:
+            body = b''
+        ctype = (upstream.headers.get('Content-Type', '') if upstream.headers else '')[:100]
+        audit_decision(audit, 'upstream_status', host, f'http_{upstream.code}', len(body))
+        if len(body) > MAX_RESPONSE_BYTES:
+            audit_decision(audit, 'deny', host, 'response_too_large', len(body))
+            raise EgressPolicyDenied('response_too_large')
+        return int(upstream.code), body, ctype
     except egress.EgressError as exc:
         audit_decision(audit, 'transport_deny', host, str(exc).split('?')[0][:200])
         raise

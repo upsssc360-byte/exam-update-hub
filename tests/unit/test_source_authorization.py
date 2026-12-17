@@ -58,6 +58,9 @@ class RegisterIntegrityTests(unittest.TestCase):
         spec_text = (REPO / 'scripts' / 'collectors' / 'official_sites.py').read_text()
         for m in re.finditer(r"\('([a-z0-9_]+)',\s*'[^']+',\s*'https?://", spec_text):
             self.assertIn(m.group(1), ids, f'missing register entry for collector id {m.group(1)}')
+        # every wired provider fetch point has a register entry (completeness)
+        for pid in ('pib_rss', 'gnews', 'serper', 'sarkariresult', 'google_drive_epaper'):
+            self.assertIn(pid, ids, f'missing provider entry {pid}')
         # shipped register approves nothing: no collection can ever start from it
         for e in reg['sources']:
             self.assertEqual(e['approval_status'], 'unverified')
@@ -208,6 +211,15 @@ class LayeringTests(unittest.TestCase):
             with self.assertRaises(authorization.SourceAuthorizationDenied):
                 official_sites.fetch_html('https://uppsc.up.nic.in/x')
             net.assert_not_called()
+
+    def test_authorization_denies_drive_token_and_pdf_when_hold_is_lifted(self):
+        from scripts.collectors import pdf_renderer
+        with patch('scripts.collectors.network_hold.require_source_collection_ready'):
+            with self.assertRaises(authorization.SourceAuthorizationDenied) as ctx:
+                pdf_renderer._load_drive_access_token('{}')
+            self.assertIn('NOT_APPROVED', str(ctx.exception))
+            with self.assertRaises(authorization.SourceAuthorizationDenied):
+                pdf_renderer._download_pdf_bytes('https://example.gov.in/a.pdf', 't')
 
     def test_authorization_denies_pdf_download_when_hold_is_lifted(self):
         with tempfile.TemporaryDirectory() as tmp, \
