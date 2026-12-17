@@ -14,7 +14,7 @@ import urllib.request
 from datetime import UTC, datetime
 from pathlib import Path
 
-from scripts.collectors import egress, network_hold
+from scripts.collectors import authorization, egress, network_hold
 from scripts.collectors.court_and_news import (
     NewsDigestItem,
     fetch_geoblocked_portal_updates_via_serper,
@@ -151,6 +151,7 @@ def format_morning_text_digest(items: list[NewsDigestItem], date_str: str, *, he
 def _try_download_official_pdf(url: str, dest_path: Path, max_bytes: int = 15 * 1024 * 1024) -> Path | None:
     """Safely download an official .pdf document if size and %PDF- header validate."""
     network_hold.require_source_collection_ready()
+    authorization.require_collection_authorized(url=url, method='https_fetch')
     parsed = urllib.parse.urlparse(url)
     host = (parsed.hostname or '').lower()
     if parsed.scheme not in {'http', 'https'} or not host.endswith(
@@ -304,6 +305,12 @@ def main() -> int:
         network_hold.require_source_collection_ready()
     except network_hold.SourceCollectionHeld:
         print('BLOCKED: collection requires verified controlled egress and source-specific rights.')
+        return 2
+
+    try:
+        authorization.load_register()
+    except authorization.SourceAuthorizationDenied:
+        print('BLOCKED: source authorization register unavailable or invalid (fail-closed).')
         return 2
 
     today = datetime.now(UTC).strftime('%Y-%m-%d')

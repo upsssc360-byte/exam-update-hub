@@ -104,7 +104,7 @@ class ProductionSafetyTests(unittest.TestCase):
 
     def test_gnews_429_circuits_only_optional_provider_for_current_run(self):
         err = urllib.error.HTTPError('https://gnews.invalid/', 429, 'rate limited', {}, None)
-        with patch('scripts.collectors.network_hold.require_source_collection_ready'), \
+        with patch('scripts.collectors.network_hold.require_source_collection_ready'), patch('scripts.collectors.authorization.require_collection_authorized'), \
              patch.object(court_and_news, '_GNEWS_RATE_LIMITED', False), \
              patch('scripts.collectors.egress.urlopen', side_effect=err) as request:
             self.assertEqual(court_and_news.fetch_gnews_student_items('synthetic'), [])

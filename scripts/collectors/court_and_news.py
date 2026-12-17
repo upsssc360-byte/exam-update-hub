@@ -12,7 +12,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 
-from scripts.collectors import egress, network_hold
+from scripts.collectors import authorization, egress, network_hold
 
 USER_AGENT = 'ExamUpdateHubCollector/1.0'
 
@@ -109,6 +109,7 @@ def fetch_pib_rss(lang: str = 'hi', limit: int = 8) -> list[NewsDigestItem]:
     url = f'https://pib.gov.in/RssMain.aspx?ModId=6&Lang={lang_code}&Regid=3'
     req = urllib.request.Request(url, headers={'User-Agent': USER_AGENT})
     network_hold.require_source_collection_ready()
+    authorization.require_collection_authorized(url=url, method='https_fetch')
     with egress.urlopen(req, timeout=15) as resp:
         root = ET.fromstring(resp.read().decode('utf-8', errors='ignore'))
     items: list[NewsDigestItem] = []
@@ -147,6 +148,7 @@ def fetch_gnews_student_items(api_key: str | None = None, *, lang: str = 'en', q
     else:
         url = f'https://gnews.io/api/v4/top-headlines?country=in&lang={lang}&max={limit}&apikey={key}'
     network_hold.require_source_collection_ready()
+    authorization.require_collection_authorized(url=url, method='https_fetch')
     try:
         with egress.urlopen(url, timeout=15) as resp:
             data = json.loads(resp.read().decode('utf-8'))
@@ -210,6 +212,7 @@ def _serper_search(query: str, *, api_key: str | None = None, num: int = 6, tbs:
         method='POST',
     )
     network_hold.require_source_collection_ready()
+    authorization.require_collection_authorized(url='https://google.serper.dev/search', method='https_fetch')
     try:
         with egress.urlopen(req, timeout=15) as resp:
             return list(json.loads(resp.read().decode('utf-8')).get('organic', []))
@@ -380,6 +383,7 @@ def _extract_official_link_from_page(detail_url: str) -> str | None:
         return None
     req = urllib.request.Request(detail_url, headers={'User-Agent': USER_AGENT})
     network_hold.require_source_collection_ready()
+    authorization.require_collection_authorized(url=detail_url, method='https_fetch')
     try:
         with egress.urlopen(req, timeout=8) as resp:
             html_body = resp.read(250_000).decode('utf-8', errors='ignore')
