@@ -13,15 +13,18 @@ import type { ExamUpdateRecord } from '../models/exam_update';
 import { isOfficialDomainUrl } from '../sources/registry';
 
 export const DEFAULT_GEMINI_FREE_MODELS: readonly string[] = [
-  'gemini-2.5-flash',
-  'gemini-2.5-flash-lite',
-  'gemini-2.0-flash',
+  'gemini-3.8-flash',
+  'gemini-4-hydrogen',
+  'gemini-3.6-flash',
+  'gemini-3.5-flash-lite',
+  'gemini-3.1-flash-lite',
+  'gemma-4',
 ];
 
 export const DEFAULT_GROQ_FREE_MODELS: readonly string[] = [
-  'llama-3.3-70b-versatile',
-  'llama-3.1-8b-instant',
-  'gemma2-9b-it',
+  'openai/gpt-oss-120b',
+  'openai/gpt-oss-20b',
+  'qwen/qwen3.8-27b',
 ];
 
 export interface AiCompletionRequest {
@@ -91,16 +94,29 @@ export function selectFreeGeminiModelsFromCatalog(
     const methods = m.supportedGenerationMethods ?? [];
     if (methods.length > 0 && !methods.includes('generateContent')) continue;
     const lower = rawName.toLowerCase();
-    if (!lower.includes('gemini') || !lower.includes('flash')) continue;
     if (/(?:embed|imagen|veo|tts|audio|live|thinking-exp|vision-only|aqa)/i.test(lower)) continue;
+    if (/gemini-(?:1\.|2\.0|2\.5)/i.test(lower)) continue;
+    const isFreeEligible =
+      (lower.includes('gemini') && (lower.includes('flash') || lower.includes('hydrogen'))) ||
+      lower.startsWith('gemma-4');
+    if (!isFreeEligible) continue;
     candidates.push(rawName);
   }
-  // Prefer newer non-preview/non-exp flash models first
+  // Prefer stable newer flash/hydrogen models over preview/exp/gemma fallbacks
   candidates.sort((a, b) => {
-    const aPreview = /(?:preview|exp|latest)/i.test(a) ? 1 : 0;
-    const bPreview = /(?:preview|exp|latest)/i.test(b) ? 1 : 0;
-    if (aPreview !== bPreview) return aPreview - bPreview;
-    return b.localeCompare(a);
+    const rank = (s: string) => {
+      let score = 0;
+      if (/^gemini-4/i.test(s)) score += 40;
+      else if (/^gemini-3\./i.test(s)) score += 35;
+      else if (/^gemini-/i.test(s)) score += 20;
+      else if (/^gemma-4/i.test(s)) score += 10;
+      if (/flash(?!-lite)/i.test(s)) score += 10;
+      if (/hydrogen/i.test(s)) score += 12;
+      if (/(?:preview|exp|latest)/i.test(s)) score -= 15;
+      return score;
+    };
+    const diff = rank(b) - rank(a);
+    return diff !== 0 ? diff : b.localeCompare(a);
   });
   return Array.from(new Set(candidates));
 }
@@ -119,14 +135,18 @@ export function selectFreeGroqModelsFromCatalog(
     if (!id) continue;
     const lower = id.toLowerCase();
     if (/(?:whisper|tts|playai|guard|safeguard|embed|vision-preview|orpheus)/i.test(lower)) continue;
-    if (/(?:llama|gemma|qwen|mixtral|deepseek)/i.test(lower)) {
+    if (/(?:gpt-oss|qwen|gemma|deepseek|mixtral)/i.test(lower)) {
       candidates.push(id);
     }
   }
-  // Prefer 70b/versatile/instant general chat models
+  // Prefer current Dec 2026 free-tier Groq chat models (gpt-oss-120b, gpt-oss-20b, qwen3.8-27b)
   candidates.sort((a, b) => {
     const score = (s: string) =>
-      (/versatile/i.test(s) ? 30 : 0) + (/instant/i.test(s) ? 20 : 0) + (/llama-3\.3/i.test(s) ? 15 : 0);
+      (/gpt-oss-120b/i.test(s) ? 40 : 0) +
+      (/gpt-oss-20b/i.test(s) ? 35 : 0) +
+      (/qwen3\.8/i.test(s) ? 30 : 0) +
+      (/gpt-oss/i.test(s) ? 15 : 0) +
+      (/qwen/i.test(s) ? 10 : 0);
     const diff = score(b) - score(a);
     return diff !== 0 ? diff : b.localeCompare(a);
   });

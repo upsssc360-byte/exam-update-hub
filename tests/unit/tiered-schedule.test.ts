@@ -114,11 +114,11 @@ describe('AI free-tier auto-model discovery and rotation', () => {
         return new Response(JSON.stringify({
           models: [
             { name: 'models/embedding-001', supportedGenerationMethods: ['embedContent'] },
-            { name: 'models/gemini-3.0-flash', supportedGenerationMethods: ['generateContent'] },
+            { name: 'models/gemini-4.2-flash', supportedGenerationMethods: ['generateContent'] },
           ],
         }), { status: 200 });
       }
-      if (u.includes('gemini-3.0-flash:generateContent')) {
+      if (u.includes('gemini-4.2-flash:generateContent')) {
         return new Response(JSON.stringify({
           candidates: [{
             content: {
@@ -154,7 +154,7 @@ describe('AI free-tier auto-model discovery and rotation', () => {
       transport,
     });
     expect(res.providerUsed).toBe('gemini');
-    expect(res.modelUsed).toBe('gemini-3.0-flash');
+    expect(res.modelUsed).toBe('gemini-4.2-flash');
     expect(res.aiVerified).toBe(true);
     expect(requestedUrls.some(u => u.endsWith('/v1beta/models'))).toBe(true);
   });
@@ -186,7 +186,7 @@ describe('AI free-tier auto-model discovery and rotation', () => {
     const transport = createHttpAiTransport({
       geminiApiKey: 'gem-primary',
       geminiApiKeys: ['gem-backup-1'],
-      geminiModels: ['gemini-2.5-flash'],
+      geminiModels: ['gemini-3.8-flash'],
       fetchImpl: mockFetch,
     });
     const res = await verifyNoticeWithOptionalAi({
@@ -201,25 +201,39 @@ describe('AI free-tier auto-model discovery and rotation', () => {
     expect(res.aiVerified).toBe(true);
   });
 
-  it('selects only free-tier chat/flash models from provider catalogs', () => {
-    const gem = selectFreeGeminiModelsFromCatalog([
-      { name: 'models/gemini-2.5-pro', supportedGenerationMethods: ['generateContent'] },
-      { name: 'models/gemini-2.5-flash-tts', supportedGenerationMethods: ['generateContent'] },
-      { name: 'models/gemini-2.5-flash', supportedGenerationMethods: ['generateContent'] },
-      { name: 'models/gemini-3.0-flash-preview', supportedGenerationMethods: ['generateContent'] },
+  it('selects only current Dec 2026 free-tier models from provider catalogs', () => {
+    expect(DEFAULT_GEMINI_FREE_MODELS[0]).toBe('gemini-3.8-flash');
+    expect(DEFAULT_GEMINI_FREE_MODELS).toContain('gemini-4-hydrogen');
+    expect(DEFAULT_GEMINI_FREE_MODELS).toContain('gemma-4');
+    expect(DEFAULT_GROQ_FREE_MODELS).toEqual([
+      'openai/gpt-oss-120b',
+      'openai/gpt-oss-20b',
+      'qwen/qwen3.8-27b',
     ]);
-    expect(gem).toEqual(['gemini-2.5-flash', 'gemini-3.0-flash-preview']);
+
+    const gem = selectFreeGeminiModelsFromCatalog([
+      { name: 'models/gemini-2.5-flash', supportedGenerationMethods: ['generateContent'] },
+      { name: 'models/gemini-embedding-2', supportedGenerationMethods: ['embedContent'] },
+      { name: 'models/gemini-3.8-flash', supportedGenerationMethods: ['generateContent'] },
+      { name: 'models/gemini-4-hydrogen', supportedGenerationMethods: ['generateContent'] },
+      { name: 'models/gemma-4', supportedGenerationMethods: ['generateContent'] },
+    ]);
+    expect(gem).toEqual(['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemma-4']);
 
     const groq = selectFreeGroqModelsFromCatalog([
-      { id: 'whisper-large-v3', active: true },
-      { id: 'llama-3.1-8b-instant', active: true },
-      { id: 'llama-3.3-70b-versatile', active: true },
+      { id: 'whisper-large-v3-turbo', active: true },
+      { id: 'openai/gpt-oss-safeguard-20b', active: true },
+      { id: 'meta-llama/llama-prompt-guard-2-86m', active: true },
+      { id: 'qwen/qwen3.8-27b', active: true },
+      { id: 'openai/gpt-oss-20b', active: true },
+      { id: 'openai/gpt-oss-120b', active: true },
       { id: 'llama-retired', active: false },
     ]);
-    expect(groq[0]).toBe('llama-3.3-70b-versatile');
-    expect(groq).toContain('llama-3.1-8b-instant');
-    expect(groq).not.toContain('whisper-large-v3');
-    expect(groq).not.toContain('llama-retired');
+    expect(groq).toEqual([
+      'openai/gpt-oss-120b',
+      'openai/gpt-oss-20b',
+      'qwen/qwen3.8-27b',
+    ]);
   });
 
   it('includes Join Now @examupdatehub1 footer and hashtags in Telegram messages', () => {
