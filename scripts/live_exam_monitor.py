@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Official Indian Exam Portal Monitor (Central + 28 States + 8 UTs + Courts) -> @examupdatehub1."""
+"""Official Indian Exam Portal Monitor (59 portals) -> @examupdatehub1."""
 from __future__ import annotations
 
 import argparse
@@ -22,7 +22,10 @@ from pathlib import Path
 
 import yaml
 
-from scripts.collectors.pdf_renderer import DEFAULT_WATERMARK_TEXT, render_pdf_first_page
+from scripts.collectors.pdf_renderer import (
+    DEFAULT_WATERMARK_TEXT,
+    render_pdf_first_page,
+)
 
 UA = 'Mozilla/5.0 (compatible; ExamUpdateHub/1.0; +https://t.me/examupdatehub1)'
 OFFICIAL_SUFFIXES = ('.gov.in', '.nic.in', '.ac.in', '.org.in')
@@ -59,15 +62,18 @@ TIER2_IDS = frozenset({
 })
 
 NOISE_RE = re.compile(
-    r'\b(?:tender|niq|nit\s+no|quotation|rfp|transfer\s+order|posting\s+order|pension)\b|निविदा|टेंडर',
+    r'\b(?:tender|niq|nit\s+no|quotation|rfp|transfer\s+order|'
+    r'posting\s+order|pension)\b|निविदा|टेंडर',
     re.I,
 )
 EXAM_RE = re.compile(
-    r'\b(?:recruit|vacanc|advt|admit\s*card|hall\s*ticket|result|merit|cut-?off|answer\s*key|'
-    r'exam|schedule|calendar|syllabus|corrigendum|court|notice|selection|district\s+information\s+slip)\b|'
+    r'\b(?:recruit|vacanc|advt|admit\s*card|hall\s*ticket|result|merit|cut-?off|'
+    r'answer\s*key|exam|schedule|calendar|syllabus|corrigendum|court|notice|'
+    r'selection|district\s+information\s+slip)\b|'
     r'भर्ती|विज्ञापन|प्रवेश\s+पत्र|परिणाम|उत्तर\s+कुंजी|परीक्षा|शुद्धिपत्र|सूचना',
     re.I,
 )
+LINK_RE = re.compile(r'<a\b[^>]*href=["\']([^"\']+)["\'][^>]*>(.*?)</a>', re.I | re.S)
 
 
 def _short_org_label(full_name: str, fallback: str) -> str:
@@ -79,11 +85,12 @@ def _short_org_label(full_name: str, fallback: str) -> str:
 
 
 def load_all_portals() -> list[tuple[str, str, str]]:
-    """Load Central + all 39 State/UT + all 6 Court official portals from national_directory."""
+    """Load Central + 39 State/UT + 6 Court official portals."""
     portals: list[tuple[str, str, str]] = list(CENTRAL_PORTALS)
     seen_ids = {pid for pid, _, _ in portals}
+    nd_dir = REPO_ROOT / 'config' / 'national_directory'
 
-    states_yaml = REPO_ROOT / 'config' / 'national_directory' / 'states_and_uts.yaml'
+    states_yaml = nd_dir / 'states_and_uts.yaml'
     if states_yaml.exists():
         data = yaml.safe_load(states_yaml.read_text(encoding='utf-8')) or {}
         for jur in data.get('jurisdictions', []):
@@ -93,16 +100,20 @@ def load_all_portals() -> list[tuple[str, str, str]]:
                 url = str(src.get('official_url', '')).strip()
                 if not sid or not url or sid in seen_ids:
                     continue
-                org_raw = str(src.get('organization') or src.get('board_name') or jname).strip()
+                org_raw = str(
+                    src.get('organization') or src.get('board_name') or jname
+                ).strip()
                 portals.append((sid, _short_org_label(org_raw, sid), url))
                 seen_ids.add(sid)
 
-    courts_yaml = REPO_ROOT / 'config' / 'national_directory' / 'court_legal_sources.yaml'
+    courts_yaml = nd_dir / 'court_legal_sources.yaml'
     if courts_yaml.exists():
         data = yaml.safe_load(courts_yaml.read_text(encoding='utf-8')) or {}
         for src in data.get('court_sources', []):
             sid = str(src.get('id', '')).strip()
-            url = str(src.get('orders_section_url') or src.get('official_url') or '').strip()
+            url = str(
+                src.get('orders_section_url') or src.get('official_url') or ''
+            ).strip()
             if not sid or not url or sid in seen_ids:
                 continue
             cname = str(src.get('court_name', sid)).strip()
@@ -128,7 +139,7 @@ def select_due_portals(
     now_ist: datetime,
     all_portals: bool = False,
 ) -> list[tuple[str, str, str]]:
-    """Select portals due in this 10-min slot (5:00-5:15 AM IST sweeps all tiers)."""
+    """Select portals due in this 10-min slot (5:00-5:15 AM IST sweeps all)."""
     if all_portals or (now_ist.hour == 5 and now_ist.minute < 15):
         return portals
     slot = (now_ist.hour * 60 + now_ist.minute) // 10
@@ -162,13 +173,18 @@ def is_sleep_hours_ist(now_ist: datetime | None = None) -> bool:
     return ist.hour >= 23 or ist.hour < 5
 
 
-def fetch_bytes(url: str, allowed_hosts: frozenset[str], timeout: int = 12) -> bytes | None:
+def fetch_bytes(
+    url: str, allowed_hosts: frozenset[str], timeout: int = 12
+) -> bytes | None:
     if not is_official(url, allowed_hosts):
         return None
     req = urllib.request.Request(url, headers={'User-Agent': UA})
+    ctx = ssl.create_default_context()
     try:
-        with urllib.request.urlopen(req, timeout=timeout, context=ssl.create_default_context()) as r:
-            return r.read(12 * 1024 * 1024) if is_official(r.geturl(), allowed_hosts) else None
+        with urllib.request.urlopen(req, timeout=timeout, context=ctx) as r:
+            if is_official(r.geturl(), allowed_hosts):
+                return r.read(12 * 1024 * 1024)
+            return None
     except http.client.IncompleteRead as exc:
         return exc.partial
     except (urllib.error.URLError, TimeoutError, OSError, ssl.SSLError):
@@ -177,7 +193,10 @@ def fetch_bytes(url: str, allowed_hosts: frozenset[str], timeout: int = 12) -> b
 
 def classify(title: str) -> tuple[str, str, str]:
     low = title.lower()
-    if any(k in low for k in ('admit card', 'hall ticket', 'district information slip', 'प्रवेश पत्र')):
+    admit_keys = (
+        'admit card', 'hall ticket', 'district information slip', 'प्रवेश पत्र'
+    )
+    if any(k in low for k in admit_keys):
         return '🎫', 'एडमिट कार्ड अपडेट', '#AdmitCard'
     if any(k in low for k in ('result', 'merit', 'selected', 'परिणाम')):
         return '🏆', 'परीक्षा परिणाम अपडेट', '#Result'
@@ -192,18 +211,20 @@ def classify(title: str) -> tuple[str, str, str]:
 
 def build_caption(org: str, title: str, url: str, has_img: bool) -> str:
     emoji, label, tag = classify(title)
-    today_ist = (datetime.now(UTC) + timedelta(hours=5, minutes=30)).strftime('%d %b %Y')
+    ist_now = datetime.now(UTC) + timedelta(hours=5, minutes=30)
+    today_ist = ist_now.strftime('%d %b %Y')
     link_label = (
         f'आधिकारिक PDF डाउनलोड करें ({html.escape(org)})'
         if has_img
         else f'आधिकारिक नोटिस देखें ({html.escape(org)})'
     )
+    org_tag = re.sub(r'[^A-Za-z0-9]', '', org)
     return (
         f'{emoji} <b>{html.escape(org)} | {label}</b>\n\n'
         f'<b>{html.escape(title)}</b>\n\n'
         f'📅 <b>दिनांक:</b> <i>{today_ist}</i>\n'
         f'🔗 <a href="{html.escape(url)}">{link_label}</a>\n\n'
-        f'#{re.sub(r"[^A-Za-z0-9]", "", org)} {tag} #ExamUpdateHub\n'
+        f'#{org_tag} {tag} #ExamUpdateHub\n'
         f'📢 <b>Join Now:</b> @examupdatehub1 | https://t.me/examupdatehub1'
     )[:1024]
 
@@ -221,10 +242,14 @@ def send_photo(token: str, chat_id: str, png: Path, caption: str, fname: str) ->
         + b'\r\n'
     )
     parts.append(f'--{b}--\r\n'.encode())
+    headers = {
+        'Content-Type': f'multipart/form-data; boundary={b}',
+        'User-Agent': UA,
+    }
     req = urllib.request.Request(
         f'https://api.telegram.org/bot{token}/sendPhoto',
         data=b''.join(parts),
-        headers={'Content-Type': f'multipart/form-data; boundary={b}', 'User-Agent': UA},
+        headers=headers,
         method='POST',
     )
     with urllib.request.urlopen(req, timeout=25) as r:
@@ -232,7 +257,8 @@ def send_photo(token: str, chat_id: str, png: Path, caption: str, fname: str) ->
 
 
 def send_text(token: str, chat_id: str, text: str) -> bool:
-    data = json.dumps({'chat_id': chat_id, 'text': text, 'parse_mode': 'HTML'}).encode()
+    payload = {'chat_id': chat_id, 'text': text, 'parse_mode': 'HTML'}
+    data = json.dumps(payload).encode()
     req = urllib.request.Request(
         f'https://api.telegram.org/bot{token}/sendMessage',
         data=data,
@@ -268,7 +294,11 @@ def main() -> int:
     print(f'PORTALS: total={len(all_portals)}, checking={len(due_portals)}')
 
     state_path = Path(args.state_file)
-    known = set(json.loads(state_path.read_text()).get('hashes', [])) if state_path.exists() else set()
+    known = (
+        set(json.loads(state_path.read_text()).get('hashes', []))
+        if state_path.exists()
+        else set()
+    )
     first_run = len(known) == 0
     sent = 0
 
@@ -286,13 +316,19 @@ def main() -> int:
                 continue
             page = raw.decode('utf-8', errors='replace')
             seen_u: set[str] = set()
-            for m in re.finditer(r'<a\b[^>]*href=["\']([^"\']+)["\'][^>]*>(.*?)</a>', page, re.I | re.S):
+            for m in LINK_RE.finditer(page):
                 href = html.unescape(m.group(1)).strip()
-                title = re.sub(r'\s+', ' ', re.sub(r'<[^>]+>', ' ', html.unescape(m.group(2)))).strip()
+                raw_txt = re.sub(r'<[^>]+>', ' ', html.unescape(m.group(2)))
+                title = re.sub(r'\s+', ' ', raw_txt).strip()
                 abs_url = urllib.parse.urljoin(base_url, href)
-                if not is_official(abs_url, allowed_hosts) or abs_url in seen_u or len(title) < 12:
+                if (
+                    not is_official(abs_url, allowed_hosts)
+                    or abs_url in seen_u
+                    or len(title) < 12
+                ):
                     continue
-                if NOISE_RE.search(title) or ('.pdf' not in abs_url.lower() and not EXAM_RE.search(title)):
+                is_pdf = '.pdf' in abs_url.lower()
+                if NOISE_RE.search(title) or (not is_pdf and not EXAM_RE.search(title)):
                     continue
                 seen_u.add(abs_url)
                 h = hashlib.sha256(f'{org}|{abs_url}'.encode()).hexdigest()
@@ -303,7 +339,7 @@ def main() -> int:
                         known.add(h)
                     continue
                 png_path = None
-                if '.pdf' in abs_url.lower():
+                if is_pdf:
                     pdf_raw = fetch_bytes(abs_url, allowed_hosts, timeout=18)
                     if pdf_raw and pdf_raw[:4] == b'%PDF':
                         pdf_f = tmp / f'{sid}_{sent}.pdf'
@@ -315,8 +351,9 @@ def main() -> int:
                             watermark_text=DEFAULT_WATERMARK_TEXT,
                         )
                 cap = build_caption(org, title[:220], abs_url, bool(png_path))
+                fname = f'{org}_@examupdatehub1.png'
                 ok = (
-                    send_photo(token, chat_id, png_path, cap, f'{org}_@examupdatehub1.png')
+                    send_photo(token, chat_id, png_path, cap, fname)
                     if png_path
                     else send_text(token, chat_id, cap)
                 )
