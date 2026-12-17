@@ -83,15 +83,13 @@ def classify(title: str) -> tuple[str, str, str]:
 
 def build_caption(org: str, title: str, url: str, has_img: bool) -> str:
     emoji, label, tag = classify(title)
-    now_ist = (datetime.now(UTC) + timedelta(hours=5, minutes=30)).strftime('%d %b %Y, %I:%M %p IST')
-    doc_line = '📄 <i>आधिकारिक PDF का 1st Page ऊपर देखें</i>' if has_img else '🌐 <i>आधिकारिक पोर्टल सूचना</i>'
+    today_ist = (datetime.now(UTC) + timedelta(hours=5, minutes=30)).strftime('%d %b %Y')
+    link_label = f'आधिकारिक PDF डाउनलोड करें ({html.escape(org)})' if has_img else f'आधिकारिक नोटिस देखें ({html.escape(org)})'
     return (
-        f'{emoji} <b>{html.escape(org)} | {label}</b> ✔️\n\n'
+        f'{emoji} <b>{html.escape(org)} | {label}</b>\n\n'
         f'<b>{html.escape(title)}</b>\n\n'
-        f'{doc_line}\n'
-        f'📅 <b>अपडेट समय:</b> <i>{now_ist}</i>\n'
-        f'🔗 <a href="{html.escape(url)}">आधिकारिक नोटिस / PDF देखें ({html.escape(org)})</a>\n\n'
-        f'⚠️ <i>कृपया आधिकारिक वेबसाइट पर विवरण अवश्य सत्यापित करें।</i>\n\n'
+        f'📅 <b>दिनांक:</b> <i>{today_ist}</i>\n'
+        f'🔗 <a href="{html.escape(url)}">{link_label}</a>\n\n'
         f'#{re.sub(r"[^A-Za-z0-9]", "", org)} {tag} #ExamUpdateHub\n'
         f'📢 <b>Join Now:</b> @examupdatehub1 | https://t.me/examupdatehub1'
     )[:1024]
