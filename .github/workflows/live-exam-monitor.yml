@@ -37,7 +37,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq fonts-noto-core fonts-lohit-deva fonts-dejavu-core
           python -m pip install --quiet pymupdf google-auth pyyaml
-      - uses: actions/cache@0c45773b623bea8c8e75f6c82b208c3cf94ea4f9
+      - uses: actions/cache@v4
         with:
           path: state/published_hashes.json
           key: live-exam-hashes-${{ github.run_id }}
