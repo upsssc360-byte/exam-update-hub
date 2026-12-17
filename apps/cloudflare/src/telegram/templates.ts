@@ -142,7 +142,7 @@ export function renderTelegramPostHtml(
   const lines: string[] = [];
 
   if (kind === 'new_recruitment') {
-    lines.push(`<b>EXAM UPDATE HUB | नई भर्ती सूचना</b> [${badge}]`);
+    lines.push(`🔥 <b>EXAM UPDATE HUB | नई भर्ती सूचना</b> [${badge}]`);
     lines.push(`<b>${org} — ${exam}</b>`);
     lines.push('');
     lines.push(`<b>सूचना:</b> ${title}`);
@@ -158,20 +158,20 @@ export function renderTelegramPostHtml(
     }
     if (input.applicationFee) lines.push(`<b>आवेदन शुल्क (सत्यापित):</b> ${escapeTelegramHtml(input.applicationFee)}`);
   } else if (kind === 'admit_card') {
-    lines.push(`<b>EXAM UPDATE HUB | एडमिट कार्ड अपडेट</b> [${badge}]`);
+    lines.push(`🎫 <b>EXAM UPDATE HUB | एडमिट कार्ड अपडेट</b> [${badge}]`);
     lines.push(`<b>${org} — ${exam}</b>`);
     lines.push('');
     lines.push(`<b>सूचना:</b> ${title}`);
     if (input.examDateOrShift) lines.push(`<b>परीक्षा तिथि:</b> ${escapeTelegramHtml(input.examDateOrShift)}`);
     lines.push(`<b>एडमिट कार्ड स्थिति:</b> आधिकारिक पोर्टल पर उपलब्ध / जारी`);
   } else if (kind === 'result') {
-    lines.push(`<b>EXAM UPDATE HUB | परीक्षा परिणाम अपडेट</b> [${badge}]`);
+    lines.push(`🏆 <b>EXAM UPDATE HUB | परीक्षा परिणाम अपडेट</b> [${badge}]`);
     lines.push(`<b>${org} — ${exam}</b>`);
     lines.push('');
     lines.push(`<b>परिणाम सूचना:</b> ${title}`);
     if (input.nextStageInfo) lines.push(`<b>अगला चरण:</b> ${escapeTelegramHtml(input.nextStageInfo)}`);
   } else if (kind === 'answer_key') {
-    lines.push(`<b>EXAM UPDATE HUB | उत्तर कुंजी (Answer Key) अपडेट</b> [${badge}]`);
+    lines.push(`📝 <b>EXAM UPDATE HUB | उत्तर कुंजी (Answer Key) अपडेट</b> [${badge}]`);
     lines.push(`<b>${org} — ${exam}</b>`);
     lines.push('');
     lines.push(`<b>सूचना:</b> ${title}`);
@@ -179,14 +179,14 @@ export function renderTelegramPostHtml(
       lines.push(`<b>आपत्ति अंतिम तिथि:</b> ${escapeTelegramHtml(record.applicationDeadline.slice(0, 10))}`);
     }
   } else if (kind === 'last_date_reminder') {
-    lines.push(`<b>EXAM UPDATE HUB | अंतिम तिथि अनुस्मारक (Last Date Reminder)</b> [${badge}]`);
+    lines.push(`⏰ <b>EXAM UPDATE HUB | अंतिम तिथि अनुस्मारक (Last Date Reminder)</b> [${badge}]`);
     lines.push(`<b>${org} — ${exam}</b>`);
     lines.push('');
     lines.push(`<b>सूचना:</b> ${title}`);
     lines.push(`<b>अंतिम तिथि:</b> ${escapeTelegramHtml(formatDateLabel(record.applicationDeadline))}`);
   } else if (kind === 'exam_postponed') {
     const label = record.category === 'exam_cancellation' ? 'परीक्षा निरस्तीकरण (Cancelled)' : 'परीक्षा स्थगन (Postponed)';
-    lines.push(`<b>EXAM UPDATE HUB | ${label}</b> [${badge}]`);
+    lines.push(`📅 <b>EXAM UPDATE HUB | ${label}</b> [${badge}]`);
     lines.push(`<b>${org} — ${exam}</b>`);
     lines.push('');
     lines.push(`<b>आधिकारिक सूचना:</b> ${title}`);
@@ -196,7 +196,7 @@ export function renderTelegramPostHtml(
       input.courtStage === 'pending_case' || record.category === 'court_case'
         ? 'लंबित न्यायालय मामला (Pending Case — अंतिम आदेश नहीं)'
         : 'आधिकारिक न्यायालय आदेश (Court Order)';
-    lines.push(`<b>EXAM UPDATE HUB | न्यायालय अपडेट — ${stageLabel}</b> [${badge}]`);
+    lines.push(`⚖️ <b>EXAM UPDATE HUB | न्यायालय अपडेट — ${stageLabel}</b> [${badge}]`);
     lines.push(`<b>${org} — ${exam}</b>`);
     lines.push('');
     if (input.courtName) lines.push(`<b>न्यायालय:</b> ${escapeTelegramHtml(input.courtName)}`);
@@ -230,15 +230,15 @@ export function renderTelegramPostHtml(
 
   const suffixLines: string[] = [
     '',
-    `<b>प्रकाशन तिथि:</b> ${pubDate}`,
-    `<b>आधिकारिक स्रोत:</b> ${org}`,
+    `📅 <b>प्रकाशन तिथि:</b> <i>${pubDate}</i>`,
+    `🏛️ <b>आधिकारिक स्रोत:</b> <i>${org}</i>`,
     `<b>आधिकारिक लिंक:</b> <a href="${actionUrl}">यहाँ देखें</a>`,
   ];
   if (docUrl && docUrl !== actionUrl) {
     suffixLines.push(`<b>आधिकारिक PDF/नोटिस:</b> <a href="${docUrl}">दस्तावेज़ खोलें</a>`);
   }
   suffixLines.push('');
-  suffixLines.push(`<i>नोट: किसी भी निर्णय से पहले आधिकारिक वेबसाइट पर विवरण अवश्य सत्यापित करें।</i>`);
+  suffixLines.push(`⚠️ <i>नोट: किसी भी निर्णय से पहले आधिकारिक वेबसाइट पर विवरण अवश्य सत्यापित करें।</i>`);
   suffixLines.push(buildExamHashtags(record));
   suffixLines.push(CHANNEL_JOIN_FOOTER_HTML);
 
@@ -251,13 +251,13 @@ export function renderTelegramPostHtml(
       ? `${escapedSummary.slice(0, maxSummaryBudget - 1)}…`
       : escapedSummary;
     lines.push('');
-    lines.push(`<b>सारांश (Hindi):</b> ${boundedSummary}`);
+    lines.push(`📌 <b>सारांश (Hindi):</b> <i>${boundedSummary}</i>`);
   }
   if (input.englishSummary) {
     const remaining = Math.max(80, 4096 - lines.join('\n').length - suffix.length - 30);
     const escapedEn = escapeTelegramHtml(input.englishSummary);
     const boundedEn = escapedEn.length > remaining ? `${escapedEn.slice(0, remaining - 1)}…` : escapedEn;
-    lines.push(`<b>Summary (English):</b> ${boundedEn}`);
+    lines.push(`📝 <b>Summary (English):</b> <i>${boundedEn}</i>`);
   }
 
   const full = `${lines.join('\n')}\n${suffix}`;
@@ -286,7 +286,7 @@ export function renderConciseChannelNoticeHtml(input: TemplateRenderInput): stri
     lines.push(`📅 <b>अंतिम तिथि:</b> ${escapeTelegramHtml(record.applicationDeadline.slice(0, 10))}`);
   }
   if (input.hindiSummary) {
-    lines.push(escapeTelegramHtml(input.hindiSummary.slice(0, 500)));
+    lines.push(`<i>${escapeTelegramHtml(input.hindiSummary.slice(0, 500))}</i>`);
   }
   lines.push(`🔗 <a href="${actionUrl}">आधिकारिक लिंक देखें</a>${docUrl && docUrl !== actionUrl ? ` | <a href="${docUrl}">PDF</a>` : ''}`);
   lines.push('');
