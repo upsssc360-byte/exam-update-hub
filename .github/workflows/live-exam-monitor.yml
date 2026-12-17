@@ -1,0 +1,54 @@
+name: Live Exam Monitor (Every 10 Min)
+
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+    inputs:
+      max_posts:
+        description: Max posts in this run
+        required: false
+        default: '2'
+      ignore_quiet_hours:
+        description: Ignore 11 PM - 5 AM IST sleep
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: live-exam-monitor
+  cancel-in-progress: false
+
+jobs:
+  run-monitor:
+    runs-on: ubuntu-latest
+    environment: production
+    if: vars.ENABLE_AUTOMATED_COLLECTION == 'true' && vars.PUBLISH_PUBLIC_CHANNEL == 'true'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Install PyMuPDF and Hindi fonts
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq fonts-noto-core fonts-lohit-deva fonts-dejavu-core
+          python -m pip install --quiet pymupdf
+      - uses: actions/cache@0c45773b623bea8c8e75f6c82b208c3cf94ea4f9
+        with:
+          path: state/published_hashes.json
+          key: live-exam-hashes-${{ github.run_id }}
+          restore-keys: live-exam-hashes-
+      - name: Check official portals and publish
+        env:
+          TELEGRAM_EXAM_ALERT_BOT_TOKEN: ${{ secrets.TELEGRAM_EXAM_ALERT_BOT_TOKEN }}
+          TELEGRAM_EXAM_CHAT_ID: ${{ vars.TELEGRAM_EXAM_CHAT_ID }}
+          INPUT_MAX_POSTS: ${{ inputs.max_posts }}
+          INPUT_IGNORE_QUIET: ${{ inputs.ignore_quiet_hours }}
+        run: |
+          FLAGS=""
+          if [ "${INPUT_IGNORE_QUIET}" = "true" ]; then FLAGS="--ignore-quiet-hours"; fi
+          python -m scripts.live_exam_monitor --max-posts "${INPUT_MAX_POSTS:-2}" ${FLAGS}
