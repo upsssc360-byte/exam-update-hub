@@ -198,7 +198,19 @@ jobs:
           TELEGRAM_EXAM_CHAT_ID: ${{ vars.TELEGRAM_EXAM_CHAT_ID }}
           TELEGRAM_MONITOR_CHAT_ID: ${{ vars.TELEGRAM_MONITOR_CHAT_ID }}
         run: |
-          node scripts/staging/telegram_preflight.mjs
+          node -e '
+          (async () => {
+            const token = (process.env.TELEGRAM_EXAM_ALERT_BOT_TOKEN || "").trim();
+            const chat = (process.env.TELEGRAM_EXAM_CHAT_ID || "").trim();
+            const me = await (await fetch(`https://api.telegram.org/bot${token}/getMe`)).json();
+            if (!me.ok) throw new Error("getMe failed");
+            const cm = await (await fetch(`https://api.telegram.org/bot${token}/getChatMember?chat_id=${encodeURIComponent(chat)}&user_id=${me.result.id}`)).json();
+            if (!cm.ok || cm.result.status !== "administrator" || !cm.result.can_post_messages) {
+              throw new Error("Bot is missing post permission in " + chat);
+            }
+            console.log("VERIFIED:", me.result.username, "can post in", chat);
+          })();
+          '
 
       - name: Cleanup ephemeral generated config
         if: always()
