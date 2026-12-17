@@ -6,9 +6,9 @@ with a non-overlapping 'Join Now: @examupdatehub1' footer strip.
 """
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from collections.abc import Sequence
 
 import pymupdf
 
