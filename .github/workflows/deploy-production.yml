@@ -124,9 +124,9 @@ jobs:
             main: "src/index.ts",
             compatibility_date: "2026-12-01",
             assets: {
-              directory: "../web/dist",
-              binding: "ASSETS",
-              not_found_handling: "single-page-application"
+              directory: "../dashboard/dist",
+              not_found_handling: "single-page-application",
+              run_worker_first: ["/health", "/api/*"]
             },
             triggers: {
               crons: ["*/10 * * * *"]
@@ -166,7 +166,7 @@ jobs:
 
       - name: Build dashboard frontend
         if: inputs.deploy_worker
-        run: npm run build:web
+        run: npm run build
 
       - name: Deploy production Cloudflare Worker & Dashboard
         if: inputs.deploy_worker
