@@ -246,6 +246,12 @@ jobs:
           console.log("Generated ephemeral staging-only wrangler.jsonc (Worker + Dashboard assets).");
           '
 
+      - name: Export pre-migration staging D1 backup (SHA-256 verified)
+        if: inputs.apply_migrations == true
+        run: |
+          npx wrangler d1 export exam-update-hub-staging-db --env staging --remote --output /tmp/staging-d1-pre-migration-backup.sql --config apps/cloudflare/wrangler.jsonc
+          sha256sum /tmp/staging-d1-pre-migration-backup.sql | awk '{print "PASS: pre-migration D1 backup SHA-256=" $1}'
+
       - name: Apply pending D1 migrations to verified staging
         if: inputs.apply_migrations == true
         run: |
@@ -258,6 +264,7 @@ jobs:
           PRODUCTION_ADMIN_API_TOKEN: ${{ secrets.ADMIN_API_TOKEN }}
           STAGING_TELEGRAM_BOT_TOKEN: ${{ secrets.STAGING_TELEGRAM_BOT_TOKEN }}
           PRODUCTION_TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_EXAM_ALERT_BOT_TOKEN }}
+          SAFETY_ALERT_WEBHOOK_URL: ${{ secrets.SAFETY_ALERT_WEBHOOK_URL }}
         run: |
           node -e '
           const { spawnSync } = require("child_process");
@@ -271,6 +278,10 @@ jobs:
             process.exit(1);
           }
           const payload = { ADMIN_API_TOKEN: stagingAdmin, TELEGRAM_EXAM_ALERT_BOT_TOKEN: stagingBot };
+          const alertWebhook = (process.env.SAFETY_ALERT_WEBHOOK_URL || "").trim();
+          if (alertWebhook) {
+            payload.SAFETY_ALERT_WEBHOOK_URL = alertWebhook;
+          }
           console.log(`Uploading staging Worker secrets via stdin (${Object.keys(payload).join(", ")})...`);
           const res = spawnSync(
             "npx",
