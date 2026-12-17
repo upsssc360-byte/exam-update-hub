@@ -17,3 +17,19 @@
 | 10 | Unresolved findings | F-1 (CRITICAL, process — independent review gap), F-4 (INFO), F-5 (INFO), F-6 (LOW), PHASE8-REVIEW (HIGH, independent verification of 0019), Phase 5 C-1 (network perimeter), rights authenticity, Telegram staging, hosted D1/backup, dead-man, operational correction drill — see `docs/FINAL_SECURITY_RELEASE_GATE.md` register |
 
 **Status labels to preserve in any verdict:** Python egress guard VERIFIED LOCALLY ONLY · network-level egress BLOCKED · rights authenticity BLOCKED · hosted D1/backup NOT TESTED · Telegram staging NOT CONFIGURED · production BLOCKED.
+
+---
+
+## Phase 19 addendum (2026-12-16) — new artifacts for the reviewer
+
+Review head: **the PR #26 head at review time** (authoritative; this addendum does not pin a SHA). Reviewer eligibility unchanged: separate from every implementing session; verdict → new dated document.
+
+| # | Topic | Phase 19 additions |
+|---|---|---|
+| A | Blocker register | `docs/PHASE19_BLOCKER_REGISTER.md` — 14 blockers, exact evidence, one owner action each (start here) |
+| B | Controlled egress (layer 2) | `scripts/egress_gateway/gateway.py` + `config/egress_policy.yaml` (ships empty = deny-all) + `deploy/nftables/egress-gateway.nft` + `deploy/nftables/README.md` (9-row adversarial checklist; **authored, not live-validated**); `scripts/collectors/egress.py` now asserts the **connected peer** equals the validated IP (`getpeername` → `peer_mismatch` before TLS); tests `tests/unit/test_egress_gateway.py` (23) + extended `test_egress_guard.py` |
+| C | Source authorization | `config/source_authorization_register.yaml` (41 entries, **all unverified — approves nothing**) + `scripts/collectors/authorization.py` fail-closed gate wired after the hard hold at 7 fetch points + `tests/unit/test_source_authorization.py` (21) |
+| D | Owner-run closures | `docs/PHASE19_OWNER_CLOUDFLARE_STAGING_PROCEDURE.md` (hosted D1/backup/rollback) · `docs/PHASE19_OWNER_TELEGRAM_STAGING_PROCEDURE.md` (private staging matrix incl. H-2) |
+| E | Test counts at Phase 19 | Python **158/158** (egress guard 19 + gateway 23 + authorization 21 + source authority 12 + journal suites) · Node 251/251 + tsc + build · ruff + 3 validators + gitleaks clean |
+
+Status labels unchanged: network-level egress **BLOCKED until the nftables/gateway checklist is witnessed** · rights authenticity **BLOCKED (register approves nothing)** · hosted D1/backup **NOT TESTED** · Telegram staging **NOT CONFIGURED** · independent review **PENDING** · production **BLOCKED**.
