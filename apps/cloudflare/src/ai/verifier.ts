@@ -354,8 +354,8 @@ function buildDeterministicSummary(record: ExamUpdateRecord, sourceText: string)
     .map(m => m[0])
     .slice(0, 8);
 
-  const hindiSummary = `${record.organization} ने "${record.title}" (${record.examName}) से संबंधित आधिकारिक सूचना जारी की है। कृपया विस्तृत जानकारी के लिए आधिकारिक लिंक देखें।`;
-  const englishSummary = `${record.organization} published an official update: ${record.title}. Verify exact dates on the official link.`;
+  const hindiSummary = `${record.organization} ने "${record.title}" (${record.examName}) से संबंधित आधिकारिक सूचना जारी की है। विस्तृत विवरण नीचे दिए गए आधिकारिक नोटिस में देखें।`;
+  const englishSummary = `${record.organization} published an official update: ${record.title}. Check the official notice link below for complete details.`;
 
   return {
     providerUsed: 'deterministic_fallback',
