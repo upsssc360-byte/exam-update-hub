@@ -18,7 +18,7 @@ import {
 import {
   CHANNEL_JOIN_FOOTER_HTML,
   renderConciseChannelNoticeHtml,
-  renderTelegramTemplateHtml,
+  renderTelegramPostHtml,
 } from '../../apps/cloudflare/src/telegram/templates';
 
 const sampleRecord: ExamUpdateRecord = {
@@ -223,7 +223,7 @@ describe('AI free-tier auto-model discovery and rotation', () => {
   });
 
   it('includes Join Now @examupdatehub1 footer and hashtags in Telegram messages', () => {
-    const full = renderTelegramTemplateHtml({ record: sampleRecord });
+    const full = renderTelegramPostHtml({ record: sampleRecord });
     const concise = renderConciseChannelNoticeHtml({ record: sampleRecord });
     expect(full).toContain(CHANNEL_JOIN_FOOTER_HTML);
     expect(full).toContain('#UPSSSC');
