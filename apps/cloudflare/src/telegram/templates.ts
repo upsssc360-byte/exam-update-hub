@@ -119,7 +119,7 @@ export function mapCategoryToTemplateKind(category: ExamUpdateCategory): Telegra
 }
 
 function formatDateLabel(isoOrNull: string | null): string {
-  if (!isoOrNull) return 'आधिकारिक तिथि अलग से निर्दिष्ट नहीं (सूचना देखें)';
+  if (!isoOrNull) return 'आधिकारिक सूचना देखें';
   return isoOrNull.slice(0, 10);
 }
 
@@ -148,7 +148,7 @@ export function renderTelegramPostHtml(
     lines.push(`<b>सूचना:</b> ${title}`);
     if (input.postName) lines.push(`<b>पद:</b> ${escapeTelegramHtml(input.postName)}`);
     if (typeof input.totalVacancies === 'number') {
-      lines.push(`<b>कुल पद (सत्यापित):</b> ${input.totalVacancies}`);
+      lines.push(`<b>कुल पद:</b> ${input.totalVacancies}`);
     }
     if (input.qualification) lines.push(`<b>योग्यता:</b> ${escapeTelegramHtml(input.qualification)}`);
     if (input.applicationStartDate || record.applicationDeadline) {
@@ -156,7 +156,7 @@ export function renderTelegramPostHtml(
         `<b>आवेदन तिथियाँ:</b> ${escapeTelegramHtml(input.applicationStartDate?.slice(0, 10) ?? 'सूचना देखें')} से ${escapeTelegramHtml(record.applicationDeadline?.slice(0, 10) ?? 'सूचना देखें')}`
       );
     }
-    if (input.applicationFee) lines.push(`<b>आवेदन शुल्क (सत्यापित):</b> ${escapeTelegramHtml(input.applicationFee)}`);
+    if (input.applicationFee) lines.push(`<b>आवेदन शुल्क:</b> ${escapeTelegramHtml(input.applicationFee)}`);
   } else if (kind === 'admit_card') {
     lines.push(`🎫 <b>EXAM UPDATE HUB | एडमिट कार्ड अपडेट</b> [${badge}]`);
     lines.push(`<b>${org} — ${exam}</b>`);
@@ -238,7 +238,6 @@ export function renderTelegramPostHtml(
     suffixLines.push(`<b>आधिकारिक PDF/नोटिस:</b> <a href="${docUrl}">दस्तावेज़ खोलें</a>`);
   }
   suffixLines.push('');
-  suffixLines.push(`⚠️ <i>नोट: किसी भी निर्णय से पहले आधिकारिक वेबसाइट पर विवरण अवश्य सत्यापित करें।</i>`);
   suffixLines.push(buildExamHashtags(record));
   suffixLines.push(CHANNEL_JOIN_FOOTER_HTML);
 
