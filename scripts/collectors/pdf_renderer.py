@@ -27,17 +27,65 @@ DRIVE_EPAPER_ACL_VERIFICATION_IMPLEMENTED = False
 EPAPER_SKIP_KEYWORDS = ('matrimonial', 'astrology', 'horoscope', 'classifieds', 'bollywood', 'obituary', 'राशिफल')
 
 
-def render_pdf_first_page(pdf_path: Path, out_png: Path, *, dpi: int = 160) -> Path | None:
-    """Render Page 1 (front page) of a genuine official PDF document as a PNG image."""
+DEFAULT_WATERMARK_TEXT = 'Join Now: @examupdatehub1'
+
+
+def build_branded_pdf_filename(org: str, title: str, *, handle: str = '@examupdatehub1') -> str:
+    """Create a clean, shareable official PDF filename containing the channel handle."""
+    import re
+    clean_org = re.sub(r'[^A-Za-z0-9]+', '_', (org or 'Official').strip()).strip('_')[:24] or 'Official'
+    clean_title = re.sub(r'[^A-Za-z0-9]+', '_', (title or 'Notice').strip()).strip('_')[:48] or 'Notice'
+    clean_handle = handle.strip() if handle.strip().startswith('@') else f'@{handle.strip()}'
+    return f'{clean_org}_{clean_title}_{clean_handle}.pdf'
+
+
+def render_pdf_first_page(
+    pdf_path: Path,
+    out_png: Path,
+    *,
+    dpi: int = 160,
+    watermark_text: str | None = DEFAULT_WATERMARK_TEXT,
+) -> Path | None:
+    """Render Page 1 (front page) of a genuine official PDF document as a PNG image.
+
+    When watermark_text is set, appends a slim non-overlapping footer strip below the
+    official notice page so original text is never obscured while preserving channel attribution.
+    """
     if not pdf_path.exists():
         return None
     try:
         with pymupdf.open(pdf_path) as doc:
             if doc.page_count < 1:
                 return None
-            page = doc.load_page(0)
+            src_page = doc.load_page(0)
             scale = dpi / 72.0
-            pix = page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), alpha=False)
+            if watermark_text:
+                rect = src_page.rect
+                strip_h = 24.0
+                out_doc = pymupdf.open()
+                try:
+                    canvas = out_doc.new_page(width=rect.width, height=rect.height + strip_h)
+                    canvas.show_pdf_page(pymupdf.Rect(0, 0, rect.width, rect.height), doc, 0)
+                    strip_rect = pymupdf.Rect(0, rect.height, rect.width, rect.height + strip_h)
+                    canvas.draw_rect(strip_rect, color=None, fill=(0.95, 0.96, 0.98))
+                    canvas.draw_line(
+                        pymupdf.Point(0, rect.height),
+                        pymupdf.Point(rect.width, rect.height),
+                        color=(0.82, 0.85, 0.90),
+                        width=0.6,
+                    )
+                    canvas.insert_textbox(
+                        pymupdf.Rect(10, rect.height + 5, rect.width - 10, rect.height + strip_h - 3),
+                        watermark_text,
+                        fontsize=9.5,
+                        color=(0.15, 0.25, 0.42),
+                        align=pymupdf.TEXT_ALIGN_RIGHT,
+                    )
+                    pix = canvas.get_pixmap(matrix=pymupdf.Matrix(scale, scale), alpha=False)
+                finally:
+                    out_doc.close()
+            else:
+                pix = src_page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), alpha=False)
             out_png.parent.mkdir(parents=True, exist_ok=True)
             pix.save(str(out_png))
             return out_png

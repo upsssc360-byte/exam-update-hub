@@ -46,6 +46,19 @@ export interface TemplateRenderInput {
   readonly applyOrActionUrl?: string | null;
 }
 
+export const CHANNEL_JOIN_FOOTER_HTML = '📢 <b>Join Now:</b> @examupdatehub1 | https://t.me/examupdatehub1';
+
+export function buildExamHashtags(record: ExamUpdateRecord): string {
+  const orgTag = record.organization.replace(/[^A-Za-z0-9]/g, '');
+  const catTag = record.category
+    .split('_')
+    .filter(Boolean)
+    .map(w => w.charAt(0).toUpperCase() + w.slice(1))
+    .join('');
+  const tags = [orgTag ? `#${orgTag}` : '', catTag ? `#${catTag}` : '', '#ExamUpdateHub'].filter(Boolean);
+  return Array.from(new Set(tags)).join(' ');
+}
+
 export function escapeTelegramHtml(input: string): string {
   return input
     .replace(/&/g, '&amp;')
@@ -226,7 +239,8 @@ export function renderTelegramPostHtml(
   }
   suffixLines.push('');
   suffixLines.push(`<i>नोट: किसी भी निर्णय से पहले आधिकारिक वेबसाइट पर विवरण अवश्य सत्यापित करें।</i>`);
-  suffixLines.push(`@examupdatehub1`);
+  suffixLines.push(buildExamHashtags(record));
+  suffixLines.push(CHANNEL_JOIN_FOOTER_HTML);
 
   const suffix = suffixLines.join('\n');
   const maxSummaryBudget = Math.max(120, 4096 - lines.join('\n').length - suffix.length - 40);
@@ -276,7 +290,8 @@ export function renderConciseChannelNoticeHtml(input: TemplateRenderInput): stri
   }
   lines.push(`🔗 <a href="${actionUrl}">आधिकारिक लिंक देखें</a>${docUrl && docUrl !== actionUrl ? ` | <a href="${docUrl}">PDF</a>` : ''}`);
   lines.push('');
-  lines.push('📢 <b>Join:</b> https://t.me/examupdatehub1 | @examupdatehub1');
+  lines.push(buildExamHashtags(record));
+  lines.push(CHANNEL_JOIN_FOOTER_HTML);
   const full = lines.join('\n');
   return full.length <= 1024 ? full : `${full.slice(0, 1023)}…`;
 }
@@ -297,7 +312,7 @@ export function renderMorningDigestCaptionHtml(params: {
     '',
     safeTopics,
     '',
-    '📢 <b>Join Channel:</b> https://t.me/examupdatehub1 | @examupdatehub1',
+    CHANNEL_JOIN_FOOTER_HTML,
   ];
   const full = lines.join('\n');
   return full.length <= 1024 ? full : `${full.slice(0, 1023)}…`;

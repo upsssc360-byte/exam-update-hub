@@ -1,0 +1,77 @@
+version: 1
+timezone: Asia/Kolkata
+quiet_hours_ist:
+  enabled: true
+  start_hour: 23  # 11:00 PM IST
+  end_hour: 5     # 05:00 AM IST
+  wake_up_sweep_minutes: 15  # 05:00–05:15 IST full sweep to catch overnight notices
+
+polling_tiers:
+  tier1_fast_10m:
+    interval_minutes: 10
+    description: High-frequency national & UP competitive exam boards
+    source_ids:
+      - upsssc
+      - uppsc
+      - ssc
+      - upsc
+      - rrb
+      - rrc
+      - ibps
+      - sbi
+      - nta
+      - upprpb
+      - ctet
+      - uptet
+      - updeled
+      - rbi
+      - nabard
+      - fci
+  tier2_medium_40m:
+    interval_minutes: 40
+    description: Major State PSCs, Defence portals, and High Courts / Supreme Court
+    source_ids:
+      - bpsc
+      - mppsc
+      - rpsc
+      - hssc
+      - ukpsc
+      - dsssb
+      - jpsc
+      - cgpsc
+      - mpsc
+      - gpsc
+      - wbpsc
+      - tnpsc
+      - kpsc
+      - indian_army
+      - indian_navy
+      - indian_air_force
+      - supreme_court
+      - allahabad_hc
+      - patna_hc
+      - delhi_hc
+      - cat_tribunal
+  tier3_slow_80m:
+    interval_minutes: 80
+    description: Remaining State/UT portals and low-frequency boards (staggered 60-80 min)
+
+ai_model_rotation:
+  auto_discover_free_models: true
+  fallback_order:
+    - gemini
+    - groq
+    - deterministic_fallback
+  gemini_free_models:
+    - gemini-2.5-flash
+    - gemini-2.5-flash-lite
+    - gemini-2.0-flash
+  groq_free_models:
+    - llama-3.3-70b-versatile
+    - llama-3.1-8b-instant
+    - gemma2-9b-it
+
+branding:
+  telegram_channel_handle: "@examupdatehub1"
+  message_footer: "Join Now: @examupdatehub1"
+  pdf_front_page_watermark: "Join Now: @examupdatehub1"
