@@ -1,0 +1,127 @@
+# Court Case and Legal Update Intelligence Sources — Fail-Closed
+# Policy:
+# - Never invent a court decision, case number, order date, or legal outcome.
+# - Clearly distinguish a pending case (case_stage: pending_case) from an actual
+#   signed court order/judgment (case_stage: court_order | judgment).
+# - Every legal update requires an official source URL and factual explanation only.
+version: 1
+directory_policy: fail_closed
+distinguish_pending_vs_order: true
+
+court_sources:
+  - id: supreme_court_india
+    court_name: Supreme Court of India
+    jurisdiction: national
+    official_domain: sci.gov.in
+    official_url: https://www.sci.gov.in/
+    orders_section_url: https://www.sci.gov.in/daily-order-rop/
+    monitoring_method: official_portal_html
+    relevant_matter_types:
+      - stay_order
+      - recruitment_cancellation
+      - exam_postponement
+      - eligibility_dispute
+      - reservation_dispute
+      - recruitment_rule_change
+      - result_selection_dispute
+    enabled: false
+    authorization_status: unverified
+    verification_evidence:
+      - https://www.sci.gov.in/
+    review_expiry: null
+
+  - id: ecourts_high_courts
+    court_name: eCourts Services — High Courts Portal
+    jurisdiction: national
+    official_domain: services.ecourts.gov.in
+    official_url: https://services.ecourts.gov.in/ecourtindia_v6/?p=high_court/index
+    orders_section_url: https://services.ecourts.gov.in/ecourtindia_v6/?p=high_court/index
+    monitoring_method: official_portal_html
+    relevant_matter_types:
+      - stay_order
+      - recruitment_cancellation
+      - exam_postponement
+      - eligibility_dispute
+      - reservation_dispute
+      - result_selection_dispute
+    enabled: false
+    authorization_status: unverified
+    verification_evidence:
+      - https://services.ecourts.gov.in/ecourtindia_v6/?p=high_court/index
+    review_expiry: null
+
+  - id: allahabad_high_court
+    court_name: High Court of Judicature at Allahabad (and Lucknow Bench)
+    jurisdiction: uttar_pradesh
+    official_domain: allahabadhighcourt.in
+    official_url: https://allahabadhighcourt.in/
+    orders_section_url: https://allahabadhighcourt.in/
+    monitoring_method: official_portal_html
+    relevant_matter_types:
+      - stay_order
+      - recruitment_cancellation
+      - exam_postponement
+      - eligibility_dispute
+      - reservation_dispute
+      - result_selection_dispute
+    enabled: false
+    authorization_status: unverified
+    verification_evidence:
+      - https://allahabadhighcourt.in/
+    review_expiry: null
+
+  - id: patna_high_court
+    court_name: High Court of Judicature at Patna
+    jurisdiction: bihar
+    official_domain: patnahighcourt.gov.in
+    official_url: https://patnahighcourt.gov.in/
+    orders_section_url: https://patnahighcourt.gov.in/esewa
+    monitoring_method: official_portal_html
+    relevant_matter_types:
+      - stay_order
+      - recruitment_cancellation
+      - exam_postponement
+      - eligibility_dispute
+      - result_selection_dispute
+    enabled: false
+    authorization_status: unverified
+    verification_evidence:
+      - https://patnahighcourt.gov.in/
+    review_expiry: null
+
+  - id: delhi_high_court
+    court_name: High Court of Delhi
+    jurisdiction: delhi
+    official_domain: delhihighcourt.nic.in
+    official_url: https://delhihighcourt.nic.in/web/
+    orders_section_url: https://delhihighcourt.nic.in/web/
+    monitoring_method: official_portal_html
+    relevant_matter_types:
+      - stay_order
+      - exam_postponement
+      - eligibility_dispute
+      - recruitment_rule_change
+      - result_selection_dispute
+    enabled: false
+    authorization_status: unverified
+    verification_evidence:
+      - https://delhihighcourt.nic.in/web/
+    review_expiry: null
+
+  - id: central_administrative_tribunal
+    court_name: Central Administrative Tribunal (CAT)
+    jurisdiction: national
+    official_domain: cgat.gov.in
+    official_url: https://cgat.gov.in/
+    orders_section_url: https://cis.cgat.gov.in/catlive/introduction.php
+    monitoring_method: official_portal_html
+    relevant_matter_types:
+      - recruitment_rule_change
+      - eligibility_dispute
+      - result_selection_dispute
+      - stay_order
+    enabled: false
+    authorization_status: unverified
+    verification_evidence:
+      - https://cgat.gov.in/
+    review_expiry: null
