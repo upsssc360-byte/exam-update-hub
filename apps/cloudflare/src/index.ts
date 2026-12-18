@@ -14,6 +14,7 @@ import { reconcilePublications } from './telegram/reconciliation';
 import { emitSafetyAlert } from './monitoring/alert_adapter';
 import { handleSafetyProbe } from './monitoring/safety_probe';
 import { reconcileExpiredSourceRights } from './sources/rights_reconciliation';
+import { runModelAScheduledTick } from './live/model_a_monitor';
 
 export default {
   async fetch(request: Request, env: WorkerRuntimeEnv = {}): Promise<Response> {
@@ -45,6 +46,14 @@ export default {
     env: WorkerRuntimeEnv = {},
     ctx?: { waitUntil(promise: Promise<unknown>): void }
   ): Promise<void> {
+    if (env.LIVE_MODEL_A_ENABLED === 'true') {
+      const liveRun = runModelAScheduledTick(env, new Date()).then((res) => {
+        console.log('MODEL_A_TICK', JSON.stringify(res));
+      });
+      if (ctx) ctx.waitUntil(liveRun);
+      else await liveRun;
+      return;
+    }
     const work = handleScheduledTick({ db: env.DB, queue: env.JOBS_QUEUE,
       reviewedSourcePollingEnabled: env.SOURCE_POLL_SCHEDULER_ENABLED==='true',
       consumerEnabled: env.SOURCE_POLL_CONSUMER_ENABLED==='true',

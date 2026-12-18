@@ -1,8 +1,7 @@
 name: Live Exam Monitor (Every 10 Min)
 
 on:
-  schedule:
-    - cron: '*/10 * * * *'
+  # Disabled in favor of Cloudflare Worker 1-min real-time Model A cron (zero delay, no double posts).
   workflow_dispatch:
     inputs:
       max_posts:

@@ -1,0 +1,738 @@
+/**
+ * Model A: 100% Cloudflare Real-Time Exam Monitor (1-min cron + D1 + Gemini/Groq + Telegram sendDocument).
+ *
+ * - Scans Tier-1 national & UP portals every 2 minutes (round-robin 7/min)
+ *   and Tier-2/3 state & court portals every ~22 minutes (2/min).
+ * - Deduplicates permanently in Cloudflare D1 (`live_seen_notices`) by both URL and canonical topic.
+ * - Sends real PDFs directly via Telegram `sendDocument` with AI-extracted Hindi headline + `■` bullets.
+ */
+
+import { ALL_EXAM_PORTALS, type ExamPortal } from './portals';
+
+export interface LiveD1Prepared {
+  bind(...values: unknown[]): LiveD1Prepared;
+  first<T = Record<string, unknown>>(): Promise<T | null>;
+  run(): Promise<unknown>;
+}
+
+export interface LiveD1Database {
+  prepare(query: string): LiveD1Prepared;
+}
+
+export interface ModelAEnv {
+  DB?: unknown;
+  LIVE_MODEL_A_ENABLED?: string;
+  ENABLE_AUTOMATED_COLLECTION?: string;
+  PUBLISH_PUBLIC_CHANNEL?: string;
+  TELEGRAM_EXAM_ALERT_BOT_TOKEN?: string;
+  TELEGRAM_EXAM_CHAT_ID?: string;
+  GEMINI_API_KEY?: string;
+  GEMINI_API_KEY_1?: string;
+  GEMINI_API_KEY_2?: string;
+  GROQ_API_KEY?: string;
+  GROQ_API_KEY_2?: string;
+}
+
+export interface NoticeSummary {
+  headline: string;
+  bullets: string[];
+  skip: boolean;
+  usedAi: boolean;
+}
+
+export interface ModelATickResult {
+  executed: boolean;
+  reason: string;
+  checkedPortals: number;
+  seededPortals: number;
+  published: number;
+}
+
+const UA = 'Mozilla/5.0 (compatible; ExamUpdateHub/2.0; +https://t.me/examupdatehub1)';
+const OFFICIAL_SUFFIXES = ['.gov.in', '.nic.in', '.ac.in', '.org.in'];
+const MAX_PDF_BYTES = 7 * 1024 * 1024;
+
+const GEMINI_MODELS = [
+  'gemini-3.8-flash',
+  'gemini-4-hydrogen',
+  'gemini-3.6-flash',
+  'gemini-2.5-flash',
+] as const;
+
+const GROQ_MODELS = [
+  'openai/gpt-oss-120b',
+  'openai/gpt-oss-20b',
+  'qwen/qwen3.8-27b',
+  'llama-3.3-70b-versatile',
+] as const;
+
+const NOISE_RE =
+  /\b(?:tender|niq|nit\s+no|quotation|rfp|transfer\s+order|posting\s+order|pension)\b|निविदा|टेंडर/i;
+const EXAM_RE =
+  /\b(?:recruit|vacanc|advt|admit\s*card|hall\s*ticket|result|merit|cut-?off|answer\s*key|exam|schedule|calendar|syllabus|corrigendum|court|notice|selection|district\s+information\s+slip)\b|भर्ती|विज्ञापन|प्रवेश\s+पत्र|परिणाम|उत्तर\s+कुंजी|परीक्षा|शुद्धिपत्र|सूचना/i;
+const LINK_RE = /<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+const MIRROR_SUFFIX_RE =
+  /\s*(?:[([{]\s*(?:link|server|mirror|part)\s*[-_#:]?\s*\d*\s*[)\]}]|\b(?:link|server)\s*[-_#:]?\s*\d+\b|\bnew\s*!*\b|\bclick\s+here\b)/gi;
+const GENERIC_LINK_RE =
+  /^(?:click\s+here|view(?:\s+more|\s+notice|\s+pdf)?|download(?:\s+pdf)?|link\s*\d*|server\s*\d*|read\s+more|more|archive|login|home|notice)$/i;
+
+const SYSTEM_PROMPT = `आप भारत के प्रमुख सरकारी परीक्षा अपडेट टेलीग्राम चैनल (@examupdatehub1) के अनुभवी हिंदी एडमिन हैं।
+आपको एक आधिकारिक सरकारी परीक्षा नोटिस/PDF या पोर्टल पेज की जानकारी दी जाएगी।
+
+सख्त नियम:
+1. केवल JSON लौटाएं — कोई markdown code fence या अतिरिक्त टेक्स्ट नहीं:
+   {"headline": "...", "bullets": ["...", "..."], "skip": false}
+2. headline: 1 छोटा, स्पष्ट और दमदार हिंदी शीर्षक लिखें जिससे छात्र को तुरंत पता चले कि किस बोर्ड/परीक्षा का क्या अपडेट आया है।
+   "(link1)", "(link2)", "Click Here" जैसे कच्चे वेब शब्द कभी न लिखें।
+3. bullets: 2 से 3 छोटे, सटीक तथ्य लिखें जो दिए गए नोटिस/PDF/पेज में वास्तव में मौजूद हों (परीक्षा तिथि, पद संख्या, अभ्यर्थी संख्या, डाउनलोड तिथि, मुख्य निर्देश)।
+   - कोई भी तारीख, संख्या या तथ्य अपनी तरफ से न गढ़ें।
+   - चेतावनी (⚠️), "कृपया आधिकारिक वेबसाइट पर सत्यापित करें", "(सत्यापित)", या रोबोटिक समय न लिखें।
+4. skip: केवल तभी true करें जब सामग्री वास्तव में टेंडर, कोटेशन, अधिकारी ट्रांसफर, 404/Error पेज, या गैर-परीक्षा प्रशासनिक नोटिस हो।`;
+
+const ALLOWED_HOSTS: ReadonlySet<string> = new Set(
+  ALL_EXAM_PORTALS.flatMap((p) => {
+    try {
+      const host = new URL(p.url).hostname.toLowerCase().replace(/\.$/, '');
+      return host.startsWith('www.') ? [host, host.slice(4)] : [host];
+    } catch {
+      return [];
+    }
+  }),
+);
+
+export function getIstClock(now: Date = new Date()): { hour: number; minute: number; totalMinutes: number } {
+  const istMs = now.getTime() + 330 * 60_000;
+  const d = new Date(istMs);
+  const hour = d.getUTCHours();
+  const minute = d.getUTCMinutes();
+  return { hour, minute, totalMinutes: hour * 60 + minute };
+}
+
+export function isSleepHoursIst(now: Date = new Date()): boolean {
+  const { hour } = getIstClock(now);
+  return hour >= 23 || hour < 5;
+}
+
+/**
+ * Select a bounded batch of portals for this 1-minute tick:
+ * - Tier 1 (14 portals): 7 portals per minute -> every Tier-1 portal scanned every 2 minutes!
+ * - Tier 2 & 3 (45 portals): 2 portals per minute -> every remaining portal scanned every ~22 minutes!
+ */
+export function selectPortalsForMinute(now: Date = new Date()): ExamPortal[] {
+  const { totalMinutes } = getIstClock(now);
+  const tier1 = ALL_EXAM_PORTALS.filter((p) => p.tier === 1);
+  const rest = ALL_EXAM_PORTALS.filter((p) => p.tier !== 1);
+
+  const half = Math.ceil(tier1.length / 2);
+  const t1Slice = totalMinutes % 2 === 0 ? tier1.slice(0, half) : tier1.slice(half);
+
+  const restBatch: ExamPortal[] = [];
+  if (rest.length > 0) {
+    const start = (totalMinutes * 2) % rest.length;
+    restBatch.push(rest[start]);
+    if (rest.length > 1) {
+      restBatch.push(rest[(start + 1) % rest.length]);
+    }
+  }
+  return [...t1Slice, ...restBatch];
+}
+
+export function isOfficialUrl(rawUrl: string): boolean {
+  try {
+    const u = new URL(rawUrl.trim());
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+    const host = u.hostname.toLowerCase().replace(/\.$/, '');
+    if (OFFICIAL_SUFFIXES.some((sfx) => host.endsWith(sfx))) return true;
+    if (ALLOWED_HOSTS.has(host)) return true;
+    for (const h of ALLOWED_HOSTS) {
+      if (host.endsWith(`.${h}`)) return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+export function cleanRawTitle(title: string): string {
+  return (title || '')
+    .replace(MIRROR_SUFFIX_RE, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/^[\s\-:|,/•]+|[\s\-:|,/•]+$/g, '');
+}
+
+export function canonicalTopicKey(org: string, title: string): string {
+  const base = cleanRawTitle(title)
+    .toLowerCase()
+    .replace(/[^a-z0-9\u0900-\u097f]+/g, ' ')
+    .trim();
+  return `${org.toLowerCase().trim()}|${base}`;
+}
+
+export function isGenericAnchor(title: string): boolean {
+  const cleaned = cleanRawTitle(title);
+  return cleaned.length < 8 || GENERIC_LINK_RE.test(cleaned);
+}
+
+function decodeBasicEntities(s: string): string {
+  return s
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&nbsp;|&#160;/gi, ' ');
+}
+
+function escapeHtml(s: string): string {
+  return s
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function extractVisibleHtmlText(htmlText: string, maxChars = 3200): string {
+  return decodeBasicEntities(
+    htmlText
+      .replace(/<(script|style|noscript|svg|nav|footer)[^>]*>[\s\S]*?<\/\1>/gi, ' ')
+      .replace(/<[^>]+>/g, ' '),
+  )
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, maxChars);
+}
+
+export function classifyTitle(title: string): { emoji: string; label: string } {
+  const low = title.toLowerCase();
+  if (/admit\s*card|hall\s*ticket|district\s+information\s+slip|प्रवेश\s+पत्र/.test(low)) {
+    return { emoji: '🎫', label: 'एडमिट कार्ड अपडेट' };
+  }
+  if (/result|merit|selected|परिणाम/.test(low)) {
+    return { emoji: '🏆', label: 'परीक्षा परिणाम अपडेट' };
+  }
+  if (/answer\s*key|उत्तर\s+कुंजी/.test(low)) {
+    return { emoji: '📝', label: 'उत्तर कुंजी (Answer Key)' };
+  }
+  if (/calendar|schedule|time\s*table|परीक्षा/.test(low)) {
+    return { emoji: '📅', label: 'परीक्षा कार्यक्रम' };
+  }
+  if (/advt|recruit|vacanc|भर्ती|विज्ञापन/.test(low)) {
+    return { emoji: '🔥', label: 'नई भर्ती सूचना' };
+  }
+  return { emoji: '🌀', label: 'आधिकारिक परीक्षा सूचना' };
+}
+
+export function buildBrandedPdfFilename(org: string, title: string): string {
+  const o = (org || 'Official').replace(/[^A-Za-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 20) || 'Official';
+  const t =
+    cleanRawTitle(title)
+      .replace(/[^A-Za-z0-9]+/g, '_')
+      .replace(/^_|_$/g, '')
+      .slice(0, 40) || 'Notice';
+  return `${o}_${t}_@examupdatehub1.pdf`;
+}
+
+export function buildTelegramCaption(
+  org: string,
+  rawTitle: string,
+  url: string,
+  hasPdf: boolean,
+  summary: NoticeSummary,
+): string {
+  const { emoji } = classifyTitle(rawTitle);
+  const linkLabel = hasPdf
+    ? `आधिकारिक PDF लिंक (${escapeHtml(org)})`
+    : `आधिकारिक लिंक देखें (${escapeHtml(org)})`;
+  const lines = [`${emoji} <b>${escapeHtml(summary.headline)}</b>`];
+  if (summary.bullets.length > 0) {
+    lines.push('');
+    for (const b of summary.bullets.slice(0, 3)) {
+      lines.push(`■ ${escapeHtml(b)}`);
+    }
+  }
+  lines.push('', `🔗 <a href="${escapeHtml(url)}">${linkLabel}</a>`, '📢 https://t.me/examupdatehub1');
+  return lines.join('\n').slice(0, 1024);
+}
+
+async function sha256Hex(input: string): Promise<string> {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(input));
+  return Array.from(new Uint8Array(buf))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+export function parseSummaryJson(raw: string): NoticeSummary | null {
+  if (!raw) return null;
+  let cleaned = raw.trim();
+  const fenced = cleaned.match(/```(?:json)?\s*(\{[\s\S]*?\})\s*```/);
+  if (fenced) {
+    cleaned = fenced[1];
+  } else {
+    const brace = cleaned.match(/\{[\s\S]*\}/);
+    if (brace) cleaned = brace[0];
+  }
+  try {
+    const data = JSON.parse(cleaned) as Record<string, unknown>;
+    if (data.skip === true) {
+      return { headline: '', bullets: [], skip: true, usedAi: true };
+    }
+    const headline = cleanRawTitle(String(data.headline ?? '').trim()).slice(0, 180);
+    if (!headline) return null;
+    const rawBullets = Array.isArray(data.bullets) ? data.bullets : [];
+    const bullets = rawBullets
+      .slice(0, 3)
+      .map((item) =>
+        String(item ?? '')
+          .replace(/^[\s■•\-*]+/, '')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .slice(0, 220),
+      )
+      .filter((b) => b.length > 0 && !b.includes('⚠️') && !b.includes('आधिकारिक वेबसाइट पर सत्यापित'));
+    return { headline, bullets, skip: false, usedAi: true };
+  } catch {
+    return null;
+  }
+}
+
+export function buildFallbackSummary(org: string, rawTitle: string, label: string): NoticeSummary {
+  const cleaned = cleanRawTitle(rawTitle) || rawTitle.trim();
+  const low = cleaned.toLowerCase();
+  if (/admit\s*card|hall\s*ticket|प्रवेश\s+पत्र/.test(low)) {
+    return {
+      headline: `${org}: ${cleaned} — एडमिट कार्ड जारी!`.slice(0, 180),
+      bullets: [
+        `${org} द्वारा ${cleaned} से जुड़ा प्रवेश पत्र लिंक आधिकारिक पोर्टल पर जारी कर दिया गया है।`,
+        'अभ्यर्थी नीचे दिए गए आधिकारिक लिंक से अपना एडमिट कार्ड डाउनलोड कर सकते हैं।',
+      ],
+      skip: false,
+      usedAi: false,
+    };
+  }
+  if (/result|merit|परिणाम/.test(low)) {
+    return {
+      headline: `${org}: ${cleaned} — परिणाम घोषित!`.slice(0, 180),
+      bullets: [
+        `${org} ने ${cleaned} का आधिकारिक परिणाम जारी कर दिया है।`,
+        'अभ्यर्थी नीचे दिए लिंक या संलग्न PDF से परिणाम विवरण देख सकते हैं।',
+      ],
+      skip: false,
+      usedAi: false,
+    };
+  }
+  return {
+    headline: `${org}: ${cleaned}`.slice(0, 180),
+    bullets: [
+      `${org} द्वारा ${label} से जुड़ा नया आधिकारिक अपडेट जारी किया गया है।`,
+      'संपूर्ण विवरण के लिए नीचे दिया गया आधिकारिक नोटिस/PDF देखें।',
+    ],
+    skip: false,
+    usedAi: false,
+  };
+}
+
+async function fetchWithTimeout(url: string, timeoutMs = 8000): Promise<Response | null> {
+  if (!isOfficialUrl(url)) return null;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const resp = await fetch(url, {
+      headers: { 'User-Agent': UA },
+      redirect: 'follow',
+      signal: ctrl.signal,
+    });
+    if (!resp.ok || !isOfficialUrl(resp.url)) return null;
+    return resp;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function findEmbeddedPdfUrl(htmlText: string, pageUrl: string): string | null {
+  LINK_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = LINK_RE.exec(htmlText)) !== null) {
+    const href = decodeBasicEntities(m[1]).trim();
+    if (!href.toLowerCase().includes('.pdf')) continue;
+    try {
+      const abs = new URL(href, pageUrl).toString();
+      if (isOfficialUrl(abs)) return abs;
+    } catch {
+      continue;
+    }
+  }
+  return null;
+}
+
+async function callGemini(
+  apiKey: string,
+  model: string,
+  userPrompt: string,
+  pdfBytes: Uint8Array | null,
+): Promise<NoticeSummary | null> {
+  const parts: Record<string, unknown>[] = [{ text: userPrompt }];
+  if (pdfBytes && pdfBytes.byteLength > 0 && pdfBytes.byteLength <= 4 * 1024 * 1024) {
+    parts.push({
+      inlineData: {
+        mimeType: 'application/pdf',
+        data: bytesToBase64(pdfBytes),
+      },
+    });
+  }
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 18_000);
+  try {
+    const resp = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'User-Agent': UA },
+        signal: ctrl.signal,
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
+          contents: [{ role: 'user', parts }],
+          generationConfig: {
+            temperature: 0.2,
+            maxOutputTokens: 420,
+            responseMimeType: 'application/json',
+          },
+        }),
+      },
+    );
+    if (!resp.ok) return null;
+    const body = (await resp.json()) as {
+      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+    };
+    const text = body.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('') ?? '';
+    return parseSummaryJson(text);
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function callGroq(apiKey: string, model: string, userPrompt: string): Promise<NoticeSummary | null> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 15_000);
+  try {
+    const resp = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+        'User-Agent': UA,
+      },
+      signal: ctrl.signal,
+      body: JSON.stringify({
+        model,
+        temperature: 0.2,
+        max_tokens: 420,
+        response_format: { type: 'json_object' },
+        messages: [
+          { role: 'system', content: SYSTEM_PROMPT },
+          { role: 'user', content: userPrompt },
+        ],
+      }),
+    });
+    if (!resp.ok) return null;
+    const body = (await resp.json()) as {
+      choices?: Array<{ message?: { content?: string } }>;
+    };
+    return parseSummaryJson(body.choices?.[0]?.message?.content ?? '');
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function summarizeNotice(
+  env: ModelAEnv,
+  org: string,
+  rawTitle: string,
+  url: string,
+  label: string,
+  pageText: string,
+  pdfBytes: Uint8Array | null,
+): Promise<NoticeSummary> {
+  const cleanedTitle = cleanRawTitle(rawTitle) || rawTitle.trim();
+  let prompt = `बोर्ड/संस्थान: ${org}\nश्रेणी: ${label}\nलिंक शीर्षक: ${cleanedTitle}\nआधिकारिक URL: ${url}\n`;
+  if (pdfBytes) {
+    prompt += '\n(संलग्न आधिकारिक PDF के पहले पृष्ठ व मुख्य सामग्री को ध्यान से पढ़कर सटीक हिंदी शीर्षक और 2-3 मुख्य बिंदु लिखें।)\n';
+  } else if (pageText.length >= 60) {
+    prompt += `\nपेज से प्राप्त सामग्री:\n${pageText.slice(0, 3200)}\n`;
+  } else {
+    prompt += '\n(पेज पर केवल आधिकारिक लिंक उपलब्ध है — शीर्षक और बोर्ड के आधार पर स्पष्ट हिंदी अपडेट लिखें, कोई अनवेरिफाइड तारीख न जोड़ें।)\n';
+  }
+
+  const geminiKeys = [env.GEMINI_API_KEY, env.GEMINI_API_KEY_1, env.GEMINI_API_KEY_2]
+    .map((k) => (k ?? '').trim())
+    .filter((k, idx, arr) => k.length > 0 && arr.indexOf(k) === idx);
+
+  for (const key of geminiKeys) {
+    for (const model of GEMINI_MODELS) {
+      const res = await callGemini(key, model, prompt, pdfBytes);
+      if (res) return res;
+    }
+  }
+
+  if (!pdfBytes) {
+    const groqKeys = [env.GROQ_API_KEY, env.GROQ_API_KEY_2]
+      .map((k) => (k ?? '').trim())
+      .filter((k, idx, arr) => k.length > 0 && arr.indexOf(k) === idx);
+    for (const key of groqKeys) {
+      for (const model of GROQ_MODELS) {
+        const res = await callGroq(key, model, prompt);
+        if (res) return res;
+      }
+    }
+  }
+
+  return buildFallbackSummary(org, cleanedTitle, label);
+}
+
+async function sendTelegramDocument(
+  token: string,
+  chatId: string,
+  pdfBytes: Uint8Array,
+  filename: string,
+  caption: string,
+): Promise<boolean> {
+  const form = new FormData();
+  form.append('chat_id', chatId);
+  form.append('caption', caption);
+  form.append('parse_mode', 'HTML');
+  const ab = pdfBytes.buffer.slice(pdfBytes.byteOffset, pdfBytes.byteOffset + pdfBytes.byteLength) as ArrayBuffer;
+  form.append('document', new Blob([ab], { type: 'application/pdf' }), filename);
+  try {
+    const resp = await fetch(`https://api.telegram.org/bot${token}/sendDocument`, {
+      method: 'POST',
+      body: form,
+    });
+    if (!resp.ok) return false;
+    const data = (await resp.json()) as { ok?: boolean };
+    return data.ok === true;
+  } catch {
+    return false;
+  }
+}
+
+async function sendTelegramMessage(token: string, chatId: string, text: string): Promise<boolean> {
+  try {
+    const resp = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id: chatId, text, parse_mode: 'HTML' }),
+    });
+    if (!resp.ok) return false;
+    const data = (await resp.json()) as { ok?: boolean };
+    return data.ok === true;
+  } catch {
+    return false;
+  }
+}
+
+async function ensureTable(db: LiveD1Database): Promise<void> {
+  await db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS live_seen_notices (
+        hash TEXT PRIMARY KEY,
+        portal_id TEXT NOT NULL,
+        kind TEXT NOT NULL DEFAULT 'url',
+        title TEXT,
+        url TEXT,
+        seen_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+      )`,
+    )
+    .run();
+}
+
+async function hasHash(db: LiveD1Database, hash: string): Promise<boolean> {
+  const row = await db.prepare('SELECT 1 AS ok FROM live_seen_notices WHERE hash = ? LIMIT 1').bind(hash).first();
+  return row !== null;
+}
+
+async function saveHash(
+  db: LiveD1Database,
+  hash: string,
+  portalId: string,
+  kind: string,
+  title: string,
+  url: string,
+): Promise<void> {
+  await db
+    .prepare(
+      'INSERT OR IGNORE INTO live_seen_notices (hash, portal_id, kind, title, url) VALUES (?, ?, ?, ?, ?)',
+    )
+    .bind(hash, portalId, kind, title.slice(0, 200), url.slice(0, 500))
+    .run();
+}
+
+function isPdfBytes(bytes: Uint8Array): boolean {
+  return bytes.byteLength >= 5 && bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46;
+}
+
+export async function runModelAScheduledTick(
+  env: ModelAEnv,
+  now: Date = new Date(),
+): Promise<ModelATickResult> {
+  if (
+    env.LIVE_MODEL_A_ENABLED !== 'true' ||
+    env.ENABLE_AUTOMATED_COLLECTION !== 'true' ||
+    env.PUBLISH_PUBLIC_CHANNEL !== 'true'
+  ) {
+    return { executed: false, reason: 'model_a_disabled', checkedPortals: 0, seededPortals: 0, published: 0 };
+  }
+  if (isSleepHoursIst(now)) {
+    return { executed: false, reason: 'sleep_window_ist', checkedPortals: 0, seededPortals: 0, published: 0 };
+  }
+  const token = (env.TELEGRAM_EXAM_ALERT_BOT_TOKEN ?? '').trim();
+  const chatId = (env.TELEGRAM_EXAM_CHAT_ID ?? '@examupdatehub1').trim();
+  const db = env.DB as LiveD1Database | undefined;
+  if (!token || !db || typeof db.prepare !== 'function') {
+    return { executed: false, reason: 'missing_token_or_db', checkedPortals: 0, seededPortals: 0, published: 0 };
+  }
+
+  await ensureTable(db);
+  const portals = selectPortalsForMinute(now);
+  let seededPortals = 0;
+  let published = 0;
+
+  const fetched = await Promise.all(
+    portals.map(async (portal) => {
+      const resp = await fetchWithTimeout(portal.url, 7000);
+      const htmlText = resp ? await resp.text().catch(() => '') : '';
+      return { portal, htmlText };
+    }),
+  );
+
+  for (const { portal, htmlText } of fetched) {
+    if (!htmlText) continue;
+    const baselineKey = `baseline:${portal.id}`;
+    const isSeeded = await hasHash(db, baselineKey);
+
+    const seenInPage = new Set<string>();
+    const seenTopicsInPage = new Set<string>();
+    const candidates: Array<{ title: string; absUrl: string; isPdf: boolean; topicKey: string }> = [];
+
+    LINK_RE.lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = LINK_RE.exec(htmlText)) !== null) {
+      const href = decodeBasicEntities(match[1]).trim();
+      const title = decodeBasicEntities(match[2].replace(/<[^>]+>/g, ' '))
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (isGenericAnchor(title) || NOISE_RE.test(title)) continue;
+      let absUrl: string;
+      try {
+        absUrl = new URL(href, portal.url).toString();
+      } catch {
+        continue;
+      }
+      if (!isOfficialUrl(absUrl) || seenInPage.has(absUrl)) continue;
+      const isPdf = absUrl.toLowerCase().includes('.pdf');
+      if (!isPdf && !EXAM_RE.test(title)) continue;
+      const topicKey = canonicalTopicKey(portal.org, title);
+      if (seenTopicsInPage.has(topicKey)) continue;
+      seenInPage.add(absUrl);
+      seenTopicsInPage.add(topicKey);
+      candidates.push({ title: title.slice(0, 220), absUrl, isPdf, topicKey });
+    }
+
+    if (!isSeeded) {
+      for (const c of candidates) {
+        const uHash = await sha256Hex(`${portal.org}|${c.absUrl}`);
+        const tHash = await sha256Hex(`topic|${c.topicKey}`);
+        await saveHash(db, uHash, portal.id, 'url', c.title, c.absUrl);
+        await saveHash(db, tHash, portal.id, 'topic', c.title, c.absUrl);
+      }
+      await saveHash(db, baselineKey, portal.id, 'baseline', portal.org, portal.url);
+      seededPortals += 1;
+      continue;
+    }
+
+    for (const c of candidates) {
+      const uHash = await sha256Hex(`${portal.org}|${c.absUrl}`);
+      const tHash = await sha256Hex(`topic|${c.topicKey}`);
+      if ((await hasHash(db, uHash)) || (await hasHash(db, tHash))) continue;
+
+      let pdfBytes: Uint8Array | null = null;
+      let pageText = '';
+      let targetUrl = c.absUrl;
+
+      if (c.isPdf) {
+        const resp = await fetchWithTimeout(c.absUrl, 10_000);
+        if (resp) {
+          const buf = new Uint8Array(await resp.arrayBuffer());
+          if (buf.byteLength <= MAX_PDF_BYTES && isPdfBytes(buf)) {
+            pdfBytes = buf;
+          }
+        }
+      } else {
+        const resp = await fetchWithTimeout(c.absUrl, 8000);
+        if (resp) {
+          const ctype = (resp.headers.get('content-type') ?? '').toLowerCase();
+          if (ctype.includes('application/pdf')) {
+            const buf = new Uint8Array(await resp.arrayBuffer());
+            if (buf.byteLength <= MAX_PDF_BYTES && isPdfBytes(buf)) {
+              pdfBytes = buf;
+            }
+          } else {
+            const destHtml = await resp.text().catch(() => '');
+            pageText = extractVisibleHtmlText(destHtml);
+            const embPdf = findEmbeddedPdfUrl(destHtml, c.absUrl);
+            if (embPdf) {
+              const pdfResp = await fetchWithTimeout(embPdf, 10_000);
+              if (pdfResp) {
+                const buf = new Uint8Array(await pdfResp.arrayBuffer());
+                if (buf.byteLength <= MAX_PDF_BYTES && isPdfBytes(buf)) {
+                  pdfBytes = buf;
+                  targetUrl = embPdf;
+                }
+              }
+            }
+          }
+        }
+      }
+
+      const { label } = classifyTitle(c.title);
+      const summary = await summarizeNotice(env, portal.org, c.title, targetUrl, label, pageText, pdfBytes);
+      if (summary.skip) {
+        await saveHash(db, uHash, portal.id, 'skipped', c.title, targetUrl);
+        await saveHash(db, tHash, portal.id, 'skipped', c.title, targetUrl);
+        continue;
+      }
+
+      const caption = buildTelegramCaption(portal.org, c.title, targetUrl, pdfBytes !== null, summary);
+      const ok = pdfBytes
+        ? await sendTelegramDocument(token, chatId, pdfBytes, buildBrandedPdfFilename(portal.org, c.title), caption)
+        : await sendTelegramMessage(token, chatId, caption);
+
+      if (ok) {
+        await saveHash(db, uHash, portal.id, 'url', summary.headline, targetUrl);
+        await saveHash(db, tHash, portal.id, 'topic', summary.headline, targetUrl);
+        published += 1;
+      }
+    }
+  }
+
+  return {
+    executed: true,
+    reason: 'ok',
+    checkedPortals: portals.length,
+    seededPortals,
+    published,
+  };
+}

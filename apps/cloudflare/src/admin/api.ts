@@ -48,8 +48,14 @@ export interface WorkerRuntimeEnv extends Record<string, unknown> {
   TELEGRAM_EXAM_ALERT_BOT_TOKEN?: string;
   TELEGRAM_EXAM_CHAT_ID?: string;
   TELEGRAM_MONITOR_CHAT_ID?: string;
+  LIVE_MODEL_A_ENABLED?: string;
+  ENABLE_AUTOMATED_COLLECTION?: string;
+  PUBLISH_PUBLIC_CHANNEL?: string;
   GEMINI_API_KEY?: string;
+  GEMINI_API_KEY_1?: string;
+  GEMINI_API_KEY_2?: string;
   GROQ_API_KEY?: string;
+  GROQ_API_KEY_2?: string;
 }
 
 interface ListDbStatement extends DbStatement {
