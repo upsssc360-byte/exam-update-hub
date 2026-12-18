@@ -91,24 +91,6 @@ export const ALL_EXAM_PORTALS: readonly ExamPortal[] = [
     "tier": 2
   },
   {
-    "id": "ap_psc",
-    "org": "APPSC",
-    "url": "https://psc.ap.gov.in/",
-    "tier": 3
-  },
-  {
-    "id": "ar_psc",
-    "org": "APPSC",
-    "url": "https://appsc.gov.in/",
-    "tier": 3
-  },
-  {
-    "id": "as_psc",
-    "org": "APSC",
-    "url": "https://apsc.nic.in/",
-    "tier": 3
-  },
-  {
     "id": "br_bpsc",
     "org": "BPSC",
     "url": "https://www.bpsc.bih.nic.in/",
@@ -118,18 +100,6 @@ export const ALL_EXAM_PORTALS: readonly ExamPortal[] = [
     "id": "cg_psc",
     "org": "CGPSC",
     "url": "https://psc.cg.gov.in/",
-    "tier": 2
-  },
-  {
-    "id": "ga_psc",
-    "org": "GPSC",
-    "url": "https://gpsc.goa.gov.in/",
-    "tier": 3
-  },
-  {
-    "id": "gj_psc",
-    "org": "GPSC",
-    "url": "https://gpsc.gujarat.gov.in/",
     "tier": 2
   },
   {
@@ -151,94 +121,16 @@ export const ALL_EXAM_PORTALS: readonly ExamPortal[] = [
     "tier": 2
   },
   {
-    "id": "ka_psc",
-    "org": "KPSC",
-    "url": "https://kpsc.kar.nic.in/",
-    "tier": 2
-  },
-  {
-    "id": "kl_psc",
-    "org": "Kerala PSC",
-    "url": "https://www.keralapsc.gov.in/",
-    "tier": 2
-  },
-  {
     "id": "mp_psc",
     "org": "MPPSC",
     "url": "https://mppsc.mp.gov.in/",
     "tier": 2
   },
   {
-    "id": "mh_psc",
-    "org": "MPSC",
-    "url": "https://mpsc.gov.in/home",
-    "tier": 2
-  },
-  {
-    "id": "mn_psc",
-    "org": "MPSC",
-    "url": "https://mpscmanipur.gov.in/",
-    "tier": 3
-  },
-  {
-    "id": "ml_psc",
-    "org": "MPSC",
-    "url": "https://mpsc.meghalaya.gov.in/",
-    "tier": 3
-  },
-  {
-    "id": "mz_psc",
-    "org": "MPSC",
-    "url": "https://mpsc.mizoram.gov.in/",
-    "tier": 3
-  },
-  {
-    "id": "nl_psc",
-    "org": "NPSC",
-    "url": "https://npsc.nagaland.gov.in/",
-    "tier": 3
-  },
-  {
-    "id": "od_psc",
-    "org": "OPSC",
-    "url": "https://www.opsc.gov.in/",
-    "tier": 3
-  },
-  {
-    "id": "pb_psc",
-    "org": "PPSC",
-    "url": "https://www.ppsc.gov.in/",
-    "tier": 3
-  },
-  {
     "id": "rj_psc",
     "org": "RPSC",
     "url": "https://rpsc.rajasthan.gov.in/",
     "tier": 2
-  },
-  {
-    "id": "sk_psc",
-    "org": "SPSC",
-    "url": "https://spsc.sikkim.gov.in/",
-    "tier": 3
-  },
-  {
-    "id": "tn_psc",
-    "org": "TNPSC",
-    "url": "https://www.tnpsc.gov.in/",
-    "tier": 2
-  },
-  {
-    "id": "ts_psc",
-    "org": "TGPSC",
-    "url": "https://www.tgpsc.gov.in/",
-    "tier": 3
-  },
-  {
-    "id": "tr_psc",
-    "org": "TPSC",
-    "url": "https://tpsc.tripura.gov.in/",
-    "tier": 3
   },
   {
     "id": "up_psc",
@@ -271,58 +163,10 @@ export const ALL_EXAM_PORTALS: readonly ExamPortal[] = [
     "tier": 2
   },
   {
-    "id": "wb_psc",
-    "org": "WBPSC",
-    "url": "https://pscwbapplication.in/",
-    "tier": 2
-  },
-  {
-    "id": "an_erecruitment",
-    "org": "AN_ERECRUITMENT",
-    "url": "https://erecruitment.andamannicobar.gov.in/",
-    "tier": 3
-  },
-  {
-    "id": "ch_education_recruitment",
-    "org": "CH_EDUCATION_RECRUITMENT",
-    "url": "https://chdeducation.gov.in/page/viewpage/43",
-    "tier": 3
-  },
-  {
-    "id": "ddd_recruitment",
-    "org": "DDD_RECRUITMENT",
-    "url": "https://ddd.gov.in/notice-category/recruitments/",
-    "tier": 3
-  },
-  {
     "id": "dl_dsssb",
     "org": "DSSSB",
     "url": "https://dsssb.delhi.gov.in/recruitment",
     "tier": 2
-  },
-  {
-    "id": "jk_psc",
-    "org": "JKPSC",
-    "url": "https://jkpsc.nic.in/",
-    "tier": 3
-  },
-  {
-    "id": "la_recruitment",
-    "org": "LA_RECRUITMENT",
-    "url": "https://ladakh.gov.in/recruitment-corner/",
-    "tier": 3
-  },
-  {
-    "id": "ld_recruitment",
-    "org": "LD_RECRUITMENT",
-    "url": "https://lakshadweep.gov.in/notice_category/recruitment/",
-    "tier": 3
-  },
-  {
-    "id": "py_recruitment",
-    "org": "PY_RECRUITMENT",
-    "url": "https://py.gov.in/recruitment",
-    "tier": 3
   },
   {
     "id": "supreme_court_india",

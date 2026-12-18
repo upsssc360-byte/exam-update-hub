@@ -83,8 +83,6 @@ HYBRID_PORTALS: list[dict] = [
     {'id': 'sbi', 'org': 'SBI', 'url': 'https://sbi.co.in/web/careers/current-openings', 'js': True},
     {'id': 'rbi', 'org': 'RBI', 'url': 'https://opportunities.rbi.org.in/Scripts/Vacancies.aspx', 'js': True},
     {'id': 'fci', 'org': 'FCI', 'url': 'https://fci.gov.in/', 'js': True},
-    {'id': 'mh_psc', 'org': 'MPSC', 'url': 'https://mpsc.gov.in/home', 'js': True},
-    {'id': 'ts_psc', 'org': 'TGPSC', 'url': 'https://www.tgpsc.gov.in/', 'js': True},
     {'id': 'rrb', 'org': 'RRB', 'url': 'https://www.rrbcdg.gov.in/', 'js': False},
     {'id': 'br_bpsc', 'org': 'BPSC', 'url': 'https://www.bpsc.bih.nic.in/', 'js': False},
     {'id': 'nabard', 'org': 'NABARD', 'url': 'https://www.nabard.org/careers-notices1.aspx?cid=693&id=26', 'js': False},
@@ -94,7 +92,6 @@ HYBRID_PORTALS: list[dict] = [
     {'id': 'mp_psc', 'org': 'MPPSC', 'url': 'https://mppsc.mp.gov.in/', 'js': False},
     {'id': 'uk_psc', 'org': 'UKPSC', 'url': 'https://psc.uk.gov.in/', 'js': False},
     {'id': 'hr_psc', 'org': 'HPSC', 'url': 'https://hpsc.gov.in/', 'js': False},
-    {'id': 'gj_psc', 'org': 'GPSC', 'url': 'https://gpsc.gujarat.gov.in/', 'js': False},
     {'id': 'india_post', 'org': 'India Post', 'url': 'https://www.indiapost.gov.in/', 'js': False},
     {'id': 'asrb', 'org': 'ASRB', 'url': 'https://www.asrb.org.in/', 'js': False},
 ]
