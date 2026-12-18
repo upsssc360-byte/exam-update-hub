@@ -9,19 +9,19 @@ export const ALL_EXAM_PORTALS: readonly ExamPortal[] = [
   {
     "id": "upsc",
     "org": "UPSC",
-    "url": "https://www.upsc.gov.in/",
+    "url": "https://www.upsc.gov.in/whats-new",
     "tier": 1
   },
   {
     "id": "ssc",
     "org": "SSC",
-    "url": "https://ssc.gov.in/",
+    "url": "https://ssc.gov.in/home/notice-board",
     "tier": 1
   },
   {
     "id": "nta",
     "org": "NTA",
-    "url": "https://www.nta.ac.in/",
+    "url": "https://nta.ac.in/NoticeBoardArchive",
     "tier": 1
   },
   {
@@ -39,7 +39,7 @@ export const ALL_EXAM_PORTALS: readonly ExamPortal[] = [
   {
     "id": "sbi",
     "org": "SBI",
-    "url": "https://sbi.co.in/web/careers",
+    "url": "https://sbi.co.in/web/careers/current-openings",
     "tier": 1
   },
   {
@@ -249,13 +249,13 @@ export const ALL_EXAM_PORTALS: readonly ExamPortal[] = [
   {
     "id": "up_sssc",
     "org": "UPSSSC",
-    "url": "https://upsssc.gov.in/",
+    "url": "https://upsssc.gov.in/AllNotifications.aspx",
     "tier": 1
   },
   {
     "id": "up_prpb",
     "org": "UPPRPB",
-    "url": "https://uppbpb.gov.in/",
+    "url": "https://uppbpb.gov.in/Home/Notice",
     "tier": 1
   },
   {

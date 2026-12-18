@@ -14,7 +14,7 @@ import { reconcilePublications } from './telegram/reconciliation';
 import { emitSafetyAlert } from './monitoring/alert_adapter';
 import { handleSafetyProbe } from './monitoring/safety_probe';
 import { reconcileExpiredSourceRights } from './sources/rights_reconciliation';
-import { runModelAScheduledTick } from './live/model_a_monitor';
+import { getLiveMonitorStatus, runModelAScheduledTick } from './live/model_a_monitor';
 
 export default {
   async fetch(request: Request, env: WorkerRuntimeEnv = {}): Promise<Response> {
@@ -26,6 +26,8 @@ export default {
       }
       return Response.json({ project: 'EXAM UPDATE HUB', version: '0.1.0', phase: 'foundation' });
     }
+
+    if (pathname === '/api/live/status') return getLiveMonitorStatus(env);
 
     if (pathname === '/api/monitor/safety') return handleSafetyProbe(request,env);
 

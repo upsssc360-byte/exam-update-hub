@@ -41,12 +41,12 @@ OFFICIAL_SUFFIXES = ('.gov.in', '.nic.in', '.ac.in', '.org.in')
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 CENTRAL_PORTALS: tuple[tuple[str, str, str], ...] = (
-    ('upsc', 'UPSC', 'https://www.upsc.gov.in/'),
-    ('ssc', 'SSC', 'https://ssc.gov.in/'),
-    ('nta', 'NTA', 'https://www.nta.ac.in/'),
+    ('upsc', 'UPSC', 'https://www.upsc.gov.in/whats-new'),
+    ('ssc', 'SSC', 'https://ssc.gov.in/home/notice-board'),
+    ('nta', 'NTA', 'https://nta.ac.in/NoticeBoardArchive'),
     ('rrb', 'RRB', 'https://www.rrbcdg.gov.in/'),
     ('ibps', 'IBPS', 'https://www.ibps.in/'),
-    ('sbi', 'SBI', 'https://sbi.co.in/web/careers'),
+    ('sbi', 'SBI', 'https://sbi.co.in/web/careers/current-openings'),
     ('rbi', 'RBI', 'https://opportunities.rbi.org.in/Scripts/Vacancies.aspx'),
     ('nabard', 'NABARD', 'https://www.nabard.org/careers-notices1.aspx?cid=693&id=26'),
     ('fci', 'FCI', 'https://fci.gov.in/'),
@@ -224,8 +224,8 @@ def find_embedded_pdf_url(
     """Find a direct official PDF link embedded inside an HTML notice page."""
     text = raw_html.decode('utf-8', errors='replace')
     for m in LINK_RE.finditer(text):
-        href = html.unescape(m.group(1)).strip()
-        if '.pdf' not in href.lower():
+        href = html.unescape(m.group(1) or m.group(2) or m.group(3) or '').strip()
+        if not any(k in href.lower() for k in ('.pdf', 'open_pdf', 'viewpdf', 'downloadpdf')):
             continue
         candidate = urllib.parse.urljoin(page_url, href)
         if is_official(candidate, allowed_hosts):
@@ -352,8 +352,8 @@ def main() -> int:
             seen_u: set[str] = set()
             seen_topics: set[str] = set()
             for m in LINK_RE.finditer(page):
-                href = html.unescape(m.group(1)).strip()
-                raw_txt = re.sub(r'<[^>]+>', ' ', html.unescape(m.group(2)))
+                href = html.unescape(m.group(1) or m.group(2) or m.group(3) or '').strip()
+                raw_txt = re.sub(r'<[^>]+>', ' ', html.unescape(m.group(4)))
                 title = re.sub(r'\s+', ' ', raw_txt).strip()
                 abs_url = urllib.parse.urljoin(base_url, href)
                 if (
@@ -362,7 +362,7 @@ def main() -> int:
                     or is_generic_anchor(title)
                 ):
                     continue
-                is_pdf = '.pdf' in abs_url.lower()
+                is_pdf = any(k in abs_url.lower() for k in ('.pdf', 'open_pdf', 'viewpdf', 'downloadpdf', 'getpdf'))
                 if NOISE_RE.search(title) or (not is_pdf and not EXAM_RE.search(title)):
                     continue
                 topic_key = canonical_topic_key(org, title)

@@ -12,6 +12,7 @@ import { ALL_EXAM_PORTALS, type ExamPortal } from './portals';
 export interface LiveD1Prepared {
   bind(...values: unknown[]): LiveD1Prepared;
   first<T = Record<string, unknown>>(): Promise<T | null>;
+  all<T = Record<string, unknown>>(): Promise<{ results?: T[] }>;
   run(): Promise<unknown>;
 }
 
@@ -49,7 +50,7 @@ export interface ModelATickResult {
   published: number;
 }
 
-const UA = 'Mozilla/5.0 (compatible; ExamUpdateHub/2.0; +https://t.me/examupdatehubindia)';
+const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const OFFICIAL_SUFFIXES = ['.gov.in', '.nic.in', '.ac.in', '.org.in'];
 const MAX_PDF_BYTES = 7 * 1024 * 1024;
 
@@ -68,10 +69,10 @@ const GROQ_MODELS = [
 ] as const;
 
 const NOISE_RE =
-  /\b(?:tender|niq|nit\s+no|quotation|rfp|transfer\s+order|posting\s+order|pension)\b|निविदा|टेंडर/i;
+  /\b(?:tender|niq|nit\s+no|quotation|rfp|transfer\s+order|posting\s+order|pension|about\s+department|previous\s+exam\s+details|national\s+informatics\s+centre)\b|निविदा|टेंडर|राष्ट्रीय\s+सूचना\s+विज्ञान\s+केंद्र|प्रचलित\s+भर्ती|शीर्ष\s+सूचनाएं/i;
 const EXAM_RE =
   /\b(?:recruit|vacanc|advt|admit\s*card|hall\s*ticket|result|merit|cut-?off|answer\s*key|exam|schedule|calendar|syllabus|corrigendum|court|notice|selection|district\s+information\s+slip)\b|भर्ती|विज्ञापन|प्रवेश\s+पत्र|परिणाम|उत्तर\s+कुंजी|परीक्षा|शुद्धिपत्र|सूचना/i;
-const LINK_RE = /<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+const LINK_RE = /<a\b[^>]*\bhref\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s"'<>`]+))[^>]*>([\s\S]*?)<\/a>/gi;
 const MIRROR_SUFFIX_RE =
   /\s*(?:[([{]\s*(?:link|server|mirror|part)\s*[-_#:]?\s*\d*\s*[)\]}]|\b(?:link|server)\s*[-_#:]?\s*\d+\b|\bnew\s*!*\b|\bclick\s+here\b)/gi;
 const GENERIC_LINK_RE =
@@ -341,13 +342,17 @@ export function buildFallbackSummary(org: string, rawTitle: string, label: strin
   };
 }
 
-async function fetchWithTimeout(url: string, timeoutMs = 8000): Promise<Response | null> {
+async function fetchWithTimeout(url: string, timeoutMs = 12000): Promise<Response | null> {
   if (!isOfficialUrl(url)) return null;
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
     const resp = await fetch(url, {
-      headers: { 'User-Agent': UA },
+      headers: {
+        'User-Agent': UA,
+        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        'Accept-Language': 'en-IN,en;q=0.9,hi;q=0.8',
+      },
       redirect: 'follow',
       signal: ctrl.signal,
     });
@@ -364,8 +369,8 @@ function findEmbeddedPdfUrl(htmlText: string, pageUrl: string): string | null {
   LINK_RE.lastIndex = 0;
   let m: RegExpExecArray | null;
   while ((m = LINK_RE.exec(htmlText)) !== null) {
-    const href = decodeBasicEntities(m[1]).trim();
-    if (!href.toLowerCase().includes('.pdf')) continue;
+    const href = decodeBasicEntities(m[1] || m[2] || m[3] || '').trim();
+    if (!isPdfLikeUrl(href)) continue;
     try {
       const abs = new URL(href, pageUrl).toString();
       if (isOfficialUrl(abs)) return abs;
@@ -593,6 +598,86 @@ async function ensureTable(db: LiveD1Database): Promise<void> {
       )`,
     )
     .run();
+  await db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS live_portal_health (
+        portal_id TEXT PRIMARY KEY,
+        org TEXT NOT NULL,
+        url TEXT NOT NULL,
+        last_status INTEGER NOT NULL DEFAULT 0,
+        links_found INTEGER NOT NULL DEFAULT 0,
+        last_error TEXT DEFAULT '',
+        consecutive_failures INTEGER NOT NULL DEFAULT 0,
+        last_checked_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+        last_ok_at TEXT
+      )`,
+    )
+    .run();
+}
+
+async function recordPortalHealth(
+  db: LiveD1Database,
+  portal: ExamPortal,
+  status: number,
+  linksFound: number,
+  errorMsg: string,
+): Promise<void> {
+  const ok = status >= 200 && status < 400 && !errorMsg;
+  await db
+    .prepare(
+      `INSERT INTO live_portal_health (
+        portal_id, org, url, last_status, links_found, last_error, consecutive_failures, last_checked_at, last_ok_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), CASE WHEN ? = 1 THEN strftime('%Y-%m-%dT%H:%M:%fZ', 'now') ELSE NULL END)
+      ON CONFLICT(portal_id) DO UPDATE SET
+        org = excluded.org,
+        url = excluded.url,
+        last_status = excluded.last_status,
+        links_found = excluded.links_found,
+        last_error = excluded.last_error,
+        consecutive_failures = CASE WHEN ? = 1 THEN 0 ELSE live_portal_health.consecutive_failures + 1 END,
+        last_checked_at = excluded.last_checked_at,
+        last_ok_at = CASE WHEN ? = 1 THEN excluded.last_ok_at ELSE live_portal_health.last_ok_at END`,
+    )
+    .bind(
+      portal.id,
+      portal.org,
+      portal.url,
+      status,
+      linksFound,
+      errorMsg.slice(0, 120),
+      ok ? 0 : 1,
+      ok ? 1 : 0,
+      ok ? 1 : 0,
+      ok ? 1 : 0,
+    )
+    .run();
+}
+
+export async function getLiveMonitorStatus(env: ModelAEnv): Promise<Response> {
+  const db = env.DB as LiveD1Database | undefined;
+  if (!db || typeof db.prepare !== 'function') {
+    return Response.json({ ok: false, error: 'DB_UNAVAILABLE' }, { status: 503 });
+  }
+  await ensureTable(db);
+  const counts = await db
+    .prepare("SELECT COUNT(*) AS total FROM live_seen_notices WHERE kind = 'url'")
+    .first<{ total?: number }>();
+  const health = await db
+    .prepare(
+      'SELECT portal_id, org, url, last_status, links_found, last_error, consecutive_failures, last_checked_at, last_ok_at FROM live_portal_health ORDER BY links_found DESC, portal_id ASC',
+    )
+    .all<Record<string, unknown>>();
+  const rows = health.results ?? [];
+  const healthy = rows.filter((r) => Number(r.consecutive_failures ?? 0) === 0 && Number(r.links_found ?? 0) > 0).length;
+  return Response.json({
+    ok: true,
+    total_portals_configured: ALL_EXAM_PORTALS.length,
+    portals_checked_so_far: rows.length,
+    portals_healthy_with_links: healthy,
+    tracked_notices: Number(counts?.total ?? 0),
+    target_chat: (env.TELEGRAM_EXAM_CHAT_ID ?? '-1005651900575').trim(),
+    portals: rows,
+  });
 }
 
 async function hasHash(db: LiveD1Database, hash: string): Promise<boolean> {
@@ -614,6 +699,19 @@ async function saveHash(
     )
     .bind(hash, portalId, kind, title.slice(0, 200), url.slice(0, 500))
     .run();
+}
+
+export function isPdfLikeUrl(url: string): boolean {
+  const low = url.toLowerCase();
+  return (
+    low.includes('.pdf') ||
+    low.includes('open_pdf') ||
+    low.includes('viewpdf') ||
+    low.includes('view_pdf') ||
+    low.includes('downloadpdf') ||
+    low.includes('getpdf') ||
+    low.includes('showpdf')
+  );
 }
 
 function isPdfBytes(bytes: Uint8Array): boolean {
@@ -648,14 +746,18 @@ export async function runModelAScheduledTick(
 
   const fetched = await Promise.all(
     portals.map(async (portal) => {
-      const resp = await fetchWithTimeout(portal.url, 7000);
+      const resp = await fetchWithTimeout(portal.url, 12000);
+      const status = resp ? resp.status : 0;
       const htmlText = resp ? await resp.text().catch(() => '') : '';
-      return { portal, htmlText };
+      return { portal, status, htmlText };
     }),
   );
 
-  for (const { portal, htmlText } of fetched) {
-    if (!htmlText) continue;
+  for (const { portal, status, htmlText } of fetched) {
+    if (!htmlText) {
+      await recordPortalHealth(db, portal, status, 0, status === 0 ? 'timeout_or_blocked' : `http_${status}`);
+      continue;
+    }
     const baselineKey = `baseline:${portal.id}`;
     const isSeeded = await hasHash(db, baselineKey);
 
@@ -666,8 +768,8 @@ export async function runModelAScheduledTick(
     LINK_RE.lastIndex = 0;
     let match: RegExpExecArray | null;
     while ((match = LINK_RE.exec(htmlText)) !== null) {
-      const href = decodeBasicEntities(match[1]).trim();
-      const title = decodeBasicEntities(match[2].replace(/<[^>]+>/g, ' '))
+      const href = decodeBasicEntities(match[1] || match[2] || match[3] || '').trim();
+      const title = decodeBasicEntities((match[4] || '').replace(/<[^>]+>/g, ' '))
         .replace(/\s+/g, ' ')
         .trim();
       if (isGenericAnchor(title) || NOISE_RE.test(title)) continue;
@@ -678,7 +780,7 @@ export async function runModelAScheduledTick(
         continue;
       }
       if (!isOfficialUrl(absUrl) || seenInPage.has(absUrl)) continue;
-      const isPdf = absUrl.toLowerCase().includes('.pdf');
+      const isPdf = isPdfLikeUrl(absUrl);
       if (!isPdf && !EXAM_RE.test(title)) continue;
       const topicKey = canonicalTopicKey(portal.org, title);
       if (seenTopicsInPage.has(topicKey)) continue;
@@ -686,6 +788,8 @@ export async function runModelAScheduledTick(
       seenTopicsInPage.add(topicKey);
       candidates.push({ title: title.slice(0, 220), absUrl, isPdf, topicKey });
     }
+
+    await recordPortalHealth(db, portal, status, candidates.length, '');
 
     if (!isSeeded) {
       for (const c of candidates) {
