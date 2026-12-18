@@ -5,6 +5,7 @@ import {
   cleanRawTitle,
   isGenericAnchor,
   isSleepHoursIst,
+  isStalePreTodayNotice,
   parseSummaryJson,
   selectPortalsForMinute,
 } from '../../apps/cloudflare/src/live/model_a_monitor';
@@ -63,5 +64,14 @@ describe('Model A Cloudflare Real-Time Monitor', () => {
     expect(caption).toContain('https://t.me/examupdatehubindia');
     expect(caption).not.toContain('⚠️');
     expect(caption.length).toBeLessThanOrEqual(1024);
+  });
+
+  it('blocks pre-today historical notices while allowing today IST notices', () => {
+    const now = new Date('2026-12-18T15:00:00Z'); // 20:30 IST on 2026-12-18
+    expect(isStalePreTodayNotice('Result dated 17-12-2026', 'https://ssc.gov.in/a.pdf', '', now)).toBe(true);
+    expect(isStalePreTodayNotice('Old Notice 2025', 'https://sci.gov.in/notice_2025.pdf', '', now)).toBe(true);
+    expect(isStalePreTodayNotice('Notice', 'https://uppsc.up.nic.in/a.pdf', 'Dated: 04.12.2026', now)).toBe(true);
+    expect(isStalePreTodayNotice('Result 18-12-2026', 'https://ssc.gov.in/18122026.pdf', '', now)).toBe(false);
+    expect(isStalePreTodayNotice('Exam Schedule 25-12-2026', 'https://ssc.gov.in/exam.pdf', '', now)).toBe(false);
   });
 });

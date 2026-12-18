@@ -123,6 +123,73 @@ const ALLOWED_HOSTS: ReadonlySet<string> = new Set(
   }),
 );
 
+const MONTH_MAP: Readonly<Record<string, number>> = {
+  jan: 1, january: 1, feb: 2, february: 2, mar: 3, march: 3, apr: 4, april: 4,
+  may: 5, jun: 6, june: 6, jul: 7, july: 7, aug: 8, august: 8,
+  sep: 9, sept: 9, september: 9, oct: 10, october: 10, nov: 11, november: 11, dec: 12, december: 12,
+};
+
+function extractPastOrTodayDatesIso(text: string, todayIso: string): string[] {
+  const found: string[] = [];
+  const addDate = (y: number, m: number, d: number) => {
+    if (y < 2015 || y > 2035 || m < 1 || m > 12 || d < 1 || d > 31) return;
+    const iso = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    if (iso <= todayIso) found.push(iso);
+  };
+
+  for (const m of text.matchAll(/\b(\d{1,2})[./-](\d{1,2})[./-](20\d{2})\b/g)) {
+    addDate(Number(m[3]), Number(m[2]), Number(m[1]));
+  }
+  for (const m of text.matchAll(/\b(20\d{2})[./-](\d{1,2})[./-](\d{1,2})\b/g)) {
+    addDate(Number(m[1]), Number(m[2]), Number(m[3]));
+  }
+  for (const m of text.matchAll(/\b(\d{1,2})\s*(?:st|nd|rd|th)?\s+(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t|tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)[,.]?\s+(20\d{2})\b/gi)) {
+    const mon = MONTH_MAP[m[2].toLowerCase()];
+    if (mon) addDate(Number(m[3]), mon, Number(m[1]));
+  }
+  for (const m of text.matchAll(/\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t|tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+(\d{1,2})(?:st|nd|rd|th)?[,.]?\s+(20\d{2})\b/gi)) {
+    const mon = MONTH_MAP[m[1].toLowerCase()];
+    if (mon) addDate(Number(m[3]), mon, Number(m[2]));
+  }
+  for (const m of text.matchAll(/(?:^|[^\d])(\d{2})(\d{2})(20\d{2})(?:$|[^\d])/g)) {
+    addDate(Number(m[3]), Number(m[2]), Number(m[1]));
+  }
+  for (const m of text.matchAll(/(?:^|[^\d])(20\d{2})(\d{2})(\d{2})(?:$|[^\d])/g)) {
+    addDate(Number(m[1]), Number(m[2]), Number(m[3]));
+  }
+  return found;
+}
+
+export function isStalePreTodayNotice(
+  title: string,
+  url: string,
+  pageText = '',
+  now: Date = new Date(),
+): boolean {
+  const todayIso = istDateIso(now, 0);
+  const currentYear = Number(todayIso.slice(0, 4));
+  const metaText = `${title} ${url}`;
+  const dates = extractPastOrTodayDatesIso(metaText, todayIso);
+
+  if (pageText) {
+    const header = pageText.slice(0, 1200);
+    for (const m of header.matchAll(/(?:dated|date|दिनांक|published\s*on|upload\s*date)\s*[:\-]?\s*([^\n]{6,40})/gi)) {
+      dates.push(...extractPastOrTodayDatesIso(m[1], todayIso));
+    }
+  }
+
+  if (dates.length > 0) {
+    const latest = dates.sort().at(-1)!;
+    return latest < todayIso;
+  }
+
+  const years = [...metaText.matchAll(/\b(20\d{2})\b/g)].map((m) => Number(m[1]));
+  if (years.length > 0 && Math.max(...years) < currentYear) {
+    return true;
+  }
+  return false;
+}
+
 export function getIstClock(now: Date = new Date()): { hour: number; minute: number; totalMinutes: number } {
   const istMs = now.getTime() + 330 * 60_000;
   const d = new Date(istMs);
@@ -943,7 +1010,13 @@ export async function handleHybridSyncRequest(request: Request, env: ModelAEnv &
     const org = String(body.org ?? '').trim();
     const items = Array.isArray(body.items) ? (body.items as Array<{ title: string; url: string }>) : [];
     const baselineKey = `baseline:${portalId}`;
-    const isSeeded = await hasHash(db, baselineKey);
+    let isSeeded = await hasHash(db, baselineKey);
+    const pageUrls = Array.isArray(body.page_urls) ? (body.page_urls as string[]) : [];
+    for (const pu of pageUrls.slice(0, 10)) {
+      if (pu && !(await hasHash(db, `baseline_url:${await sha256Hex(pu)}`))) {
+        isSeeded = false;
+      }
+    }
     const unseen: Array<{ title: string; url: string; uHash: string; tHash: string }> = [];
     for (const it of items.slice(0, 80)) {
       const uHash = await sha256Hex(`${org}|${it.url}`);
@@ -981,6 +1054,12 @@ export async function handleHybridSyncRequest(request: Request, env: ModelAEnv &
     }
     if (setBaseline && portalId) {
       await saveHash(db, `baseline:${portalId}`, portalId, 'baseline', org, portalUrl);
+      const pageUrls = Array.isArray(body.page_urls) ? (body.page_urls as string[]) : [];
+      for (const pu of pageUrls.slice(0, 10)) {
+        if (pu) {
+          await saveHash(db, `baseline_url:${await sha256Hex(pu)}`, portalId, 'baseline_url', org, pu);
+        }
+      }
     }
     return Response.json({ ok: true, saved: records.length });
   }
@@ -1196,14 +1275,26 @@ export async function runModelAScheduledTick(
       }
     };
 
+    const unseededPageUrls = new Set<string>();
+    const seedOnlyUrls = new Set<string>();
+    for (const { pageUrl } of pages) {
+      const pageBaseKey = `baseline_url:${await sha256Hex(pageUrl)}`;
+      if (!(await hasHash(db, pageBaseKey))) {
+        unseededPageUrls.add(pageUrl);
+      }
+    }
+
     for (const { pageUrl, htmlText } of pages) {
+      const isPageUnseeded = unseededPageUrls.has(pageUrl);
       LINK_RE.lastIndex = 0;
       let match: RegExpExecArray | null;
       while ((match = LINK_RE.exec(htmlText)) !== null) {
         const href = decodeBasicEntities(match[1] || match[2] || match[3] || '').trim();
         const title = decodeBasicEntities((match[4] || '').replace(/<[^>]+>/g, ' '));
         try {
-          considerLink(title, new URL(href, pageUrl).toString());
+          const abs = new URL(href, pageUrl).toString();
+          considerLink(title, abs);
+          if (isPageUnseeded) seedOnlyUrls.add(abs);
         } catch {
           continue;
         }
@@ -1240,22 +1331,36 @@ export async function runModelAScheduledTick(
 
     await recordPortalHealth(db, portal, status, candidates.length, '');
 
-    if (!isSeeded) {
+    if (!isSeeded || unseededPageUrls.size > 0) {
       for (const c of candidates) {
-        const uHash = await sha256Hex(`${portal.org}|${c.absUrl}`);
-        const tHash = await sha256Hex(`topic|${c.topicKey}`);
-        await saveHash(db, uHash, portal.id, 'url', c.title, c.absUrl);
-        await saveHash(db, tHash, portal.id, 'topic', c.title, c.absUrl);
+        if (!isSeeded || seedOnlyUrls.has(c.absUrl)) {
+          const uHash = await sha256Hex(`${portal.org}|${c.absUrl}`);
+          const tHash = await sha256Hex(`topic|${c.topicKey}`);
+          await saveHash(db, uHash, portal.id, 'url', c.title, c.absUrl);
+          await saveHash(db, tHash, portal.id, 'topic', c.title, c.absUrl);
+        }
       }
-      await saveHash(db, baselineKey, portal.id, 'baseline', portal.org, portal.url);
-      seededPortals += 1;
-      continue;
+      for (const pageUrl of unseededPageUrls) {
+        const pageBaseKey = `baseline_url:${await sha256Hex(pageUrl)}`;
+        await saveHash(db, pageBaseKey, portal.id, 'baseline_url', portal.org, pageUrl);
+      }
+      if (!isSeeded) {
+        await saveHash(db, baselineKey, portal.id, 'baseline', portal.org, portal.url);
+        seededPortals += 1;
+        continue;
+      }
     }
 
     for (const c of candidates) {
+      if (seedOnlyUrls.has(c.absUrl)) continue;
       const uHash = await sha256Hex(`${portal.org}|${c.absUrl}`);
       const tHash = await sha256Hex(`topic|${c.topicKey}`);
       if ((await hasHash(db, uHash)) || (await hasHash(db, tHash))) continue;
+      if (isStalePreTodayNotice(c.title, c.absUrl, '', now)) {
+        await saveHash(db, uHash, portal.id, 'stale_old', c.title, c.absUrl);
+        await saveHash(db, tHash, portal.id, 'stale_old', c.title, c.absUrl);
+        continue;
+      }
 
       let pdfBytes: Uint8Array | null = null;
       let pageText = '';
@@ -1294,6 +1399,12 @@ export async function runModelAScheduledTick(
             }
           }
         }
+      }
+
+      if (pageText && isStalePreTodayNotice(c.title, targetUrl, pageText, now)) {
+        await saveHash(db, uHash, portal.id, 'stale_old', c.title, targetUrl);
+        await saveHash(db, tHash, portal.id, 'stale_old', c.title, targetUrl);
+        continue;
       }
 
       if (env.GH_PERSONAL_ACCESS_TOKEN) {

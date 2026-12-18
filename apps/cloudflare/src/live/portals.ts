@@ -85,19 +85,13 @@ export const ALL_EXAM_PORTALS: readonly ExamPortal[] = [
     "id": "epfo",
     "org": "EPFO",
     "url": "https://www.epfindia.gov.in/site_en/Recruitments.php",
-    "tier": 2,
-    "sections": [
-      "https://pmvbry.epfindia.gov.in/archive-recruitments/"
-    ]
+    "tier": 2
   },
   {
     "id": "icar",
     "org": "ICAR",
-    "url": "https://icar.org.in/en/archive-vacancies",
-    "tier": 2,
-    "sections": [
-      "https://icar.org.in/"
-    ]
+    "url": "https://icar.org.in/",
+    "tier": 2
   },
   {
     "id": "asrb",

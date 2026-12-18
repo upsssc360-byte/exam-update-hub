@@ -26,6 +26,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from scripts.collectors.pdf_renderer import render_pdf_first_page
@@ -43,6 +44,73 @@ from scripts.notice_summarizer import (
 
 UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
 PDF_HREF_RE = re.compile(r'\.pdf(?:$|[?#])|open_pdf|viewpdf|downloadpdf|getpdf|noticepdf', re.IGNORECASE)
+
+
+_MONTH_NUM = {
+    'jan': 1, 'january': 1, 'feb': 2, 'february': 2, 'mar': 3, 'march': 3,
+    'apr': 4, 'april': 4, 'may': 5, 'jun': 6, 'june': 6, 'jul': 7, 'july': 7,
+    'aug': 8, 'august': 8, 'sep': 9, 'sept': 9, 'september': 9,
+    'oct': 10, 'october': 10, 'nov': 11, 'november': 11, 'dec': 12, 'december': 12,
+}
+
+
+def _extract_past_or_today_dates(text: str, today_iso: str) -> list[str]:
+    found: list[str] = []
+
+    def _add(y: int, m: int, d: int) -> None:
+        if 2015 <= y <= 2035 and 1 <= m <= 12 and 1 <= d <= 31:
+            iso = f'{y:04d}-{m:02d}-{d:02d}'
+            if iso <= today_iso:
+                found.append(iso)
+
+    for m in re.finditer(r'\b(\d{1,2})[./-](\d{1,2})[./-](20\d{2})\b', text):
+        _add(int(m.group(3)), int(m.group(2)), int(m.group(1)))
+    for m in re.finditer(r'\b(20\d{2})[./-](\d{1,2})[./-](\d{1,2})\b', text):
+        _add(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+    for m in re.finditer(
+        r'\b(\d{1,2})\s*(?:st|nd|rd|th)?\s+(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t|tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)[,.]?\s+(20\d{2})\b',
+        text,
+        re.IGNORECASE,
+    ):
+        mon = _MONTH_NUM.get(m.group(2).lower())
+        if mon:
+            _add(int(m.group(3)), mon, int(m.group(1)))
+    for m in re.finditer(
+        r'\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t|tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+(\d{1,2})(?:st|nd|rd|th)?[,.]?\s+(20\d{2})\b',
+        text,
+        re.IGNORECASE,
+    ):
+        mon = _MONTH_NUM.get(m.group(1).lower())
+        if mon:
+            _add(int(m.group(3)), mon, int(m.group(2)))
+    for m in re.finditer(r'(?:^|[^\d])(\d{2})(\d{2})(20\d{2})(?:$|[^\d])', text):
+        _add(int(m.group(3)), int(m.group(2)), int(m.group(1)))
+    for m in re.finditer(r'(?:^|[^\d])(20\d{2})(\d{2})(\d{2})(?:$|[^\d])', text):
+        _add(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+    return found
+
+
+def is_stale_pre_today(title: str, url: str, body_text: str = '') -> tuple[bool, str]:
+    """Return (True, detected_date_or_year) if notice is explicitly dated before today (IST)."""
+    today_iso = (datetime.now(UTC) + timedelta(hours=5, minutes=30)).strftime('%Y-%m-%d')
+    current_year = int(today_iso[:4])
+    meta = f'{title} {url}'
+    dates = _extract_past_or_today_dates(meta, today_iso)
+    if body_text:
+        header = body_text[:1500]
+        for m in re.finditer(
+            r'(?:dated|date|दिनांक|published\s*on|upload\s*date)\s*[:\-]?\s*([^\n]{6,45})',
+            header,
+            re.IGNORECASE,
+        ):
+            dates.extend(_extract_past_or_today_dates(m.group(1), today_iso))
+    if dates:
+        latest = max(dates)
+        return (latest < today_iso, latest)
+    years = [int(y) for y in re.findall(r'\b(20\d{2})\b', meta)]
+    if years and max(years) < current_year:
+        return (True, str(max(years)))
+    return (False, '')
 
 
 def _download_official_pdf(url: str, allowed_hosts: frozenset[str], timeout: int = 25) -> bytes | None:
@@ -299,10 +367,19 @@ def main() -> int:
                         base = f'{base}.pdf'
                     downloaded.append((base[:64], b))
             if len(downloaded) >= 2:
-                with tempfile.TemporaryDirectory() as td:
+                stale_meta, stale_meta_ref = is_stale_pre_today(args.title, target_url)
+    if stale_meta:
+        print(f'SKIPPED_STALE_PRE_TODAY org={args.org} date={stale_meta_ref} title={args.title[:70]}')
+        return 0
+
+    with tempfile.TemporaryDirectory() as td:
                     first_pdf = Path(td) / 'first.pdf'
                     first_pdf.write_bytes(downloaded[0][1])
                     pdf_text = extract_pdf_text(first_pdf)
+                    stale, stale_ref = is_stale_pre_today(args.title, album_urls[0], pdf_text)
+                    if stale:
+                        print(f'SKIPPED_STALE_PRE_TODAY album={args.org} date={stale_ref}')
+                        return 0
                     _, label, _ = classify(args.title)
                     summary = summarize_notice(args.org, args.title[:220], album_urls[0], label, extracted_text=pdf_text)
                     caption = build_frontpage_caption(args.org, args.title[:220], album_urls[0], summary, is_pdf=True)
@@ -359,6 +436,11 @@ def main() -> int:
 
         if not png_path or not png_path.exists():
             print(f'SKIP: Could not render PDF or HD webpage screenshot for {target_url}')
+            return 0
+
+        stale_body, stale_body_ref = is_stale_pre_today(args.title, target_url, extracted_text)
+        if stale_body:
+            print(f'SKIPPED_STALE_PRE_TODAY org={args.org} date={stale_body_ref} url={target_url[:80]}')
             return 0
 
         _, label, _ = classify(args.title)

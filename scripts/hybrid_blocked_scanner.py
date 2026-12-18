@@ -28,6 +28,8 @@ import urllib.parse
 import urllib.request
 from datetime import UTC, datetime, timedelta
 
+from scripts.publish_pdf_notice import is_stale_pre_today
+
 UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
 WORKER_SYNC_URL = 'https://exam-update-hub-prod-worker.ahs864260.workers.dev/api/internal/hybrid-sync'
 DEFAULT_GROUP_CHAT = '-1005651900575'
@@ -114,13 +116,7 @@ HYBRID_PORTALS: list[dict] = [
         'js': False,
     },
     {'id': 'nabard', 'org': 'NABARD', 'url': 'https://www.nabard.org/careers-notices1.aspx?cid=693&id=26', 'js': False},
-    {
-        'id': 'epfo',
-        'org': 'EPFO',
-        'url': 'https://www.epfindia.gov.in/site_en/Recruitments.php',
-        'extra_urls': ['https://pmvbry.epfindia.gov.in/archive-recruitments/'],
-        'js': False,
-    },
+    {'id': 'epfo', 'org': 'EPFO', 'url': 'https://www.epfindia.gov.in/site_en/Recruitments.php', 'js': False},
     {
         'id': 'up_sssc',
         'org': 'UPSSSC',
@@ -465,6 +461,7 @@ def main() -> int:
                 pid = portal['id']
                 org = portal['org']
                 urls = [portal['url'], *portal.get('extra_urls', [])]
+                auto_sections: list[str] = []
                 raw_links: list[tuple[str, str]] = []
                 best_status = 0
 
@@ -485,7 +482,6 @@ def main() -> int:
 
                 if raw_links and not portal.get('extra_urls'):
                     base_host = urllib.parse.urlsplit(portal['url']).netloc.lower().removeprefix('www.')
-                    auto_sections: list[str] = []
                     seen_sec = {portal['url']}
                     for t, link_u in raw_links:
                         if len(auto_sections) >= 2:
@@ -547,10 +543,12 @@ def main() -> int:
                     elif len(clean) >= 18:
                         borderline.append(entry)
 
+                scanned_page_urls = list(dict.fromkeys([*urls, *auto_sections]))
                 check = sync_api(admin_token, {
                     'action': 'check_unseen',
                     'portal_id': pid,
                     'org': org,
+                    'page_urls': scanned_page_urls,
                     'items': [{'title': c['title'], 'url': c['url']} for c in candidates],
                 })
                 if not check or not check.get('ok'):
@@ -584,6 +582,7 @@ def main() -> int:
                         'portal_id': pid,
                         'org': org,
                         'portal_url': portal['url'],
+                        'page_urls': scanned_page_urls,
                         'http_status': best_status or 200,
                         'links_found': len(candidates),
                         'error': '',
@@ -595,7 +594,15 @@ def main() -> int:
                     continue
 
                 published_records: list[dict] = []
-                batch = unseen_candidates[:10]
+                fresh_unseen: list[dict] = []
+                for it in unseen_candidates:
+                    stale, stale_ref = is_stale_pre_today(it['title'], it['url'])
+                    if stale:
+                        print(f'[{pid}] Skipping pre-today notice ({stale_ref}): {it["title"][:60]}')
+                        published_records.append({'title': it['title'], 'url': it['url'], 'kind': 'stale_old'})
+                    else:
+                        fresh_unseen.append(it)
+                batch = fresh_unseen[:10]
                 pdf_batch = [it for it in batch if PDF_URL_RE.search(it['url'])]
                 non_pdf_batch = [it for it in batch if not PDF_URL_RE.search(it['url'])]
 
