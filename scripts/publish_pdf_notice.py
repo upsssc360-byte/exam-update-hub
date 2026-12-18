@@ -113,6 +113,31 @@ def _capture_webpage_screenshot(
             browser.close()
 
 
+def _pick_natural_emojis(raw_title: str, url: str) -> tuple[str, str, str]:
+    """Pick varied, human-like headline, bullet, and link emojis per notice so posts never look robotic."""
+    low = raw_title.lower()
+    seed = sum(ord(ch) for ch in f'{raw_title}|{url}')
+    if re.search(r'admit\s*card|hall\s*ticket|call\s*letter|प्रवेश\s+पत्र', low):
+        head_pool = ('🎫', '🪪', '📄', '📢', '📌')
+    elif re.search(r'result|merit|score\s*card|scorecard|marks|cut-?off|परिणाम|स्कोरकार्ड', low):
+        head_pool = ('🏆', '🎉', '📊', '✅', '🎯')
+    elif re.search(r'answer\s*key|objection|response\s*sheet|उत्तर\s+कुंजी', low):
+        head_pool = ('📝', '📋', '🔍', '✏️', '📌')
+    elif re.search(r'calendar|schedule|time\s*table|exam\s*date|postpone|परीक्षा\s+तिथि', low):
+        head_pool = ('📅', '🗓️', '⏰', '📢', '🔔')
+    elif re.search(r'advt|recruit|vacanc|apply|भर्ती|विज्ञापन', low):
+        head_pool = ('🔥', '🚨', '📣', '🆕', '💼')
+    else:
+        head_pool = ('📢', '📌', '🔔', '📰', '⚡', '🗞️')
+    bullet_pool = ('▪️', '🔹', '👉', '✔️', '🔸', '•')
+    link_pool = ('🔗', '📥', '🌐', '📎', '👉')
+    return (
+        head_pool[seed % len(head_pool)],
+        bullet_pool[(seed // 7) % len(bullet_pool)],
+        link_pool[(seed // 13) % len(link_pool)],
+    )
+
+
 def build_frontpage_caption(
     org: str,
     raw_title: str,
@@ -120,18 +145,18 @@ def build_frontpage_caption(
     summary: NoticeSummary,
     is_pdf: bool = True,
 ) -> str:
-    """Format caption matching @examupdatehubindia style: headline + ■ bullets + direct link + blockquote."""
-    emoji, _, _ = classify(raw_title)
+    """Format caption with varied human-like emojis, factual bullets, direct link, and blockquote."""
+    head_emoji, bullet_emoji, link_emoji = _pick_natural_emojis(raw_title, url)
     headline = summary.headline or raw_title
     link_label = f'आधिकारिक PDF देखें ({html.escape(org)})' if is_pdf else f'आधिकारिक नोटिस लिंक ({html.escape(org)})'
-    lines = [f'{emoji} <b>{html.escape(headline)}</b>']
+    lines = [f'{head_emoji} <b>{html.escape(headline)}</b>']
     if summary.bullets:
         lines.append('')
         for b in summary.bullets[:3]:
-            lines.append(f'■ {html.escape(b)}')
+            lines.append(f'{bullet_emoji} {html.escape(b)}')
     lines.extend([
         '',
-        f'🔗 <a href="{html.escape(url)}">{link_label}</a>',
+        f'{link_emoji} <a href="{html.escape(url)}">{link_label}</a>',
         '<blockquote>https://t.me/examupdatehubindia</blockquote>',
     ])
     return '\n'.join(lines)[:1024]

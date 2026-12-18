@@ -272,6 +272,30 @@ export function buildBrandedPdfFilename(org: string, title: string): string {
   return `${o}_${t}_@examupdatehubindia.pdf`;
 }
 
+function pickNaturalEmojis(rawTitle: string, url: string): { head: string; bullet: string; link: string } {
+  const low = rawTitle.toLowerCase();
+  let seed = 0;
+  for (const ch of `${rawTitle}|${url}`) seed += ch.charCodeAt(0);
+  const headPool = /admit\s*card|hall\s*ticket|call\s*letter|प्रवेश\s+पत्र/.test(low)
+    ? ['🎫', '🪪', '📄', '📢', '📌']
+    : /result|merit|score\s*card|scorecard|marks|cut-?off|परिणाम|स्कोरकार्ड/.test(low)
+      ? ['🏆', '🎉', '📊', '✅', '🎯']
+      : /answer\s*key|objection|response\s*sheet|उत्तर\s+कुंजी/.test(low)
+        ? ['📝', '📋', '🔍', '✏️', '📌']
+        : /calendar|schedule|time\s*table|exam\s*date|postpone|परीक्षा\s+तिथि/.test(low)
+          ? ['📅', '🗓️', '⏰', '📢', '🔔']
+          : /advt|recruit|vacanc|apply|भर्ती|विज्ञापन/.test(low)
+            ? ['🔥', '🚨', '📣', '🆕', '💼']
+            : ['📢', '📌', '🔔', '📰', '⚡', '🗞️'];
+  const bulletPool = ['▪️', '🔹', '👉', '✔️', '🔸', '•'];
+  const linkPool = ['🔗', '📥', '🌐', '📎', '👉'];
+  return {
+    head: headPool[seed % headPool.length],
+    bullet: bulletPool[Math.floor(seed / 7) % bulletPool.length],
+    link: linkPool[Math.floor(seed / 13) % linkPool.length],
+  };
+}
+
 export function buildTelegramCaption(
   org: string,
   rawTitle: string,
@@ -279,18 +303,18 @@ export function buildTelegramCaption(
   hasPdf: boolean,
   summary: NoticeSummary,
 ): string {
-  const { emoji } = classifyTitle(rawTitle);
+  const { head, bullet, link } = pickNaturalEmojis(rawTitle, url);
   const linkLabel = hasPdf
     ? `आधिकारिक PDF लिंक (${escapeHtml(org)})`
-    : `आधिकारिक लिंक देखें (${escapeHtml(org)})`;
-  const lines = [`${emoji} <b>${escapeHtml(summary.headline)}</b>`];
+    : `आधिकारिक नोटिस लिंक (${escapeHtml(org)})`;
+  const lines = [`${head} <b>${escapeHtml(summary.headline)}</b>`];
   if (summary.bullets.length > 0) {
     lines.push('');
     for (const b of summary.bullets.slice(0, 3)) {
-      lines.push(`■ ${escapeHtml(b)}`);
+      lines.push(`${bullet} ${escapeHtml(b)}`);
     }
   }
-  lines.push('', `🔗 <a href="${escapeHtml(url)}">${linkLabel}</a>`, '<blockquote>https://t.me/examupdatehubindia</blockquote>');
+  lines.push('', `${link} <a href="${escapeHtml(url)}">${linkLabel}</a>`, '<blockquote>https://t.me/examupdatehubindia</blockquote>');
   return lines.join('\n').slice(0, 1024);
 }
 

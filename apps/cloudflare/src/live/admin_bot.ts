@@ -336,12 +336,18 @@ async function callAiJson<T>(
 }
 
 function formatGroupCaption(headline: string, bullets: string[]): string {
-  const lines = [`🌀 <b>${escapeHtml(headline)}</b>`];
+  const headPool = ['📢', '📌', '🔔', '🔥', '📰', '⚡', '🎯'];
+  const bulletPool = ['▪️', '🔹', '👉', '✔️', '🔸'];
+  let seed = 0;
+  for (const ch of headline) seed += ch.charCodeAt(0);
+  const head = headPool[seed % headPool.length];
+  const bullet = bulletPool[Math.floor(seed / 7) % bulletPool.length];
+  const lines = [`${head} <b>${escapeHtml(headline)}</b>`];
   if (bullets.length > 0) {
     lines.push('');
     for (const b of bullets.slice(0, 3)) {
-      const clean = b.replace(/^[\s■•\-*]+/, '').trim();
-      if (clean) lines.push(`■ ${escapeHtml(clean)}`);
+      const clean = b.replace(/^[\s■▪•\-*]+/, '').trim();
+      if (clean) lines.push(`${bullet} ${escapeHtml(clean)}`);
     }
   }
   lines.push('', '<blockquote>https://t.me/examupdatehubindia</blockquote>');
