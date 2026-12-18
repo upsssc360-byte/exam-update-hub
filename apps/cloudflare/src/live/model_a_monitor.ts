@@ -712,6 +712,15 @@ export async function getLiveMonitorStatus(env: ModelAEnv): Promise<Response> {
     .all<Record<string, unknown>>();
   const rows = health.results ?? [];
   const healthy = rows.filter((r) => Number(r.consecutive_failures ?? 0) === 0 && Number(r.links_found ?? 0) > 0).length;
+  let webhookLastEvent: Record<string, unknown> | null = null;
+  try {
+    const whRow = await db
+      .prepare("SELECT value_json FROM ai_model_state WHERE state_key = 'webhook:last_event' LIMIT 1")
+      .first<{ value_json?: string }>();
+    if (whRow?.value_json) webhookLastEvent = JSON.parse(whRow.value_json) as Record<string, unknown>;
+  } catch {
+    webhookLastEvent = null;
+  }
   return Response.json({
     ok: true,
     total_portals_configured: ALL_EXAM_PORTALS.length,
@@ -719,6 +728,7 @@ export async function getLiveMonitorStatus(env: ModelAEnv): Promise<Response> {
     portals_healthy_with_links: healthy,
     tracked_notices: Number(counts?.total ?? 0),
     target_chat: (env.TELEGRAM_EXAM_CHAT_ID ?? '-1005651900575').trim(),
+    webhook_last_event: webhookLastEvent,
     portals: rows,
   });
 }

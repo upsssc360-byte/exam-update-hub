@@ -18,7 +18,7 @@ import { getLiveMonitorStatus, runModelAScheduledTick } from './live/model_a_mon
 import { handleTelegramWebhook } from './live/admin_bot';
 
 export default {
-  async fetch(request: Request, env: WorkerRuntimeEnv = {}): Promise<Response> {
+  async fetch(request: Request, env: WorkerRuntimeEnv = {}, ctx?: { waitUntil(promise: Promise<unknown>): void }): Promise<Response> {
     const pathname = new URL(request.url).pathname;
 
     if (pathname === '/health') {
@@ -30,7 +30,7 @@ export default {
 
     if (pathname === '/api/live/status') return getLiveMonitorStatus(env);
 
-    if (pathname === '/api/telegram/webhook') return handleTelegramWebhook(request, env);
+    if (pathname === '/api/telegram/webhook') return handleTelegramWebhook(request, env, ctx);
 
     if (pathname === '/api/monitor/safety') return handleSafetyProbe(request,env);
 

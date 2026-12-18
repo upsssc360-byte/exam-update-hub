@@ -236,6 +236,15 @@ jobs:
               throw new Error("Bot is missing post permission in " + chat + " (status=" + st + ")");
             }
             console.log("VERIFIED:", me.result.username, "can post in", chat);
+            const info = await (await fetch(`https://api.telegram.org/bot${token}/getWebhookInfo`)).json();
+            if (info.ok && info.result) {
+              console.log("PREV_WEBHOOK_INFO:", JSON.stringify({
+                url: info.result.url,
+                pending_update_count: info.result.pending_update_count,
+                last_error_date: info.result.last_error_date || null,
+                last_error_message: info.result.last_error_message || null
+              }));
+            }
             const crypto = require("crypto");
             const secret = crypto.createHash("sha256").update(process.env.ADMIN_API_TOKEN || "").digest("hex").slice(0, 40);
             const wh = await (await fetch(`https://api.telegram.org/bot${token}/setWebhook`, {
