@@ -39,7 +39,7 @@ NOISE_RE = re.compile(
     r'\b(?:tender|niq|nit\s+no|quotation|rfp|transfer\s+order|posting\s+order|pension|'
     r'about\s+department|previous\s+exam\s+details|national\s+informatics\s+centre)\b|'
     r'निविदा|टेंडर|राष्ट्रीय\s+सूचना\s+विज्ञान\s+केंद्र|प्रचलित\s+भर्ती|शीर्ष\s+सूचनाएं',
-    re.I,
+    re.IGNORECASE,
 )
 NAV_GARBAGE_RE = re.compile(
     r'^(?:home|about(?:\s+us)?|contact(?:\s+us)?|privacy\s*policy|terms(?:\s+and\s+conditions)?|'
@@ -48,7 +48,7 @@ NAV_GARBAGE_RE = re.compile(
     r'login|sign\s*in|logout|register|downloads?|links?|important\s+links?|useful\s+links?|'
     r'copyright|web\s+information\s+manager|accessibility|hyperlinking\s+policy|'
     r'click\s+here|view(?:\s+more|\s+notice|\s+pdf)?|read\s+more|more)$',
-    re.I,
+    re.IGNORECASE,
 )
 EXAM_RE = re.compile(
     r'\b(?:recruit|vacanc|advt|advertisement|admit\s*card|hall\s*ticket|call\s*letter|'
@@ -59,10 +59,10 @@ EXAM_RE = re.compile(
     r'corrigendum|addendum|postpone|reschedule|revised|crp|court|notice|notification|selection|'
     r'apply\s*online|registration|district\s+information\s+slip)\b|'
     r'भर्ती|विज्ञापन|प्रवेश\s+पत्र|परिणाम|स्कोरकार्ड|अंक|साक्षात्कार|उत्तर\s+कुंजी|परीक्षा|शुद्धिपत्र|सूचना|चयन|दस्तावेज|कट\s*ऑफ',
-    re.I,
+    re.IGNORECASE,
 )
-PDF_URL_RE = re.compile(r'\.pdf(?:$|[?#])|open_pdf|viewpdf|downloadpdf|getpdf|noticepdf', re.I)
-LINK_RE = re.compile(r'<a\b[^>]*\bhref\s*=\s*(?:"([^"]+)"|\'([^\']+)\'|([^\s"\'<>`]+))[^>]*>([\s\S]*?)</a>', re.I)
+PDF_URL_RE = re.compile(r'\.pdf(?:$|[?#])|open_pdf|viewpdf|downloadpdf|getpdf|noticepdf', re.IGNORECASE)
+LINK_RE = re.compile(r'<a\b[^>]*\bhref\s*=\s*(?:"([^"]+)"|\'([^\']+)\'|([^\s"\'<>`]+))[^>]*>([\s\S]*?)</a>', re.IGNORECASE)
 
 # Portals covered by Layer-2 Hybrid Scanner:
 # js=True -> rendered via Playwright Chromium; extra_urls -> sub-pages merged into same portal
@@ -79,12 +79,12 @@ HYBRID_PORTALS: list[dict] = [
         ],
         'js': True,
     },
-    {'id': 'ssc', 'org': 'SSC', 'url': 'https://ssc.gov.in/home/notice-board', 'js': True},
+    {'id': 'ssc', 'org': 'SSC', 'url': 'https://ssc.gov.in/home/notice-board', 'extra_urls': ['https://ssc.gov.in/home/result'], 'js': True},
     {'id': 'sbi', 'org': 'SBI', 'url': 'https://sbi.co.in/web/careers/current-openings', 'js': True},
     {'id': 'rbi', 'org': 'RBI', 'url': 'https://opportunities.rbi.org.in/Scripts/Vacancies.aspx', 'js': True},
     {'id': 'fci', 'org': 'FCI', 'url': 'https://fci.gov.in/', 'js': True},
     {'id': 'rrb', 'org': 'RRB', 'url': 'https://www.rrbcdg.gov.in/', 'js': False},
-    {'id': 'br_bpsc', 'org': 'BPSC', 'url': 'https://www.bpsc.bih.nic.in/', 'js': False},
+    {'id': 'br_bpsc', 'org': 'BPSC', 'url': 'https://bpsc.bihar.gov.in/', 'js': False},
     {'id': 'nabard', 'org': 'NABARD', 'url': 'https://www.nabard.org/careers-notices1.aspx?cid=693&id=26', 'js': False},
     {'id': 'epfo', 'org': 'EPFO', 'url': 'https://www.epfindia.gov.in/site_en/Recruitments.php', 'js': False},
     {'id': 'up_sssc', 'org': 'UPSSSC', 'url': 'https://upsssc.gov.in/AllNotifications.aspx', 'js': False},
@@ -247,7 +247,7 @@ def fetch_playwright_links(browser, url: str) -> tuple[int, list[tuple[str, str]
             if it.get('href') and not str(it.get('href')).startswith(('javascript:', 'mailto:', 'tel:'))
         ]
         return status, links
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001
         print(f'Playwright fetch failed for {url}: {e}')
         return 0, []
     finally:
@@ -313,9 +313,72 @@ def publish_webpage_notice(tg_token: str, chat_id: str, org: str, title: str, ur
         return False
 
 
+
+def discover_via_serper_india(portal_url: str) -> list[tuple[str, str]]:
+    """Official-domain-only Google India (gl=in, past 24h) fallback for geo-blocked .gov.in portals."""
+    api_key = os.environ.get('SERPER_API_KEY', '').strip()
+    if not api_key:
+        return []
+    host = urllib.parse.urlsplit(portal_url).netloc.lower().removeprefix('www.')
+    if not host:
+        return []
+    req = urllib.request.Request(
+        'https://google.serper.dev/search',
+        data=json.dumps({
+            'q': f'site:{host} (notice OR notification OR result OR scorecard OR "admit card" OR recruitment OR pdf)',
+            'gl': 'in',
+            'hl': 'en',
+            'tbs': 'qdr:d',
+            'num': 12,
+        }).encode('utf-8'),
+        headers={'X-API-KEY': api_key, 'Content-Type': 'application/json', 'User-Agent': UA},
+        method='POST',
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            data = json.loads(resp.read().decode('utf-8', errors='replace'))
+    except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError):
+        return []
+    out: list[tuple[str, str]] = []
+    for item in data.get('organic', []) or []:
+        link = str(item.get('link', '')).strip()
+        title = str(item.get('title', '')).strip()
+        link_host = urllib.parse.urlsplit(link).netloc.lower().removeprefix('www.')
+        if link and title and (link_host == host or link_host.endswith(f'.{host}')):
+            out.append((title, link))
+    return out
+
+
+def publish_album_via_script(org: str, title: str, pdf_urls: list[str]) -> bool:
+    proc = subprocess.run(
+        [
+            sys.executable,
+            '-m',
+            'scripts.publish_pdf_notice',
+            '--org',
+            org,
+            '--title',
+            title,
+            '--url',
+            pdf_urls[0],
+            '--album-urls',
+            json.dumps(pdf_urls[:10]),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    if proc.returncode == 0 and 'PUBLISHED_VISUAL ok=True' in proc.stdout:
+        return True
+    if proc.returncode != 0:
+        print(f'Album publisher failed for {org}: {proc.stderr[-300:]}')
+    return False
+
 def publish_visual_via_script(org: str, title: str, url: str) -> bool:
     proc = subprocess.run(
         [sys.executable, '-m', 'scripts.publish_pdf_notice', '--org', org, '--title', title, '--url', url],
+        check=False,
         capture_output=True,
         text=True,
         timeout=90,
@@ -368,6 +431,13 @@ def main() -> int:
                     elif best_status == 0:
                         best_status = st
                     raw_links.extend(links)
+
+                if not raw_links:
+                    serper_links = discover_via_serper_india(portal['url'])
+                    if serper_links:
+                        raw_links.extend(serper_links)
+                        best_status = 200
+                        print(f'[{pid}] Serper India official discovery found {len(serper_links)} links')
 
                 if not raw_links:
                     sync_api(admin_token, {
@@ -449,12 +519,24 @@ def main() -> int:
                     continue
 
                 published_records: list[dict] = []
-                for item in unseen_candidates[:5]:
-                    t = item['title']
-                    u = item['url']
-                    ok = publish_visual_via_script(org, t, u)
-                    if ok:
-                        published_records.append({'title': t, 'url': u, 'kind': 'url'})
+                batch = unseen_candidates[:10]
+                pdf_batch = [it for it in batch if PDF_URL_RE.search(it['url'])]
+                non_pdf_batch = [it for it in batch if not PDF_URL_RE.search(it['url'])]
+
+                if len(pdf_batch) >= 2:
+                    if publish_album_via_script(org, pdf_batch[0]['title'], [it['url'] for it in pdf_batch]):
+                        for it in pdf_batch:
+                            published_records.append({'title': it['title'], 'url': it['url'], 'kind': 'url'})
+                        total_published += 1
+                else:
+                    for it in pdf_batch:
+                        if publish_visual_via_script(org, it['title'], it['url']):
+                            published_records.append({'title': it['title'], 'url': it['url'], 'kind': 'url'})
+                            total_published += 1
+
+                for item in non_pdf_batch[:4]:
+                    if publish_visual_via_script(org, item['title'], item['url']):
+                        published_records.append({'title': item['title'], 'url': item['url'], 'kind': 'url'})
                         total_published += 1
 
                 sync_api(admin_token, {

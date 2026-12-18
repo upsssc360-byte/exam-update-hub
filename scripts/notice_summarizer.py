@@ -40,13 +40,13 @@ MIRROR_SUFFIX_RE = re.compile(
     r'\s*(?:[\(\[\{]\s*(?:link|server|mirror|part)\s*[-_#:]?\s*\d*\s*[\)\]\}]'
     r'|\b(?:link|server)\s*[-_#:]?\s*\d+\b'
     r'|\bnew\s*!*\b|\bclick\s+here\b)',
-    re.I,
+    re.IGNORECASE,
 )
 
 GENERIC_LINK_RE = re.compile(
     r'^(?:click\s+here|view(?:\s+more|\s+notice|\s+pdf)?|download(?:\s+pdf)?|'
     r'link\s*\d*|server\s*\d*|read\s+more|more|archive|login|home|notice)$',
-    re.I,
+    re.IGNORECASE,
 )
 
 SYSTEM_PROMPT = """\
@@ -117,9 +117,9 @@ def extract_pdf_text(pdf_path: Path, max_pages: int = 3, max_chars: int = 4000) 
 def extract_html_text(raw_html: bytes, max_chars: int = 3200) -> str:
     """Extract clean visible text (title + body) from an HTML notice page."""
     text = raw_html.decode('utf-8', errors='replace')
-    text = re.sub(r'<(script|style|noscript|svg|nav|footer)[^>]*>.*?</\1>', ' ', text, flags=re.I | re.S)
+    text = re.sub(r'<(script|style|noscript|svg|nav|footer)[^>]*>.*?</\1>', ' ', text, flags=re.IGNORECASE | re.DOTALL)
     text = re.sub(r'<[^>]+>', ' ', text)
-    text = re.sub(r'&nbsp;|&#160;', ' ', text, flags=re.I)
+    text = re.sub(r'&nbsp;|&#160;', ' ', text, flags=re.IGNORECASE)
     text = re.sub(r'\s+', ' ', text).strip()
     return text[:max_chars]
 
@@ -137,11 +137,11 @@ def _parse_json_summary(raw_text: str) -> NoticeSummary | None:
     if not raw_text:
         return None
     cleaned = raw_text.strip()
-    fence = re.search(r'```(?:json)?\s*(\{.*?\})\s*```', cleaned, re.S)
+    fence = re.search(r'```(?:json)?\s*(\{.*?\})\s*```', cleaned, re.DOTALL)
     if fence:
         cleaned = fence.group(1)
     else:
-        brace = re.search(r'\{.*\}', cleaned, re.S)
+        brace = re.search(r'\{.*\}', cleaned, re.DOTALL)
         if brace:
             cleaned = brace.group(0)
     try:

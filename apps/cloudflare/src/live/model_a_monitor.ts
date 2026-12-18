@@ -974,6 +974,22 @@ export async function handleHybridSyncRequest(request: Request, env: ModelAEnv &
     return Response.json({ ok: true, saved: records.length });
   }
 
+  if (action === 'save_deadline') {
+    const org = String(body.org ?? '').trim();
+    const title = String(body.title ?? '').trim().slice(0, 220);
+    const url = String(body.url ?? '').trim();
+    const lastDate = String(body.last_date ?? '').trim();
+    if (!org || !title || !url || !/^\d{4}-\d{2}-\d{2}$/.test(lastDate)) {
+      return Response.json({ ok: false, error: 'INVALID_DEADLINE' }, { status: 400 });
+    }
+    const id = await sha256Hex(`deadline|${org}|${url}`);
+    await db
+      .prepare('INSERT OR IGNORE INTO exam_deadlines (id, org, title, url, last_date) VALUES (?, ?, ?, ?, ?)')
+      .bind(id, org, title, url, lastDate)
+      .run();
+    return Response.json({ ok: true, id, last_date: lastDate });
+  }
+
   return Response.json({ ok: false, error: 'UNKNOWN_ACTION' }, { status: 400 });
 }
 
@@ -1252,8 +1268,12 @@ export async function runModelAScheduledTick(
     }
   }
 
-  if (getIstClock(now).minute % 30 === 0) {
+  const ist = getIstClock(now);
+  if (ist.minute % 30 === 0) {
     await runWatchdogCheck(env, db).catch(() => undefined);
+  }
+  if ((ist.hour === 8 && ist.minute === 30) || (ist.hour === 21 && ist.minute === 0)) {
+    await runDailyRemindersAndDigest(env, db, token, chatId, now).catch(() => undefined);
   }
 
   return {
@@ -1263,4 +1283,96 @@ export async function runModelAScheduledTick(
     seededPortals,
     published,
   };
+}
+
+function istDateIso(now: Date, offsetDays = 0): string {
+  const d = new Date(now.getTime() + (330 + offsetDays * 1440) * 60_000);
+  const y = d.getUTCFullYear();
+  const m = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(d.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+async function runDailyRemindersAndDigest(
+  _env: ModelAEnv,
+  db: LiveD1Database,
+  token: string,
+  chatId: string,
+  now: Date,
+): Promise<void> {
+  const ist = getIstClock(now);
+  const todayIso = istDateIso(now, 0);
+
+  // 1. 08:30 AM IST — Last-Date Auto-Reminder (Today + 3 Days Remaining)
+  if (ist.hour === 8 && ist.minute === 30) {
+    const in3Days = istDateIso(now, 3);
+    const dueToday = await db
+      .prepare('SELECT id, org, title, url, last_date FROM exam_deadlines WHERE last_date = ? AND reminded_0d = 0 LIMIT 6')
+      .bind(todayIso)
+      .all<{ id: string; org: string; title: string; url: string; last_date: string }>();
+    for (const row of dueToday.results ?? []) {
+      const msg =
+        `🚨 <b>आखिरी दिन रिमाइंडर (${escapeHtml(row.org)})</b>\n\n` +
+        `👉 <b>${escapeHtml(row.title)}</b>\n` +
+        `⏰ आवेदन की अंतिम तिथि: <b>आज (${row.last_date})</b>\n\n` +
+        `🔗 <a href="${escapeHtml(row.url)}">आधिकारिक लिंक देखें</a>\n` +
+        `<blockquote>https://t.me/examupdatehubindia</blockquote>`;
+      if (await sendTelegramMessage(token, chatId, msg)) {
+        await db.prepare('UPDATE exam_deadlines SET reminded_0d = 1 WHERE id = ?').bind(row.id).run();
+      }
+    }
+
+    const due3d = await db
+      .prepare('SELECT id, org, title, url, last_date FROM exam_deadlines WHERE last_date = ? AND reminded_3d = 0 LIMIT 6')
+      .bind(in3Days)
+      .all<{ id: string; org: string; title: string; url: string; last_date: string }>();
+    for (const row of due3d.results ?? []) {
+      const msg =
+        `⏰ <b>सिर्फ 3 दिन शेष (${escapeHtml(row.org)})</b>\n\n` +
+        `🔹 <b>${escapeHtml(row.title)}</b>\n` +
+        `📅 अंतिम तिथि: <b>${row.last_date}</b> (देरी न करें)\n\n` +
+        `🔗 <a href="${escapeHtml(row.url)}">आधिकारिक लिंक देखें</a>\n` +
+        `<blockquote>https://t.me/examupdatehubindia</blockquote>`;
+      if (await sendTelegramMessage(token, chatId, msg)) {
+        await db.prepare('UPDATE exam_deadlines SET reminded_3d = 1 WHERE id = ?').bind(row.id).run();
+      }
+    }
+  }
+
+  // 2. 09:00 PM IST — Daily Exam Digest (strictly once per day)
+  if (ist.hour === 21 && ist.minute === 0) {
+    const digestKey = `digest:${todayIso}`;
+    const exists = await db
+      .prepare('SELECT 1 AS ok FROM ai_model_state WHERE state_key = ? LIMIT 1')
+      .bind(digestKey)
+      .first();
+    if (exists) return;
+
+    const sinceUtc = new Date(now.getTime() - 16 * 3600_000).toISOString();
+    const rows = await db
+      .prepare(
+        `SELECT portal_id, title, url FROM live_seen_notices
+         WHERE kind = 'url' AND created_at >= ?
+         ORDER BY created_at DESC LIMIT 15`,
+      )
+      .bind(sinceUtc)
+      .all<{ portal_id: string; title: string; url: string }>();
+    const items = rows.results ?? [];
+    if (items.length === 0) return;
+
+    const bullets = items.map(
+      (it) => `▪️ <a href="${escapeHtml(it.url)}">${escapeHtml(it.title.slice(0, 110))}</a>`,
+    );
+    const digestMsg =
+      `📰 <b>आज के प्रमुख सरकारी परीक्षा अपडेट (${todayIso})</b>\n\n` +
+      `${bullets.join('\n')}\n\n` +
+      `<blockquote>https://t.me/examupdatehubindia</blockquote>`;
+    if (await sendTelegramMessage(token, chatId, digestMsg.slice(0, 3900))) {
+      const exp = Math.floor(Date.now() / 1000) + 7 * 86400;
+      await db
+        .prepare('INSERT OR REPLACE INTO ai_model_state (state_key, value_json, expires_at) VALUES (?, ?, ?)')
+        .bind(digestKey, JSON.stringify({ count: items.length }), exp)
+        .run();
+    }
+  }
 }

@@ -170,9 +170,7 @@ def is_safe_path(rel: str) -> bool:
     p = Path(rel)
     if p.is_absolute() or '..' in p.parts:
         return False
-    if p.parts and p.parts[0] in {'.git', 'node_modules'}:
-        return False
-    return True
+    return not (p.parts and p.parts[0] in {'.git', 'node_modules'})
 
 
 def apply_edits(edits: list[dict]) -> list[str]:
@@ -208,7 +206,7 @@ def run_verification(changed_files: list[str]) -> tuple[bool, str]:
 
     logs: list[str] = []
     for label, cmd in checks:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+        proc = subprocess.run(cmd, check=False, capture_output=True, text=True, timeout=180)
         if proc.returncode != 0:
             out = (proc.stdout + '\n' + proc.stderr).strip()[-1800:]
             return False, f'{label} FAILED:\n{out}'

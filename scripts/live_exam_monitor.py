@@ -23,10 +23,7 @@ from pathlib import Path
 
 import yaml
 
-from scripts.collectors.pdf_renderer import (
-    
-    render_pdf_first_page,
-)
+from scripts.collectors.pdf_renderer import render_pdf_first_page
 from scripts.notice_summarizer import (
     NoticeSummary,
     canonical_topic_key,
@@ -73,16 +70,16 @@ TIER2_IDS = frozenset({
 NOISE_RE = re.compile(
     r'\b(?:tender|niq|nit\s+no|quotation|rfp|transfer\s+order|'
     r'posting\s+order|pension)\b|निविदा|टेंडर',
-    re.I,
+    re.IGNORECASE,
 )
 EXAM_RE = re.compile(
     r'\b(?:recruit|vacanc|advt|admit\s*card|hall\s*ticket|result|merit|cut-?off|'
     r'answer\s*key|exam|schedule|calendar|syllabus|corrigendum|court|notice|'
     r'selection|district\s+information\s+slip)\b|'
     r'भर्ती|विज्ञापन|प्रवेश\s+पत्र|परिणाम|उत्तर\s+कुंजी|परीक्षा|शुद्धिपत्र|सूचना',
-    re.I,
+    re.IGNORECASE,
 )
-LINK_RE = re.compile(r'<a\b[^>]*href=["\']([^"\']+)["\'][^>]*>(.*?)</a>', re.I | re.S)
+LINK_RE = re.compile(r'<a\b[^>]*href=["\']([^"\']+)["\'][^>]*>(.*?)</a>', re.IGNORECASE | re.DOTALL)
 
 
 def _short_org_label(full_name: str, fallback: str) -> str:

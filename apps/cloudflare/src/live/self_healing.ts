@@ -75,6 +75,20 @@ export async function ensureAgentTables(db: LiveD1Database): Promise<void> {
       )`,
     )
     .run();
+  await db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS exam_deadlines (
+        id TEXT PRIMARY KEY,
+        org TEXT NOT NULL,
+        title TEXT NOT NULL,
+        url TEXT NOT NULL,
+        last_date TEXT NOT NULL,
+        reminded_3d INTEGER NOT NULL DEFAULT 0,
+        reminded_0d INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+      )`,
+    )
+    .run();
 }
 
 async function shortKeyId(key: string): Promise<string> {

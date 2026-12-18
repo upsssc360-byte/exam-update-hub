@@ -42,7 +42,7 @@ from scripts.notice_summarizer import (
 )
 
 UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
-PDF_HREF_RE = re.compile(r'\.pdf(?:$|[?#])|open_pdf|viewpdf|downloadpdf|getpdf|noticepdf', re.I)
+PDF_HREF_RE = re.compile(r'\.pdf(?:$|[?#])|open_pdf|viewpdf|downloadpdf|getpdf|noticepdf', re.IGNORECASE)
 
 
 def _download_official_pdf(url: str, allowed_hosts: frozenset[str], timeout: int = 25) -> bytes | None:
@@ -106,7 +106,7 @@ def _capture_webpage_screenshot(
 
             page.screenshot(path=str(out_png), type='png', full_page=False)
             return out_png.exists() and out_png.stat().st_size > 5000, final_url, visible_text, embedded_pdf
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001
             print(f'Playwright screenshot failed for {url}: {e}', file=sys.stderr)
             return False, url, '', None
         finally:
@@ -185,11 +185,92 @@ def send_photo(token: str, chat_id: str, png: Path, caption: str, fname: str) ->
         return bool(json.loads(r.read().decode()).get('ok'))
 
 
+
+WORKER_SYNC_URL = 'https://exam-update-hub-prod-worker.ahs864260.workers.dev/api/internal/hybrid-sync'
+LAST_DATE_RE = re.compile(
+    r'(?:last\s+date|closing\s+date|अंतिम\s+तिथि)[^\n]{0,45}?(\d{1,2}[./-]\d{1,2}[./-]202\d)',
+    re.IGNORECASE,
+)
+
+
+def _extract_last_date_iso(text: str) -> str:
+    m = LAST_DATE_RE.search(text or '')
+    if not m:
+        return ''
+    parts = re.split(r'[./-]', m.group(1))
+    if len(parts) != 3:
+        return ''
+    d, mo, y = int(parts[0]), int(parts[1]), int(parts[2])
+    if 1 <= d <= 31 and 1 <= mo <= 12 and 2026 <= y <= 2028:
+        return f'{y:04d}-{mo:02d}-{d:02d}'
+    return ''
+
+
+def _save_deadline_to_d1(org: str, title: str, url: str, last_date: str) -> None:
+    admin_token = os.environ.get('ADMIN_API_TOKEN', '').strip()
+    if not admin_token or not last_date:
+        return
+    req = urllib.request.Request(
+        WORKER_SYNC_URL,
+        data=json.dumps({
+            'action': 'save_deadline',
+            'org': org,
+            'title': title[:220],
+            'url': url,
+            'last_date': last_date,
+        }).encode('utf-8'),
+        headers={'Authorization': f'Bearer {admin_token}', 'Content-Type': 'application/json', 'User-Agent': UA},
+        method='POST',
+    )
+    try:
+        urllib.request.urlopen(req, timeout=10).read()
+    except (urllib.error.URLError, TimeoutError, OSError):
+        pass
+
+
+def send_pdf_album(token: str, chat_id: str, pdf_items: list[tuple[str, bytes]], caption: str) -> bool:
+    """Bundle 2-10 official PDFs into ONE compact Telegram Album (sendMediaGroup)."""
+    if not pdf_items:
+        return False
+    boundary = f'----HubAlbum{uuid.uuid4().hex}'
+    media_meta = []
+    parts: list[bytes] = [
+        f'--{boundary}\r\nContent-Disposition: form-data; name="chat_id"\r\n\r\n{chat_id}\r\n'.encode(),
+    ]
+    for idx, (fname, data) in enumerate(pdf_items[:10]):
+        attach_key = f'doc{idx}'
+        entry: dict[str, str] = {'type': 'document', 'media': f'attach://{attach_key}'}
+        if idx == len(pdf_items[:10]) - 1:
+            entry['caption'] = caption[:1024]
+            entry['parse_mode'] = 'HTML'
+        media_meta.append(entry)
+        parts.append(
+            f'--{boundary}\r\nContent-Disposition: form-data; name="{attach_key}"; filename="{fname}"\r\n'
+            f'Content-Type: application/pdf\r\n\r\n'.encode()
+            + data
+            + b'\r\n',
+        )
+    parts.insert(
+        1,
+        f'--{boundary}\r\nContent-Disposition: form-data; name="media"\r\n\r\n{json.dumps(media_meta)}\r\n'.encode(),
+    )
+    parts.append(f'--{boundary}--\r\n'.encode())
+    req = urllib.request.Request(
+        f'https://api.telegram.org/bot{token}/sendMediaGroup',
+        data=b''.join(parts),
+        headers={'Content-Type': f'multipart/form-data; boundary={boundary}', 'User-Agent': UA},
+        method='POST',
+    )
+    with urllib.request.urlopen(req, timeout=45) as r:
+        return bool(json.loads(r.read().decode()).get('ok'))
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument('--org', required=True)
     ap.add_argument('--title', required=True)
     ap.add_argument('--pdf-url', '--url', dest='notice_url', required=True)
+    ap.add_argument('--album-urls', default='', help='Optional JSON list of 2-10 official PDF URLs to bundle as one Telegram Album')
     args = ap.parse_args()
 
     token = os.environ.get('TELEGRAM_EXAM_ALERT_BOT_TOKEN', '').strip()
@@ -200,6 +281,35 @@ def main() -> int:
 
     allowed_hosts = build_allowed_hosts(load_all_portals())
     target_url = args.notice_url.strip()
+
+    # Multi-PDF Album mode (2-10 related PDFs bundled into ONE single compact Telegram message!)
+    if args.album_urls.strip():
+        try:
+            raw_list = json.loads(args.album_urls)
+            album_urls = [str(u).strip() for u in raw_list if str(u).strip()][:10]
+        except json.JSONDecodeError:
+            album_urls = [u.strip() for u in args.album_urls.split(',') if u.strip()][:10]
+        if len(album_urls) >= 2:
+            downloaded: list[tuple[str, bytes]] = []
+            for idx, u in enumerate(album_urls):
+                b = _download_official_pdf(u, allowed_hosts)
+                if b:
+                    base = Path(urllib.parse.urlsplit(u).path).name or f'{args.org}_List_{idx + 1}.pdf'
+                    if not base.lower().endswith('.pdf'):
+                        base = f'{base}.pdf'
+                    downloaded.append((base[:64], b))
+            if len(downloaded) >= 2:
+                with tempfile.TemporaryDirectory() as td:
+                    first_pdf = Path(td) / 'first.pdf'
+                    first_pdf.write_bytes(downloaded[0][1])
+                    pdf_text = extract_pdf_text(first_pdf)
+                    _, label, _ = classify(args.title)
+                    summary = summarize_notice(args.org, args.title[:220], album_urls[0], label, extracted_text=pdf_text)
+                    caption = build_frontpage_caption(args.org, args.title[:220], album_urls[0], summary, is_pdf=True)
+                    ok = send_pdf_album(token, chat_id, downloaded, caption)
+                    _save_deadline_to_d1(args.org, summary.headline or args.title, album_urls[0], _extract_last_date_iso(pdf_text))
+                    print(f'PUBLISHED_VISUAL ok={ok} album_count={len(downloaded)} headline={summary.headline[:80]}')
+                    return 0 if ok else 1
 
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
@@ -267,6 +377,8 @@ def main() -> int:
         caption = build_frontpage_caption(args.org, args.title[:220], target_url, summary, is_pdf=is_pdf)
         fname = f'{args.org}_{"PDF" if is_pdf else "Notice"}_@examupdatehubindia.png'
         ok = send_photo(token, chat_id, png_path, caption, fname)
+        if ok:
+            _save_deadline_to_d1(args.org, summary.headline or args.title, target_url, _extract_last_date_iso(extracted_text))
         print(f'PUBLISHED_VISUAL ok={ok} is_pdf={is_pdf} ai={summary.used_ai} headline={summary.headline[:80]}')
         return 0 if ok else 1
 

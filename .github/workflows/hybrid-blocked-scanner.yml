@@ -49,4 +49,5 @@ jobs:
           GEMINI_API_KEY_2: ${{ secrets.GEMINI_API_KEY_2 }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           GROQ_API_KEY_2: ${{ secrets.GROQ_API_KEY_2 }}
+          SERPER_API_KEY: ${{ secrets.SERPER_API_KEY }}
         run: python -u scripts/hybrid_blocked_scanner.py

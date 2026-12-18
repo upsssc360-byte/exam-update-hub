@@ -71,11 +71,11 @@ def probe_replacement_url(portal_url: str) -> str | None:
     except (urllib.error.URLError, TimeoutError, OSError, ssl.SSLError):
         return None
 
-    link_re = re.compile(r'<a\b[^>]*\bhref\s*=\s*(?:"([^"]+)"|\'([^\']+)\'|([^\s"\'<>`]+))[^>]*>(.*?)</a>', re.I | re.S)
+    link_re = re.compile(r'<a\b[^>]*\bhref\s*=\s*(?:"([^"]+)"|\'([^\']+)\'|([^\s"\'<>`]+))[^>]*>(.*?)</a>', re.IGNORECASE | re.DOTALL)
     for m in link_re.finditer(html_text):
         href = (m.group(1) or m.group(2) or m.group(3) or '').strip()
         txt = re.sub(r'\s+', ' ', re.sub(r'<[^>]+>', ' ', m.group(4))).strip()
-        if not re.search(r'notice|notif|recruit|whats-new|career|advt|latest|सूचना|भर्ती', f'{href} {txt}', re.I):
+        if not re.search(r'notice|notif|recruit|whats-new|career|advt|latest|सूचना|भर्ती', f'{href} {txt}', re.IGNORECASE):
             continue
         candidate = urllib.parse.urljoin(origin, href)
         if candidate == portal_url or urllib.parse.urlsplit(candidate).netloc != parsed.netloc:

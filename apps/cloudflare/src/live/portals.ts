@@ -93,7 +93,7 @@ export const ALL_EXAM_PORTALS: readonly ExamPortal[] = [
   {
     "id": "br_bpsc",
     "org": "BPSC",
-    "url": "https://www.bpsc.bih.nic.in/",
+    "url": "https://bpsc.bihar.gov.in/",
     "tier": 2
   },
   {
