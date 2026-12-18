@@ -37,7 +37,7 @@ from scripts.notice_summarizer import (
     summarize_notice,
 )
 
-UA = 'Mozilla/5.0 (compatible; ExamUpdateHub/2.0; +https://t.me/examupdatehubindia)'
+UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
 
 
 def _download_official_pdf(url: str, allowed_hosts: frozenset[str], timeout: int = 25) -> bytes | None:
