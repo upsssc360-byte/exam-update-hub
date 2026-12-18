@@ -184,6 +184,7 @@ jobs:
           GEMINI_API_KEY_2: ${{ secrets.GEMINI_API_KEY_2 }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           GROQ_API_KEY_2: ${{ secrets.GROQ_API_KEY_2 }}
+          GH_PERSONAL_ACCESS_TOKEN: ${{ secrets.GH_PERSONAL_ACCESS_TOKEN }}
         run: |
           set -euo pipefail
           printf '%s' "${ADMIN_API_TOKEN}" | npx wrangler secret put ADMIN_API_TOKEN --config apps/cloudflare/wrangler.prod.generated.jsonc
@@ -202,6 +203,9 @@ jobs:
           fi
           if [ -n "${GROQ_API_KEY_2}" ]; then
             printf '%s' "${GROQ_API_KEY_2}" | npx wrangler secret put GROQ_API_KEY_2 --config apps/cloudflare/wrangler.prod.generated.jsonc
+          fi
+          if [ -n "${GH_PERSONAL_ACCESS_TOKEN}" ]; then
+            printf '%s' "${GH_PERSONAL_ACCESS_TOKEN}" | npx wrangler secret put GH_PERSONAL_ACCESS_TOKEN --config apps/cloudflare/wrangler.prod.generated.jsonc
           fi
 
       - name: Verify production Telegram bot and @examupdatehub1 permissions (read-only)

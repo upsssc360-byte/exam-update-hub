@@ -56,6 +56,7 @@ export interface WorkerRuntimeEnv extends Record<string, unknown> {
   GEMINI_API_KEY_2?: string;
   GROQ_API_KEY?: string;
   GROQ_API_KEY_2?: string;
+  GH_PERSONAL_ACCESS_TOKEN?: string;
 }
 
 interface ListDbStatement extends DbStatement {

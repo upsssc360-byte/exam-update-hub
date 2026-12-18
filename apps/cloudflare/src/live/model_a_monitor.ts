@@ -31,6 +31,7 @@ export interface ModelAEnv {
   GEMINI_API_KEY_2?: string;
   GROQ_API_KEY?: string;
   GROQ_API_KEY_2?: string;
+  GH_PERSONAL_ACCESS_TOKEN?: string;
 }
 
 export interface NoticeSummary {
@@ -250,7 +251,7 @@ export function buildTelegramCaption(
       lines.push(`■ ${escapeHtml(b)}`);
     }
   }
-  lines.push('', `🔗 <a href="${escapeHtml(url)}">${linkLabel}</a>`, '📢 https://t.me/examupdatehub1');
+  lines.push('', `🔗 <a href="${escapeHtml(url)}">${linkLabel}</a>`, '<blockquote>https://t.me/examupdatehub1</blockquote>');
   return lines.join('\n').slice(0, 1024);
 }
 
@@ -503,6 +504,41 @@ async function summarizeNotice(
   return buildFallbackSummary(org, cleanedTitle, label);
 }
 
+async function dispatchPdfFrontPageWorkflow(
+  ghToken: string,
+  org: string,
+  title: string,
+  pdfUrl: string,
+): Promise<boolean> {
+  const token = ghToken.trim();
+  if (!token) return false;
+  try {
+    const resp = await fetch(
+      'https://api.github.com/repos/upsssc360-byte/exam-update-hub/actions/workflows/publish-pdf-notice.yml/dispatches',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/vnd.github+json',
+          'Content-Type': 'application/json',
+          'User-Agent': UA,
+        },
+        body: JSON.stringify({
+          ref: 'main',
+          inputs: {
+            org: org.slice(0, 60),
+            title: title.slice(0, 220),
+            pdf_url: pdfUrl,
+          },
+        }),
+      },
+    );
+    return resp.status === 204 || resp.ok;
+  } catch {
+    return false;
+  }
+}
+
 async function sendTelegramDocument(
   token: string,
   chatId: string,
@@ -704,6 +740,21 @@ export async function runModelAScheduledTick(
               }
             }
           }
+        }
+      }
+
+      if (pdfBytes && env.GH_PERSONAL_ACCESS_TOKEN) {
+        const dispatched = await dispatchPdfFrontPageWorkflow(
+          env.GH_PERSONAL_ACCESS_TOKEN,
+          portal.org,
+          c.title,
+          targetUrl,
+        );
+        if (dispatched) {
+          await saveHash(db, uHash, portal.id, 'url', c.title, targetUrl);
+          await saveHash(db, tHash, portal.id, 'topic', c.title, targetUrl);
+          published += 1;
+          continue;
         }
       }
 

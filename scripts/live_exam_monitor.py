@@ -258,7 +258,7 @@ def build_caption(
     lines.extend([
         '',
         f'🔗 <a href="{html.escape(url)}">{link_label}</a>',
-        '📢 https://t.me/examupdatehub1',
+        '<blockquote>https://t.me/examupdatehub1</blockquote>',
     ])
     return '\n'.join(lines)[:1024]
 

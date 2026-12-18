@@ -1,0 +1,47 @@
+name: Publish Official PDF Front Page
+
+on:
+  workflow_dispatch:
+    inputs:
+      org:
+        description: Official board or organization name
+        required: true
+      title:
+        description: Raw notice link title
+        required: true
+      pdf_url:
+        description: Official PDF URL to render and publish
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  publish-pdf:
+    runs-on: ubuntu-latest
+    environment: production
+    if: vars.ENABLE_AUTOMATED_COLLECTION == 'true' && vars.PUBLISH_PUBLIC_CHANNEL == 'true'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Install PyMuPDF and PyYAML
+        run: python -m pip install --quiet pymupdf pyyaml
+      - name: Render PDF Front Page and Publish to Telegram
+        env:
+          TELEGRAM_EXAM_ALERT_BOT_TOKEN: ${{ secrets.TELEGRAM_EXAM_ALERT_BOT_TOKEN }}
+          TELEGRAM_EXAM_CHAT_ID: ${{ vars.TELEGRAM_EXAM_CHAT_ID }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_API_KEY_1: ${{ secrets.GEMINI_API_KEY_1 }}
+          GEMINI_API_KEY_2: ${{ secrets.GEMINI_API_KEY_2 }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          GROQ_API_KEY_2: ${{ secrets.GROQ_API_KEY_2 }}
+          INPUT_ORG: ${{ inputs.org }}
+          INPUT_TITLE: ${{ inputs.title }}
+          INPUT_PDF_URL: ${{ inputs.pdf_url }}
+        run: |
+          python -m scripts.publish_pdf_notice \
+            --org "${INPUT_ORG}" \
+            --title "${INPUT_TITLE}" \
+            --pdf-url "${INPUT_PDF_URL}"
