@@ -66,34 +66,85 @@ LINK_RE = re.compile(r'<a\b[^>]*\bhref\s*=\s*(?:"([^"]+)"|\'([^\']+)\'|([^\s"\'<
 
 # Portals covered by Layer-2 Hybrid Scanner:
 # js=True -> rendered via Playwright Chromium; extra_urls -> sub-pages merged into same portal
+SECTION_LINK_RE = re.compile(
+    r'\b(?:notice\s*board|latest\s*news|what\'?s\s*new|result|admit\s*card|hall\s*ticket|'
+    r'answer\s*key|model\s*answer|recruit|vacanc|advertisement|notification|press\s*(?:note|release)|announcement)\b|'
+    r'सूचना|परिणाम|प्रवेश\s*पत्र|उत्तर\s*कुंजी|विज्ञापन|भर्ती',
+    re.IGNORECASE,
+)
+
 HYBRID_PORTALS: list[dict] = [
     {
         'id': 'ibps',
         'org': 'IBPS',
-        'url': 'https://www.ibps.in/',
+        'url': 'https://www.ibps.in/index.php/crp-updates/',
         'extra_urls': [
-            'https://www.ibps.in/index.php/crp-rrb-xv/',
+            'https://www.ibps.in/',
+            'https://www.ibps.in/index.php/rural-bank-xv/',
             'https://www.ibps.in/index.php/crp-clerical-cadre-xvi/',
             'https://www.ibps.in/index.php/crp-po-mt-xvi/',
             'https://www.ibps.in/index.php/crp-specialist-officers-xvi/',
         ],
         'js': True,
     },
-    {'id': 'ssc', 'org': 'SSC', 'url': 'https://ssc.gov.in/home/notice-board', 'extra_urls': ['https://ssc.gov.in/home/result'], 'js': True},
-    {'id': 'sbi', 'org': 'SBI', 'url': 'https://sbi.co.in/web/careers/current-openings', 'js': True},
-    {'id': 'rbi', 'org': 'RBI', 'url': 'https://opportunities.rbi.org.in/Scripts/Vacancies.aspx', 'js': True},
+    {
+        'id': 'ssc',
+        'org': 'SSC',
+        'url': 'https://ssc.gov.in/home/notice-board',
+        'extra_urls': [
+            'https://ssc.gov.in/home/result',
+            'https://ssc.gov.in/home/answer-key',
+            'https://ssc.gov.in/home',
+        ],
+        'js': True,
+    },
     {'id': 'fci', 'org': 'FCI', 'url': 'https://fci.gov.in/', 'js': True},
-    {'id': 'rrb', 'org': 'RRB', 'url': 'https://www.rrbcdg.gov.in/', 'js': False},
-    {'id': 'br_bpsc', 'org': 'BPSC', 'url': 'https://bpsc.bihar.gov.in/', 'js': False},
+    {
+        'id': 'rrb',
+        'org': 'RRB',
+        'url': 'https://www.rrbcdg.gov.in/',
+        'extra_urls': ['https://www.rrbapply.gov.in/'],
+        'js': False,
+    },
+    {
+        'id': 'br_bpsc',
+        'org': 'BPSC',
+        'url': 'https://bpsc.bihar.gov.in/',
+        'extra_urls': ['https://bpsc.bihar.gov.in/hi/advertisement-2/'],
+        'js': False,
+    },
     {'id': 'nabard', 'org': 'NABARD', 'url': 'https://www.nabard.org/careers-notices1.aspx?cid=693&id=26', 'js': False},
-    {'id': 'epfo', 'org': 'EPFO', 'url': 'https://www.epfindia.gov.in/site_en/Recruitments.php', 'js': False},
-    {'id': 'up_sssc', 'org': 'UPSSSC', 'url': 'https://upsssc.gov.in/AllNotifications.aspx', 'js': False},
+    {
+        'id': 'epfo',
+        'org': 'EPFO',
+        'url': 'https://www.epfindia.gov.in/site_en/Recruitments.php',
+        'extra_urls': ['https://pmvbry.epfindia.gov.in/archive-recruitments/'],
+        'js': False,
+    },
+    {
+        'id': 'up_sssc',
+        'org': 'UPSSSC',
+        'url': 'https://upsssc.gov.in/AllNotifications.aspx',
+        'extra_urls': ['https://upsssc.gov.in/'],
+        'js': False,
+    },
     {'id': 'rj_psc', 'org': 'RPSC', 'url': 'https://rpsc.rajasthan.gov.in/', 'js': False},
     {'id': 'mp_psc', 'org': 'MPPSC', 'url': 'https://mppsc.mp.gov.in/', 'js': False},
     {'id': 'uk_psc', 'org': 'UKPSC', 'url': 'https://psc.uk.gov.in/', 'js': False},
-    {'id': 'hr_psc', 'org': 'HPSC', 'url': 'https://hpsc.gov.in/', 'js': False},
-    {'id': 'india_post', 'org': 'India Post', 'url': 'https://www.indiapost.gov.in/', 'js': False},
-    {'id': 'asrb', 'org': 'ASRB', 'url': 'https://www.asrb.org.in/', 'js': False},
+    {
+        'id': 'hr_psc',
+        'org': 'HPSC',
+        'url': 'https://hpsc.gov.in/en-us/',
+        'extra_urls': ['https://hpsc.gov.in/en-us/Examination/Results'],
+        'js': False,
+    },
+    {
+        'id': 'asrb',
+        'org': 'ASRB',
+        'url': 'https://www.asrb.gov.in/',
+        'extra_urls': ['https://www.asrb.org.in/'],
+        'js': False,
+    },
 ]
 
 
@@ -432,12 +483,37 @@ def main() -> int:
                         best_status = st
                     raw_links.extend(links)
 
+                if raw_links and not portal.get('extra_urls'):
+                    base_host = urllib.parse.urlsplit(portal['url']).netloc.lower().removeprefix('www.')
+                    auto_sections: list[str] = []
+                    seen_sec = {portal['url']}
+                    for t, link_u in raw_links:
+                        if len(auto_sections) >= 2:
+                            break
+                        if not t or len(t) > 60 or not SECTION_LINK_RE.search(t) or PDF_URL_RE.search(link_u):
+                            continue
+                        l_host = urllib.parse.urlsplit(link_u).netloc.lower().removeprefix('www.')
+                        if l_host == base_host and link_u not in seen_sec:
+                            seen_sec.add(link_u)
+                            auto_sections.append(link_u)
+                    for sec_u in auto_sections:
+                        _, links_s = fetch_playwright_links(browser, sec_u) if portal['js'] else fetch_http_links(sec_u)
+                        if links_s:
+                            raw_links.extend(links_s)
+
                 if not raw_links:
-                    serper_links = discover_via_serper_india(portal['url'])
-                    if serper_links:
-                        raw_links.extend(serper_links)
-                        best_status = 200
-                        print(f'[{pid}] Serper India official discovery found {len(serper_links)} links')
+                    seen_hosts: set[str] = set()
+                    for cand_u in urls:
+                        h = urllib.parse.urlsplit(cand_u).netloc.lower().removeprefix('www.')
+                        if not h or h in seen_hosts:
+                            continue
+                        seen_hosts.add(h)
+                        serper_links = discover_via_serper_india(cand_u)
+                        if serper_links:
+                            raw_links.extend(serper_links)
+                            best_status = 200
+                    if raw_links:
+                        print(f'[{pid}] Serper India official discovery found {len(raw_links)} links')
 
                 if not raw_links:
                     sync_api(admin_token, {

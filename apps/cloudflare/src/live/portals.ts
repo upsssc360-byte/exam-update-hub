@@ -3,6 +3,7 @@ export interface ExamPortal {
   readonly org: string;
   readonly url: string;
   readonly tier: 1 | 2 | 3;
+  readonly sections?: readonly string[];
 }
 
 export const ALL_EXAM_PORTALS: readonly ExamPortal[] = [
@@ -10,43 +11,54 @@ export const ALL_EXAM_PORTALS: readonly ExamPortal[] = [
     "id": "upsc",
     "org": "UPSC",
     "url": "https://www.upsc.gov.in/whats-new",
-    "tier": 1
+    "tier": 1,
+    "sections": [
+      "https://www.upsc.gov.in/results/examination-final-results/",
+      "https://www.upsc.gov.in/results/",
+      "https://www.upsc.gov.in/"
+    ]
   },
   {
     "id": "ssc",
     "org": "SSC",
     "url": "https://ssc.gov.in/home/notice-board",
-    "tier": 1
+    "tier": 1,
+    "sections": [
+      "https://ssc.gov.in/home/result",
+      "https://ssc.gov.in/home/answer-key",
+      "https://ssc.gov.in/home"
+    ]
   },
   {
     "id": "nta",
     "org": "NTA",
     "url": "https://nta.ac.in/NoticeBoardArchive",
-    "tier": 1
+    "tier": 1,
+    "sections": [
+      "https://nta.ac.in/"
+    ]
   },
   {
     "id": "rrb",
     "org": "RRB",
     "url": "https://www.rrbcdg.gov.in/",
-    "tier": 1
+    "tier": 1,
+    "sections": [
+      "https://www.rrbapply.gov.in/"
+    ]
   },
   {
     "id": "ibps",
     "org": "IBPS",
-    "url": "https://www.ibps.in/",
-    "tier": 1
-  },
-  {
-    "id": "sbi",
-    "org": "SBI",
-    "url": "https://sbi.co.in/web/careers/current-openings",
-    "tier": 1
-  },
-  {
-    "id": "rbi",
-    "org": "RBI",
-    "url": "https://opportunities.rbi.org.in/Scripts/Vacancies.aspx",
-    "tier": 1
+    "url": "https://www.ibps.in/index.php/crp-updates/",
+    "tier": 1,
+    "sections": [
+      "https://www.ibps.in/",
+      "https://www.ibps.in/index.php/rural-bank-xv/",
+      "https://www.ibps.in/index.php/crp-clerical-cadre-xvi/",
+      "https://www.ibps.in/index.php/crp-po-mt-xvi/",
+      "https://www.ibps.in/index.php/crp-specialist-officers-xvi/"
+    ]
   },
   {
     "id": "nabard",
@@ -63,56 +75,75 @@ export const ALL_EXAM_PORTALS: readonly ExamPortal[] = [
   {
     "id": "ctet",
     "org": "CTET",
-    "url": "https://ctet.nic.in/",
-    "tier": 1
+    "url": "https://ctet.nic.in/document-category/public-notices/",
+    "tier": 1,
+    "sections": [
+      "https://ctet.nic.in/"
+    ]
   },
   {
     "id": "epfo",
     "org": "EPFO",
     "url": "https://www.epfindia.gov.in/site_en/Recruitments.php",
-    "tier": 2
+    "tier": 2,
+    "sections": [
+      "https://pmvbry.epfindia.gov.in/archive-recruitments/"
+    ]
   },
   {
     "id": "icar",
     "org": "ICAR",
-    "url": "https://icar.org.in/",
-    "tier": 2
+    "url": "https://icar.org.in/en/archive-vacancies",
+    "tier": 2,
+    "sections": [
+      "https://icar.org.in/"
+    ]
   },
   {
     "id": "asrb",
     "org": "ASRB",
-    "url": "https://www.asrb.org.in/",
-    "tier": 2
-  },
-  {
-    "id": "india_post",
-    "org": "India Post",
-    "url": "https://www.indiapost.gov.in/",
-    "tier": 2
+    "url": "https://www.asrb.gov.in/",
+    "tier": 2,
+    "sections": [
+      "https://www.asrb.org.in/"
+    ]
   },
   {
     "id": "br_bpsc",
     "org": "BPSC",
     "url": "https://bpsc.bihar.gov.in/",
-    "tier": 2
+    "tier": 2,
+    "sections": [
+      "https://bpsc.bihar.gov.in/hi/advertisement-2/"
+    ]
   },
   {
     "id": "cg_psc",
     "org": "CGPSC",
     "url": "https://psc.cg.gov.in/",
-    "tier": 2
+    "tier": 2,
+    "sections": [
+      "https://psc.cg.gov.in/htm/Advertisement.htm",
+      "https://psc.cg.gov.in/htm/model_answer.html"
+    ]
   },
   {
     "id": "hr_psc",
     "org": "HPSC",
-    "url": "https://hpsc.gov.in/",
-    "tier": 2
+    "url": "https://hpsc.gov.in/en-us/",
+    "tier": 2,
+    "sections": [
+      "https://hpsc.gov.in/en-us/Examination/Results"
+    ]
   },
   {
     "id": "hp_psc",
     "org": "HPPSC",
-    "url": "https://hppsc.hp.gov.in/",
-    "tier": 3
+    "url": "https://www.hppsc.hp.gov.in/hppsc/",
+    "tier": 3,
+    "sections": [
+      "https://hppsc.hp.gov.in/"
+    ]
   },
   {
     "id": "jh_psc",
@@ -136,25 +167,38 @@ export const ALL_EXAM_PORTALS: readonly ExamPortal[] = [
     "id": "up_psc",
     "org": "UPPSC",
     "url": "https://uppsc.up.nic.in/",
-    "tier": 1
+    "tier": 1,
+    "sections": [
+      "https://uppsc.up.nic.in/OuterPages/NoticeAlert.aspx",
+      "https://uppsc.up.nic.in/CandidatePages/Result/Results.aspx"
+    ]
   },
   {
     "id": "up_sssc",
     "org": "UPSSSC",
     "url": "https://upsssc.gov.in/AllNotifications.aspx",
-    "tier": 1
+    "tier": 1,
+    "sections": [
+      "https://upsssc.gov.in/"
+    ]
   },
   {
     "id": "up_prpb",
     "org": "UPPRPB",
-    "url": "https://uppbpb.gov.in/Home/Notice",
-    "tier": 1
+    "url": "https://uppbpb.gov.in/home/notice",
+    "tier": 1,
+    "sections": [
+      "https://uppbpb.gov.in/"
+    ]
   },
   {
     "id": "up_deled",
-    "org": "UP_DELED",
-    "url": "https://updeled.gov.in/",
-    "tier": 1
+    "org": "UP D.El.Ed",
+    "url": "https://updeled.gov.in/DefaultDELED.aspx",
+    "tier": 1,
+    "sections": [
+      "https://updeled.gov.in/"
+    ]
   },
   {
     "id": "uk_psc",
@@ -165,43 +209,44 @@ export const ALL_EXAM_PORTALS: readonly ExamPortal[] = [
   {
     "id": "dl_dsssb",
     "org": "DSSSB",
-    "url": "https://dsssb.delhi.gov.in/recruitment",
-    "tier": 2
+    "url": "https://dsssb.delhi.gov.in/notifications",
+    "tier": 2,
+    "sections": [
+      "https://dsssb.delhi.gov.in/results",
+      "https://dsssb.delhi.gov.in/doit/dsssb/latest-result",
+      "https://dsssb.delhi.gov.in/recruitment",
+      "https://dsssb.delhi.gov.in/"
+    ]
   },
   {
     "id": "supreme_court_india",
     "org": "Supreme Court of India",
-    "url": "https://www.sci.gov.in/daily-order-rop/",
+    "url": "https://www.sci.gov.in/recruitments/",
     "tier": 2
-  },
-  {
-    "id": "ecourts_high_courts",
-    "org": "ECOURTS_HIGH_COURTS",
-    "url": "https://services.ecourts.gov.in/ecourtindia_v6/?p=high_court/index",
-    "tier": 3
   },
   {
     "id": "allahabad_high_court",
-    "org": "and Lucknow Bench",
-    "url": "https://allahabadhighcourt.in/",
-    "tier": 2
+    "org": "Allahabad High Court",
+    "url": "https://allahabadhighcourt.in/calendar/itemWiseList.jsp?group=7",
+    "tier": 2,
+    "sections": [
+      "https://allahabadhighcourt.in/"
+    ]
   },
   {
     "id": "patna_high_court",
-    "org": "PATNA_HIGH_COURT",
-    "url": "https://patnahighcourt.gov.in/esewa",
+    "org": "Patna High Court",
+    "url": "https://patnahighcourt.gov.in/notices/recruitments",
     "tier": 2
   },
   {
     "id": "delhi_high_court",
-    "org": "High Court of Delhi",
-    "url": "https://delhihighcourt.nic.in/web/",
-    "tier": 2
-  },
-  {
-    "id": "central_administrative_tribunal",
-    "org": "CAT",
-    "url": "https://cis.cgat.gov.in/catlive/introduction.php",
-    "tier": 2
+    "org": "Delhi High Court",
+    "url": "https://delhihighcourt.nic.in/web/job-openings",
+    "tier": 2,
+    "sections": [
+      "https://delhihighcourt.nic.in/web/recruitment-results-current",
+      "https://delhihighcourt.nic.in/web/public-notices"
+    ]
   }
 ] as const;

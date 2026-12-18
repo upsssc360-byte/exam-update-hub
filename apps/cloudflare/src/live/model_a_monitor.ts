@@ -102,14 +102,24 @@ const SYSTEM_PROMPT = `आप भारत के प्रमुख सरक�
    - चेतावनी (⚠️), "कृपया आधिकारिक वेबसाइट पर सत्यापित करें", "(सत्यापित)", या रोबोटिक समय न लिखें।
 4. skip: केवल तभी true करें जब सामग्री वास्तव में टेंडर, कोटेशन, अधिकारी ट्रांसफर, 404/Error पेज, या गैर-परीक्षा प्रशासनिक नोटिस हो।`;
 
+const SECTION_LINK_RE =
+  /\b(?:notice\s*board|latest\s*news|what'?s\s*new|result|admit\s*card|hall\s*ticket|answer\s*key|model\s*answer|recruit|vacanc|advertisement|notification|press\s*(?:note|release)|announcement)\b|सूचना|परिणाम|प्रवेश\s*पत्र|उत्तर\s*कुंजी|विज्ञापन|भर्ती/i;
+
+const PORTAL_SECTIONS_MAP: ReadonlyMap<string, readonly string[]> = new Map(
+  ALL_EXAM_PORTALS.filter((p) => p.sections && p.sections.length > 0).map((p) => [p.id, p.sections!]),
+);
+
 const ALLOWED_HOSTS: ReadonlySet<string> = new Set(
   ALL_EXAM_PORTALS.flatMap((p) => {
-    try {
-      const host = new URL(p.url).hostname.toLowerCase().replace(/\.$/, '');
-      return host.startsWith('www.') ? [host, host.slice(4)] : [host];
-    } catch {
-      return [];
-    }
+    const urls = [p.url, ...(p.sections ?? [])];
+    return urls.flatMap((u) => {
+      try {
+        const host = new URL(u).hostname.toLowerCase().replace(/\.$/, '');
+        return host.startsWith('www.') ? [host, host.slice(4)] : [host];
+      } catch {
+        return [];
+      }
+    });
   }),
 );
 
@@ -151,6 +161,7 @@ async function loadDynamicPortals(db: LiveD1Database): Promise<ExamPortal[]> {
     org: r.org,
     url: r.url,
     tier: (r.tier === 1 || r.tier === 3 ? r.tier : 2) as 1 | 2 | 3,
+    sections: PORTAL_SECTIONS_MAP.get(r.id),
   }));
   return list.length > 0 ? list : [...ALL_EXAM_PORTALS];
 }
@@ -1095,17 +1106,68 @@ export async function runModelAScheduledTick(
   let seededPortals = 0;
   let published = 0;
 
+  const extractAutoSectionUrls = (baseUrl: string, htmlText: string): string[] => {
+    const out: string[] = [];
+    let baseHost = '';
+    try {
+      baseHost = new URL(baseUrl).hostname.toLowerCase().replace(/^www\./, '');
+    } catch {
+      return out;
+    }
+    const seen = new Set<string>([baseUrl]);
+    const re = new RegExp(LINK_RE.source, 'gi');
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(htmlText)) !== null && out.length < 2) {
+      const href = decodeBasicEntities(m[1] || m[2] || m[3] || '').trim();
+      const title = decodeBasicEntities((m[4] || '').replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
+      if (!href || !title || title.length > 60 || !SECTION_LINK_RE.test(title)) continue;
+      try {
+        const abs = new URL(href, baseUrl).toString();
+        const host = new URL(abs).hostname.toLowerCase().replace(/^www\./, '');
+        if (host !== baseHost || isPdfLikeUrl(abs) || seen.has(abs)) continue;
+        seen.add(abs);
+        out.push(abs);
+      } catch {
+        continue;
+      }
+    }
+    return out;
+  };
+
   const fetched = await Promise.all(
     portals.map(async (portal) => {
       const resp = await fetchWithTimeout(portal.url, 12000);
-      const status = resp ? resp.status : 0;
-      const htmlText = resp ? await resp.text().catch(() => '') : '';
-      return { portal, status, htmlText };
+      const primaryStatus = resp ? resp.status : 0;
+      const primaryHtml = resp ? await resp.text().catch(() => '') : '';
+      const pages: Array<{ pageUrl: string; htmlText: string }> = [];
+      if (primaryHtml) pages.push({ pageUrl: portal.url, htmlText: primaryHtml });
+
+      const sectionUrls =
+        portal.sections && portal.sections.length > 0
+          ? portal.sections.slice(0, 3)
+          : primaryHtml
+            ? extractAutoSectionUrls(portal.url, primaryHtml)
+            : [];
+
+      if (sectionUrls.length > 0) {
+        const secRes = await Promise.all(
+          sectionUrls.map(async (secUrl) => {
+            const r = await fetchWithTimeout(secUrl, 9000);
+            const h = r ? await r.text().catch(() => '') : '';
+            return { pageUrl: secUrl, status: r ? r.status : 0, htmlText: h };
+          }),
+        );
+        for (const s of secRes) {
+          if (s.htmlText) pages.push({ pageUrl: s.pageUrl, htmlText: s.htmlText });
+        }
+      }
+      const status = pages.length > 0 ? (primaryStatus || 200) : primaryStatus;
+      return { portal, status, pages };
     }),
   );
 
-  for (const { portal, status, htmlText } of fetched) {
-    if (!htmlText) {
+  for (const { portal, status, pages } of fetched) {
+    if (pages.length === 0) {
       await recordPortalHealth(db, portal, status, 0, status === 0 ? 'timeout_or_blocked' : `http_${status}`);
       continue;
     }
@@ -1134,15 +1196,17 @@ export async function runModelAScheduledTick(
       }
     };
 
-    LINK_RE.lastIndex = 0;
-    let match: RegExpExecArray | null;
-    while ((match = LINK_RE.exec(htmlText)) !== null) {
-      const href = decodeBasicEntities(match[1] || match[2] || match[3] || '').trim();
-      const title = decodeBasicEntities((match[4] || '').replace(/<[^>]+>/g, ' '));
-      try {
-        considerLink(title, new URL(href, portal.url).toString());
-      } catch {
-        continue;
+    for (const { pageUrl, htmlText } of pages) {
+      LINK_RE.lastIndex = 0;
+      let match: RegExpExecArray | null;
+      while ((match = LINK_RE.exec(htmlText)) !== null) {
+        const href = decodeBasicEntities(match[1] || match[2] || match[3] || '').trim();
+        const title = decodeBasicEntities((match[4] || '').replace(/<[^>]+>/g, ' '));
+        try {
+          considerLink(title, new URL(href, pageUrl).toString());
+        } catch {
+          continue;
+        }
       }
     }
 
