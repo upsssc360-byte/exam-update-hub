@@ -26,6 +26,14 @@ from scripts.collectors.pdf_renderer import (
     DEFAULT_WATERMARK_TEXT,
     render_pdf_first_page,
 )
+from scripts.notice_summarizer import (
+    NoticeSummary,
+    canonical_topic_key,
+    extract_html_text,
+    extract_pdf_text,
+    is_generic_anchor,
+    summarize_notice,
+)
 
 UA = 'Mozilla/5.0 (compatible; ExamUpdateHub/1.0; +https://t.me/examupdatehub1)'
 OFFICIAL_SUFFIXES = ('.gov.in', '.nic.in', '.ac.in', '.org.in')
@@ -206,27 +214,52 @@ def classify(title: str) -> tuple[str, str, str]:
         return '📅', 'परीक्षा कार्यक्रम', '#ExamSchedule'
     if any(k in low for k in ('advt', 'recruit', 'vacanc', 'भर्ती', 'विज्ञापन')):
         return '🔥', 'नई भर्ती सूचना', '#Recruitment'
-    return '📢', 'आधिकारिक परीक्षा सूचना', '#OfficialNotice'
+    return '🌀', 'आधिकारिक परीक्षा सूचना', '#OfficialNotice'
 
 
-def build_caption(org: str, title: str, url: str, has_img: bool) -> str:
-    emoji, label, tag = classify(title)
-    ist_now = datetime.now(UTC) + timedelta(hours=5, minutes=30)
-    today_ist = ist_now.strftime('%d %b %Y')
+def find_embedded_pdf_url(
+    raw_html: bytes, page_url: str, allowed_hosts: frozenset[str]
+) -> str | None:
+    """Find a direct official PDF link embedded inside an HTML notice page."""
+    text = raw_html.decode('utf-8', errors='replace')
+    for m in LINK_RE.finditer(text):
+        href = html.unescape(m.group(1)).strip()
+        if '.pdf' not in href.lower():
+            continue
+        candidate = urllib.parse.urljoin(page_url, href)
+        if is_official(candidate, allowed_hosts):
+            return candidate
+    return None
+
+
+def build_caption(
+    org: str,
+    title: str,
+    url: str,
+    has_img: bool,
+    summary: NoticeSummary | None = None,
+) -> str:
+    """Build a crisp, human-admin Hindi Telegram caption with key bullet points."""
+    emoji, _, _ = classify(title)
     link_label = (
-        f'आधिकारिक PDF डाउनलोड करें ({html.escape(org)})'
+        f'आधिकारिक PDF देखें ({html.escape(org)})'
         if has_img
-        else f'आधिकारिक नोटिस देखें ({html.escape(org)})'
+        else f'आधिकारिक लिंक देखें ({html.escape(org)})'
     )
-    org_tag = re.sub(r'[^A-Za-z0-9]', '', org)
-    return (
-        f'{emoji} <b>{html.escape(org)} | {label}</b>\n\n'
-        f'<b>{html.escape(title)}</b>\n\n'
-        f'📅 <b>दिनांक:</b> <i>{today_ist}</i>\n'
-        f'🔗 <a href="{html.escape(url)}">{link_label}</a>\n\n'
-        f'#{org_tag} {tag} #ExamUpdateHub\n'
-        f'📢 <b>Join Now:</b> @examupdatehub1 | https://t.me/examupdatehub1'
-    )[:1024]
+    headline = summary.headline if (summary and summary.headline) else title
+    bullets = summary.bullets if summary else ()
+
+    lines = [f'{emoji} <b>{html.escape(headline)}</b>']
+    if bullets:
+        lines.append('')
+        for b in bullets[:3]:
+            lines.append(f'■ {html.escape(b)}')
+    lines.extend([
+        '',
+        f'🔗 <a href="{html.escape(url)}">{link_label}</a>',
+        '📢 https://t.me/examupdatehub1',
+    ])
+    return '\n'.join(lines)[:1024]
 
 
 def send_photo(token: str, chat_id: str, png: Path, caption: str, fname: str) -> bool:
@@ -316,6 +349,7 @@ def main() -> int:
                 continue
             page = raw.decode('utf-8', errors='replace')
             seen_u: set[str] = set()
+            seen_topics: set[str] = set()
             for m in LINK_RE.finditer(page):
                 href = html.unescape(m.group(1)).strip()
                 raw_txt = re.sub(r'<[^>]+>', ' ', html.unescape(m.group(2)))
@@ -324,33 +358,92 @@ def main() -> int:
                 if (
                     not is_official(abs_url, allowed_hosts)
                     or abs_url in seen_u
-                    or len(title) < 12
+                    or is_generic_anchor(title)
                 ):
                     continue
                 is_pdf = '.pdf' in abs_url.lower()
                 if NOISE_RE.search(title) or (not is_pdf and not EXAM_RE.search(title)):
                     continue
+                topic_key = canonical_topic_key(org, title)
+                if topic_key in seen_topics:
+                    continue
                 seen_u.add(abs_url)
-                h = hashlib.sha256(f'{org}|{abs_url}'.encode()).hexdigest()
-                if h in known:
+                seen_topics.add(topic_key)
+
+                url_hash = hashlib.sha256(f'{org}|{abs_url}'.encode()).hexdigest()
+                topic_hash = hashlib.sha256(f'topic|{topic_key}'.encode()).hexdigest()
+                if url_hash in known or topic_hash in known:
                     continue
                 if sent >= args.max_posts:
                     if first_run:
-                        known.add(h)
+                        known.add(url_hash)
+                        known.add(topic_hash)
                     continue
-                png_path = None
+
+                png_path: Path | None = None
+                extracted_text = ''
+                target_url = abs_url
+
                 if is_pdf:
                     pdf_raw = fetch_bytes(abs_url, allowed_hosts, timeout=18)
                     if pdf_raw and pdf_raw[:4] == b'%PDF':
                         pdf_f = tmp / f'{sid}_{sent}.pdf'
                         pdf_f.write_bytes(pdf_raw)
+                        extracted_text = extract_pdf_text(pdf_f)
                         png_path = render_pdf_first_page(
                             pdf_f,
                             tmp / f'{sid}_{sent}.png',
                             dpi=170,
                             watermark_text=DEFAULT_WATERMARK_TEXT,
                         )
-                cap = build_caption(org, title[:220], abs_url, bool(png_path))
+                else:
+                    dest_raw = fetch_bytes(abs_url, allowed_hosts, timeout=12)
+                    if dest_raw:
+                        if dest_raw[:4] == b'%PDF':
+                            pdf_f = tmp / f'{sid}_{sent}.pdf'
+                            pdf_f.write_bytes(dest_raw)
+                            extracted_text = extract_pdf_text(pdf_f)
+                            png_path = render_pdf_first_page(
+                                pdf_f,
+                                tmp / f'{sid}_{sent}.png',
+                                dpi=170,
+                                watermark_text=DEFAULT_WATERMARK_TEXT,
+                            )
+                        else:
+                            extracted_text = extract_html_text(dest_raw)
+                            emb_pdf = find_embedded_pdf_url(dest_raw, abs_url, allowed_hosts)
+                            if emb_pdf:
+                                pdf_raw = fetch_bytes(emb_pdf, allowed_hosts, timeout=18)
+                                if pdf_raw and pdf_raw[:4] == b'%PDF':
+                                    pdf_f = tmp / f'{sid}_{sent}.pdf'
+                                    pdf_f.write_bytes(pdf_raw)
+                                    pdf_txt = extract_pdf_text(pdf_f)
+                                    if len(pdf_txt) > len(extracted_text):
+                                        extracted_text = pdf_txt
+                                    png_path = render_pdf_first_page(
+                                        pdf_f,
+                                        tmp / f'{sid}_{sent}.png',
+                                        dpi=170,
+                                        watermark_text=DEFAULT_WATERMARK_TEXT,
+                                    )
+                                    target_url = emb_pdf
+
+                _, label, _ = classify(title)
+                summary = summarize_notice(
+                    org,
+                    title[:220],
+                    target_url,
+                    label,
+                    extracted_text=extracted_text,
+                    image_path=png_path,
+                )
+                if summary.skip:
+                    known.add(url_hash)
+                    known.add(topic_hash)
+                    print(f'SKIPPED (AI filter): {org} -> {title[:80]}')
+                    continue
+
+                cap = build_caption(org, title[:220], target_url, bool(png_path), summary=summary)
                 fname = f'{org}_@examupdatehub1.png'
                 ok = (
                     send_photo(token, chat_id, png_path, cap, fname)
@@ -358,9 +451,10 @@ def main() -> int:
                     else send_text(token, chat_id, cap)
                 )
                 if ok:
-                    known.add(h)
+                    known.add(url_hash)
+                    known.add(topic_hash)
                     sent += 1
-                    print(f'PUBLISHED: {org} -> {title[:80]}')
+                    print(f'PUBLISHED (ai={summary.used_ai}): {org} -> {summary.headline[:80]}')
 
     state_path.parent.mkdir(parents=True, exist_ok=True)
     state_path.write_text(json.dumps({'hashes': sorted(known)[-10000:]}))
