@@ -1,10 +1,16 @@
 #!/usr/bin/env python3
-"""On-demand HD Front-Page PDF publisher triggered by Cloudflare 1-min radar.
+"""Unified HD Visual Notice Publisher (PDF Front-Page + Webpage HD Screenshot).
 
-Downloads one official exam PDF, renders its crisp Page 1 image (via PyMuPDF),
-summarizes the notice in Hindi (text or Gemini Vision for scanned PDFs), and
-publishes the Front-Page Photo + ``■`` bullets + blockquote channel link to
-``@examupdatehubindia``.
+For EVERY official exam update (whether PDF or Webpage):
+1. If URL is a PDF (or webpage embeds a direct official PDF): downloads the PDF,
+   renders its crisp HD Front Page PNG (180 DPI via PyMuPDF), reads text + Gemini Vision,
+   and publishes via Telegram `sendPhoto` with the direct official PDF link.
+2. If URL is a webpage notice (non-PDF): opens the exact notice URL in headless
+   Chromium (Playwright, 1280x900 @2x HD), captures a clean HD screenshot + visible
+   rendered text, reads it with Gemini Vision to extract real factual Hindi bullets,
+   and publishes via Telegram `sendPhoto` with the exact direct notice link.
+
+Zero text-only posts, zero vague generic bullets, zero resends.
 """
 from __future__ import annotations
 
@@ -12,6 +18,7 @@ import argparse
 import html
 import json
 import os
+import re
 import ssl
 import sys
 import tempfile
@@ -21,10 +28,7 @@ import urllib.request
 import uuid
 from pathlib import Path
 
-from scripts.collectors.pdf_renderer import (
-    
-    render_pdf_first_page,
-)
+from scripts.collectors.pdf_renderer import render_pdf_first_page
 from scripts.live_exam_monitor import (
     build_allowed_hosts,
     classify,
@@ -38,6 +42,7 @@ from scripts.notice_summarizer import (
 )
 
 UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+PDF_HREF_RE = re.compile(r'\.pdf(?:$|[?#])|open_pdf|viewpdf|downloadpdf|getpdf|noticepdf', re.I)
 
 
 def _download_official_pdf(url: str, allowed_hosts: frozenset[str], timeout: int = 25) -> bytes | None:
@@ -45,6 +50,8 @@ def _download_official_pdf(url: str, allowed_hosts: frozenset[str], timeout: int
         return None
     req = urllib.request.Request(url, headers={'User-Agent': UA})
     ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
     try:
         with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
             if not is_official(resp.geturl(), allowed_hosts):
@@ -55,15 +62,68 @@ def _download_official_pdf(url: str, allowed_hosts: frozenset[str], timeout: int
         return None
 
 
+def _capture_webpage_screenshot(
+    url: str,
+    out_png: Path,
+    allowed_hosts: frozenset[str],
+) -> tuple[bool, str, str, str | None]:
+    """Open notice URL in Playwright Chromium -> return (ok, final_url, visible_text, embedded_pdf_url)."""
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError:
+        return False, url, '', None
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=True)
+        try:
+            context = browser.new_context(
+                viewport={'width': 1280, 'height': 900},
+                device_scale_factor=2,
+                user_agent=UA,
+                ignore_https_errors=True,
+            )
+            page = context.new_page()
+            resp = page.goto(url, wait_until='domcontentloaded', timeout=22000)
+            page.wait_for_timeout(3000)
+            final_url = page.url or url
+            if resp and resp.status >= 400:
+                return False, final_url, '', None
+
+            visible_text = (page.evaluate('() => (document.body && document.body.innerText) ? document.body.innerText : ""') or '').strip()
+            visible_text = re.sub(r'\s+', ' ', visible_text)[:4000]
+
+            # Check for a direct official PDF link embedded on the opened notice page
+            embedded_pdf: str | None = None
+            hrefs = page.eval_on_selector_all(
+                'a[href], iframe[src], embed[src]',
+                'els => els.map(e => e.href || e.src || "").filter(Boolean)',
+            )
+            for h in hrefs[:40]:
+                abs_h = urllib.parse.urljoin(final_url, str(h).strip())
+                if PDF_HREF_RE.search(abs_h) and is_official(abs_h, allowed_hosts):
+                    embedded_pdf = abs_h
+                    break
+
+            page.screenshot(path=str(out_png), type='png', full_page=False)
+            return out_png.exists() and out_png.stat().st_size > 5000, final_url, visible_text, embedded_pdf
+        except Exception as e:
+            print(f'Playwright screenshot failed for {url}: {e}', file=sys.stderr)
+            return False, url, '', None
+        finally:
+            browser.close()
+
+
 def build_frontpage_caption(
     org: str,
     raw_title: str,
     url: str,
     summary: NoticeSummary,
+    is_pdf: bool = True,
 ) -> str:
-    """Format caption matching the target channel style: headline + ■ bullets + blockquote link."""
+    """Format caption matching @examupdatehubindia style: headline + ■ bullets + direct link + blockquote."""
     emoji, _, _ = classify(raw_title)
     headline = summary.headline or raw_title
+    link_label = f'आधिकारिक PDF देखें ({html.escape(org)})' if is_pdf else f'आधिकारिक नोटिस लिंक ({html.escape(org)})'
     lines = [f'{emoji} <b>{html.escape(headline)}</b>']
     if summary.bullets:
         lines.append('')
@@ -71,7 +131,7 @@ def build_frontpage_caption(
             lines.append(f'■ {html.escape(b)}')
     lines.extend([
         '',
-        f'🔗 <a href="{html.escape(url)}">आधिकारिक PDF देखें ({html.escape(org)})</a>',
+        f'🔗 <a href="{html.escape(url)}">{link_label}</a>',
         '<blockquote>https://t.me/examupdatehubindia</blockquote>',
     ])
     return '\n'.join(lines)[:1024]
@@ -104,7 +164,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument('--org', required=True)
     ap.add_argument('--title', required=True)
-    ap.add_argument('--pdf-url', required=True)
+    ap.add_argument('--pdf-url', '--url', dest='notice_url', required=True)
     args = ap.parse_args()
 
     token = os.environ.get('TELEGRAM_EXAM_ALERT_BOT_TOKEN', '').strip()
@@ -114,43 +174,75 @@ def main() -> int:
         return 1
 
     allowed_hosts = build_allowed_hosts(load_all_portals())
-    pdf_bytes = _download_official_pdf(args.pdf_url, allowed_hosts)
-    if not pdf_bytes:
-        print(f'SKIP: Could not download official PDF from {args.pdf_url}')
-        return 0
+    target_url = args.notice_url.strip()
 
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
-        pdf_path = tmp / 'notice.pdf'
-        pdf_path.write_bytes(pdf_bytes)
-        png_path = render_pdf_first_page(
-            pdf_path,
-            tmp / 'front_page.png',
-            dpi=180,
-            watermark_text='Join Now: @examupdatehubindia',
-        )
-        if not png_path or not png_path.exists():
-            print('ERROR: Failed to render PDF front page', file=sys.stderr)
-            return 1
+        png_path: Path | None = None
+        extracted_text = ''
+        is_pdf = False
 
-        pdf_text = extract_pdf_text(pdf_path)
+        # 1. Try direct official PDF download first
+        pdf_bytes = _download_official_pdf(target_url, allowed_hosts)
+        if pdf_bytes:
+            is_pdf = True
+            pdf_path = tmp / 'notice.pdf'
+            pdf_path.write_bytes(pdf_bytes)
+            png_path = render_pdf_first_page(
+                pdf_path,
+                tmp / 'front_page.png',
+                dpi=180,
+                watermark_text='Join Now: @examupdatehubindia',
+            )
+            extracted_text = extract_pdf_text(pdf_path)
+        else:
+            # 2. Open webpage in headless Chromium -> check embedded PDF or capture HD screenshot
+            shot_path = tmp / 'webpage_shot.png'
+            ok_shot, final_url, visible_text, embedded_pdf = _capture_webpage_screenshot(
+                target_url,
+                shot_path,
+                allowed_hosts,
+            )
+            if embedded_pdf:
+                emb_bytes = _download_official_pdf(embedded_pdf, allowed_hosts)
+                if emb_bytes:
+                    is_pdf = True
+                    target_url = embedded_pdf
+                    pdf_path = tmp / 'embedded.pdf'
+                    pdf_path.write_bytes(emb_bytes)
+                    png_path = render_pdf_first_page(
+                        pdf_path,
+                        tmp / 'front_page.png',
+                        dpi=180,
+                        watermark_text='Join Now: @examupdatehubindia',
+                    )
+                    extracted_text = extract_pdf_text(pdf_path)
+            if png_path is None and ok_shot:
+                png_path = shot_path
+                target_url = final_url
+                extracted_text = visible_text
+
+        if not png_path or not png_path.exists():
+            print(f'SKIP: Could not render PDF or HD webpage screenshot for {target_url}')
+            return 0
+
         _, label, _ = classify(args.title)
         summary = summarize_notice(
             args.org,
             args.title[:220],
-            args.pdf_url,
+            target_url,
             label,
-            extracted_text=pdf_text,
+            extracted_text=extracted_text,
             image_path=png_path,
         )
         if summary.skip:
             print(f'SKIPPED (AI filter): {args.org} -> {args.title[:80]}')
             return 0
 
-        caption = build_frontpage_caption(args.org, args.title[:220], args.pdf_url, summary)
-        fname = f'{args.org}_FrontPage_@examupdatehubindia.png'
+        caption = build_frontpage_caption(args.org, args.title[:220], target_url, summary, is_pdf=is_pdf)
+        fname = f'{args.org}_{"PDF" if is_pdf else "Notice"}_@examupdatehubindia.png'
         ok = send_photo(token, chat_id, png_path, caption, fname)
-        print(f'PUBLISHED_FRONTPAGE ok={ok} ai={summary.used_ai} headline={summary.headline[:80]}')
+        print(f'PUBLISHED_VISUAL ok={ok} is_pdf={is_pdf} ai={summary.used_ai} headline={summary.headline[:80]}')
         return 0 if ok else 1
 
 

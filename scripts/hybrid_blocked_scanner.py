@@ -313,16 +313,17 @@ def publish_webpage_notice(tg_token: str, chat_id: str, org: str, title: str, ur
         return False
 
 
-def publish_pdf_via_script(org: str, title: str, url: str) -> bool:
+def publish_visual_via_script(org: str, title: str, url: str) -> bool:
     proc = subprocess.run(
-        [sys.executable, 'scripts/publish_pdf_notice.py', '--org', org, '--title', title, '--url', url],
+        [sys.executable, '-m', 'scripts.publish_pdf_notice', '--org', org, '--title', title, '--url', url],
         capture_output=True,
         text=True,
         timeout=90,
     )
-    if proc.returncode == 0:
+    if proc.returncode == 0 and 'PUBLISHED_VISUAL ok=True' in proc.stdout:
         return True
-    print(f'PDF publisher failed for {url}: {proc.stderr[-300:]}')
+    if proc.returncode != 0:
+        print(f'Visual publisher failed for {url}: {proc.stderr[-300:]}')
     return False
 
 
@@ -334,7 +335,6 @@ def main() -> int:
 
     admin_token = os.environ.get('ADMIN_API_TOKEN', '').strip()
     tg_token = os.environ.get('TELEGRAM_EXAM_ALERT_BOT_TOKEN', '').strip()
-    chat_id = os.environ.get('TELEGRAM_EXAM_CHAT_ID', DEFAULT_GROUP_CHAT).strip() or DEFAULT_GROUP_CHAT
     if not admin_token or not tg_token:
         print('Missing ADMIN_API_TOKEN or TELEGRAM_EXAM_ALERT_BOT_TOKEN.')
         return 1
@@ -452,7 +452,7 @@ def main() -> int:
                 for item in unseen_candidates[:5]:
                     t = item['title']
                     u = item['url']
-                    ok = publish_pdf_via_script(org, t, u) if PDF_URL_RE.search(u) else publish_webpage_notice(tg_token, chat_id, org, t, u)
+                    ok = publish_visual_via_script(org, t, u)
                     if ok:
                         published_records.append({'title': t, 'url': u, 'kind': 'url'})
                         total_published += 1

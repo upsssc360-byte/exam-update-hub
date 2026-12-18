@@ -1192,7 +1192,7 @@ export async function runModelAScheduledTick(
         }
       }
 
-      if (pdfBytes && env.GH_PERSONAL_ACCESS_TOKEN) {
+      if (env.GH_PERSONAL_ACCESS_TOKEN) {
         const dispatched = await dispatchPdfFrontPageWorkflow(
           env.GH_PERSONAL_ACCESS_TOKEN,
           portal.org,
