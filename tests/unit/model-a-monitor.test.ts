@@ -11,8 +11,10 @@ import {
 import { ALL_EXAM_PORTALS } from '../../apps/cloudflare/src/live/portals';
 
 describe('Model A Cloudflare Real-Time Monitor', () => {
-  it('loads all 59 official portals and rotates Tier 1 every 2 minutes', () => {
-    expect(ALL_EXAM_PORTALS.length).toBe(59);
+  it('loads all 28 focused competitive exam portals and rotates Tier 1 every 2 minutes', () => {
+    expect(ALL_EXAM_PORTALS.length).toBe(28);
+    expect(ALL_EXAM_PORTALS.some((p) => p.id === 'sbi' || p.id === 'rbi' || p.id === 'india_post')).toBe(false);
+    expect(ALL_EXAM_PORTALS.find((p) => p.id === 'ssc')?.sections?.length).toBeGreaterThanOrEqual(2);
     const evenBatch = selectPortalsForMinute(new Date('2026-12-18T05:30:00Z')); // 11:00 IST (even)
     const oddBatch = selectPortalsForMinute(new Date('2026-12-18T05:31:00Z')); // 11:01 IST (odd)
     expect(evenBatch.length).toBeLessThanOrEqual(10);
@@ -57,7 +59,7 @@ describe('Model A Cloudflare Real-Time Monitor', () => {
       summary!,
     );
     expect(caption).toContain('<b>UPSSSC मुख्य परीक्षा 2026: एडमिट कार्ड जारी!</b>');
-    expect(caption).toContain('■ परीक्षा 22 दिसंबर 2026 को होगी।');
+    expect(caption).toContain('परीक्षा 22 दिसंबर 2026 को होगी।');
     expect(caption).toContain('https://t.me/examupdatehubindia');
     expect(caption).not.toContain('⚠️');
     expect(caption.length).toBeLessThanOrEqual(1024);
