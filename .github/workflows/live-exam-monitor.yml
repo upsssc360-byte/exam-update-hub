@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       max_posts:
-        description: Max posts in this run
+        description: Max posts in this run (0 = unlimited)
         required: false
-        default: '2'
+        default: '0'
       ignore_quiet_hours:
         description: Ignore 11 PM - 5 AM IST sleep
         type: boolean
@@ -56,4 +56,4 @@ jobs:
         run: |
           FLAGS=""
           if [ "${INPUT_IGNORE_QUIET}" = "true" ]; then FLAGS="--ignore-quiet-hours"; fi
-          python -m scripts.live_exam_monitor --max-posts "${INPUT_MAX_POSTS:-2}" ${FLAGS}
+          python -m scripts.live_exam_monitor --max-posts "${INPUT_MAX_POSTS:-0}" ${FLAGS}

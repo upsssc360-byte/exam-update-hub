@@ -13,6 +13,7 @@ import re
 import ssl
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -305,7 +306,7 @@ def send_text(token: str, chat_id: str, text: str) -> bool:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument('--state-file', default='state/published_hashes.json')
-    ap.add_argument('--max-posts', type=int, default=3)
+    ap.add_argument('--max-posts', type=int, default=0, help='0 = unlimited on normal runs')
     ap.add_argument('--ignore-quiet-hours', action='store_true')
     ap.add_argument('--all-portals', action='store_true')
     args = ap.parse_args()
@@ -374,7 +375,10 @@ def main() -> int:
                 topic_hash = hashlib.sha256(f'topic|{topic_key}'.encode()).hexdigest()
                 if url_hash in known or topic_hash in known:
                     continue
-                if sent >= args.max_posts:
+                effective_limit = (
+                    args.max_posts if args.max_posts > 0 else (3 if first_run else 10**9)
+                )
+                if sent >= effective_limit:
                     if first_run:
                         known.add(url_hash)
                         known.add(topic_hash)
@@ -455,6 +459,7 @@ def main() -> int:
                     known.add(topic_hash)
                     sent += 1
                     print(f'PUBLISHED (ai={summary.used_ai}): {org} -> {summary.headline[:80]}')
+                    time.sleep(1.2)
 
     state_path.parent.mkdir(parents=True, exist_ok=True)
     state_path.write_text(json.dumps({'hashes': sorted(known)[-10000:]}))
