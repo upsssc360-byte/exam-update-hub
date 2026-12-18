@@ -485,7 +485,7 @@ export function OperationsConsole() {
             <span className="kicker">OPERATIONS &amp; MULTI-AGENT CONSOLE <i /></span>
             <h2>Exam Update Hub — Staging &amp; Orchestration</h2>
             <p className="console-sub">
-              State: <strong>{mode === 'connected' ? 'Live Authenticated Backend' : mode === 'offline_fixture' ? 'Offline Sample Fixture (Not Live)' : 'Unauthenticated — Connect Admin API'}</strong> · Public Target: <code>@examupdatehub1</code>
+              State: <strong>{mode === 'connected' ? 'Live Authenticated Backend' : mode === 'offline_fixture' ? 'Offline Sample Fixture (Not Live)' : 'Unauthenticated — Connect Admin API'}</strong> · Public Target: <code>@examupdatehubindia</code>
             </p>
           </div>
           <div className="console-auth-box">

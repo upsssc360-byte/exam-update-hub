@@ -19,7 +19,7 @@ on:
         required: true
         default: true
       verify_telegram:
-        description: Verify production bot identity and @examupdatehub1 admin post permission (read-only)
+        description: Verify production bot identity and @examupdatehubindia admin post permission (read-only)
         type: boolean
         required: true
         default: true
@@ -208,7 +208,7 @@ jobs:
             printf '%s' "${GH_PERSONAL_ACCESS_TOKEN}" | npx wrangler secret put GH_PERSONAL_ACCESS_TOKEN --config apps/cloudflare/wrangler.prod.generated.jsonc
           fi
 
-      - name: Verify production Telegram bot and @examupdatehub1 permissions (read-only)
+      - name: Verify production Telegram bot and @examupdatehubindia permissions (read-only)
         if: inputs.verify_telegram
         env:
           TELEGRAM_EXAM_ALERT_BOT_TOKEN: ${{ secrets.TELEGRAM_EXAM_ALERT_BOT_TOKEN }}
@@ -222,8 +222,13 @@ jobs:
             const me = await (await fetch(`https://api.telegram.org/bot${token}/getMe`)).json();
             if (!me.ok) throw new Error("getMe failed");
             const cm = await (await fetch(`https://api.telegram.org/bot${token}/getChatMember?chat_id=${encodeURIComponent(chat)}&user_id=${me.result.id}`)).json();
-            if (!cm.ok || cm.result.status !== "administrator" || !cm.result.can_post_messages) {
-              throw new Error("Bot is missing post permission in " + chat);
+            const st = cm.ok ? cm.result.status : "";
+            const canPost =
+              st === "creator" ||
+              (st === "administrator" && cm.result.can_post_messages !== false) ||
+              (st === "member" && cm.result.can_send_messages !== false);
+            if (!cm.ok || !canPost) {
+              throw new Error("Bot is missing post permission in " + chat + " (status=" + st + ")");
             }
             console.log("VERIFIED:", me.result.username, "can post in", chat);
           })();

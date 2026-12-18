@@ -58,7 +58,7 @@ describe('Model A Cloudflare Real-Time Monitor', () => {
     );
     expect(caption).toContain('<b>UPSSSC मुख्य परीक्षा 2026: एडमिट कार्ड जारी!</b>');
     expect(caption).toContain('■ परीक्षा 22 दिसंबर 2026 को होगी।');
-    expect(caption).toContain('https://t.me/examupdatehub1');
+    expect(caption).toContain('https://t.me/examupdatehubindia');
     expect(caption).not.toContain('⚠️');
     expect(caption.length).toBeLessThanOrEqual(1024);
   });

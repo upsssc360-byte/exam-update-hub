@@ -49,7 +49,7 @@ export interface ModelATickResult {
   published: number;
 }
 
-const UA = 'Mozilla/5.0 (compatible; ExamUpdateHub/2.0; +https://t.me/examupdatehub1)';
+const UA = 'Mozilla/5.0 (compatible; ExamUpdateHub/2.0; +https://t.me/examupdatehubindia)';
 const OFFICIAL_SUFFIXES = ['.gov.in', '.nic.in', '.ac.in', '.org.in'];
 const MAX_PDF_BYTES = 7 * 1024 * 1024;
 
@@ -77,7 +77,7 @@ const MIRROR_SUFFIX_RE =
 const GENERIC_LINK_RE =
   /^(?:click\s+here|view(?:\s+more|\s+notice|\s+pdf)?|download(?:\s+pdf)?|link\s*\d*|server\s*\d*|read\s+more|more|archive|login|home|notice)$/i;
 
-const SYSTEM_PROMPT = `आप भारत के प्रमुख सरकारी परीक्षा अपडेट टेलीग्राम चैनल (@examupdatehub1) के अनुभवी हिंदी एडमिन हैं।
+const SYSTEM_PROMPT = `आप भारत के प्रमुख सरकारी परीक्षा अपडेट टेलीग्राम चैनल (@examupdatehubindia) के अनुभवी हिंदी एडमिन हैं।
 आपको एक आधिकारिक सरकारी परीक्षा नोटिस/PDF या पोर्टल पेज की जानकारी दी जाएगी।
 
 सख्त नियम:
@@ -230,7 +230,7 @@ export function buildBrandedPdfFilename(org: string, title: string): string {
       .replace(/[^A-Za-z0-9]+/g, '_')
       .replace(/^_|_$/g, '')
       .slice(0, 40) || 'Notice';
-  return `${o}_${t}_@examupdatehub1.pdf`;
+  return `${o}_${t}_@examupdatehubindia.pdf`;
 }
 
 export function buildTelegramCaption(
@@ -251,7 +251,7 @@ export function buildTelegramCaption(
       lines.push(`■ ${escapeHtml(b)}`);
     }
   }
-  lines.push('', `🔗 <a href="${escapeHtml(url)}">${linkLabel}</a>`, '<blockquote>https://t.me/examupdatehub1</blockquote>');
+  lines.push('', `🔗 <a href="${escapeHtml(url)}">${linkLabel}</a>`, '<blockquote>https://t.me/examupdatehubindia</blockquote>');
   return lines.join('\n').slice(0, 1024);
 }
 
@@ -635,7 +635,7 @@ export async function runModelAScheduledTick(
     return { executed: false, reason: 'sleep_window_ist', checkedPortals: 0, seededPortals: 0, published: 0 };
   }
   const token = (env.TELEGRAM_EXAM_ALERT_BOT_TOKEN ?? '').trim();
-  const chatId = (env.TELEGRAM_EXAM_CHAT_ID ?? '@examupdatehub1').trim();
+  const chatId = (env.TELEGRAM_EXAM_CHAT_ID ?? '-1005651900575').trim();
   const db = env.DB as LiveD1Database | undefined;
   if (!token || !db || typeof db.prepare !== 'function') {
     return { executed: false, reason: 'missing_token_or_db', checkedPortals: 0, seededPortals: 0, published: 0 };

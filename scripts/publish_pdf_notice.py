@@ -4,7 +4,7 @@
 Downloads one official exam PDF, renders its crisp Page 1 image (via PyMuPDF),
 summarizes the notice in Hindi (text or Gemini Vision for scanned PDFs), and
 publishes the Front-Page Photo + ``■`` bullets + blockquote channel link to
-``@examupdatehub1``.
+``@examupdatehubindia``.
 """
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ import uuid
 from pathlib import Path
 
 from scripts.collectors.pdf_renderer import (
-    DEFAULT_WATERMARK_TEXT,
+    
     render_pdf_first_page,
 )
 from scripts.live_exam_monitor import (
@@ -37,7 +37,7 @@ from scripts.notice_summarizer import (
     summarize_notice,
 )
 
-UA = 'Mozilla/5.0 (compatible; ExamUpdateHub/2.0; +https://t.me/examupdatehub1)'
+UA = 'Mozilla/5.0 (compatible; ExamUpdateHub/2.0; +https://t.me/examupdatehubindia)'
 
 
 def _download_official_pdf(url: str, allowed_hosts: frozenset[str], timeout: int = 25) -> bytes | None:
@@ -72,7 +72,7 @@ def build_frontpage_caption(
     lines.extend([
         '',
         f'🔗 <a href="{html.escape(url)}">आधिकारिक PDF देखें ({html.escape(org)})</a>',
-        '<blockquote>https://t.me/examupdatehub1</blockquote>',
+        '<blockquote>https://t.me/examupdatehubindia</blockquote>',
     ])
     return '\n'.join(lines)[:1024]
 
@@ -108,7 +108,7 @@ def main() -> int:
     args = ap.parse_args()
 
     token = os.environ.get('TELEGRAM_EXAM_ALERT_BOT_TOKEN', '').strip()
-    chat_id = os.environ.get('TELEGRAM_EXAM_CHAT_ID', '@examupdatehub1').strip()
+    chat_id = os.environ.get('TELEGRAM_EXAM_CHAT_ID', '-1005651900575').strip()
     if not token:
         print('Missing TELEGRAM_EXAM_ALERT_BOT_TOKEN', file=sys.stderr)
         return 1
@@ -127,7 +127,7 @@ def main() -> int:
             pdf_path,
             tmp / 'front_page.png',
             dpi=180,
-            watermark_text=DEFAULT_WATERMARK_TEXT,
+            watermark_text='Join Now: @examupdatehubindia',
         )
         if not png_path or not png_path.exists():
             print('ERROR: Failed to render PDF front page', file=sys.stderr)
@@ -148,7 +148,7 @@ def main() -> int:
             return 0
 
         caption = build_frontpage_caption(args.org, args.title[:220], args.pdf_url, summary)
-        fname = f'{args.org}_FrontPage_@examupdatehub1.png'
+        fname = f'{args.org}_FrontPage_@examupdatehubindia.png'
         ok = send_photo(token, chat_id, png_path, caption, fname)
         print(f'PUBLISHED_FRONTPAGE ok={ok} ai={summary.used_ai} headline={summary.headline[:80]}')
         return 0 if ok else 1
