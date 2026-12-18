@@ -217,7 +217,7 @@ def fetch_http_links(url: str) -> tuple[int, list[tuple[str, str]]]:
         },
     )
     try:
-        with urllib.request.urlopen(req, timeout=18, context=ctx) as resp:
+        with urllib.request.urlopen(req, timeout=10, context=ctx) as resp:
             body = resp.read(1_500_000).decode('utf-8', errors='replace')
             status = resp.status
     except (urllib.error.URLError, TimeoutError, OSError, ssl.SSLError):
@@ -237,8 +237,8 @@ def fetch_http_links(url: str) -> tuple[int, list[tuple[str, str]]]:
 def fetch_playwright_links(browser, url: str) -> tuple[int, list[tuple[str, str]]]:
     page = browser.new_page(user_agent=UA, ignore_https_errors=True)
     try:
-        resp = page.goto(url, wait_until='domcontentloaded', timeout=25000)
-        page.wait_for_timeout(3500)
+        resp = page.goto(url, wait_until='domcontentloaded', timeout=15000)
+        page.wait_for_timeout(2000)
         status = resp.status if resp else 200
         raw = page.eval_on_selector_all(
             'a[href]',
@@ -452,7 +452,7 @@ def main() -> int:
                     continue
 
                 published_records: list[dict] = []
-                for item in unseen_candidates[:10]:
+                for item in unseen_candidates[:5]:
                     t = item['title']
                     u = item['url']
                     ok = publish_pdf_via_script(org, t, u) if PDF_URL_RE.search(u) else publish_webpage_notice(tg_token, chat_id, org, t, u)
