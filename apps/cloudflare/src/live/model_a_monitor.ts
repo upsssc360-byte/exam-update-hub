@@ -80,7 +80,9 @@ const GROQ_MODELS = [
 const NOISE_RE =
   /\b(?:tender|niq|nit\s+no|quotation|rfp|transfer\s+order|posting\s+order|pension|about\s+department|previous\s+exam\s+details|national\s+informatics\s+centre)\b|निविदा|टेंडर|राष्ट्रीय\s+सूचना\s+विज्ञान\s+केंद्र|प्रचलित\s+भर्ती|शीर्ष\s+सूचनाएं/i;
 const EXAM_RE =
-  /\b(?:recruit|vacanc|advt|admit\s*card|hall\s*ticket|result|merit|cut-?off|answer\s*key|exam|schedule|calendar|syllabus|corrigendum|court|notice|selection|district\s+information\s+slip)\b|भर्ती|विज्ञापन|प्रवेश\s+पत्र|परिणाम|उत्तर\s+कुंजी|परीक्षा|शुद्धिपत्र|सूचना/i;
+  /\b(?:recruit|vacanc|advt|advertisement|admit\s*card|hall\s*ticket|call\s*letter|score\s*card|scorecard|scores?|marks?|result|merit|cut-?off|cutoff|answer\s*key|response\s*sheet|objection|exam|examination|prelims?|mains?|interview|allotment|provisional|shortlist|document\s+verification|\bdv\b|typing|skill\s*test|\bpet\b|\bpst\b|medical|joining|panel|waitlist|selected|qualified|roll\s*no|schedule|calendar|syllabus|corrigendum|addendum|postpone|reschedule|revised|crp|court|notice|notification|selection|apply\s*online|registration|district\s+information\s+slip)\b|भर्ती|विज्ञापन|प्रवेश\s+पत्र|परिणाम|स्कोरकार्ड|अंक|साक्षात्कार|उत्तर\s+कुंजी|परीक्षा|शुद्धिपत्र|सूचना|चयन|दस्तावेज|कट\s*ऑफ/i;
+const NAV_GARBAGE_RE =
+  /^(?:home|about(?:\s+us)?|contact(?:\s+us)?|privacy\s*policy|terms(?:\s+and\s+conditions)?|disclaimer|sitemap|site\s*map|faq|help|feedback|gallery|photo\s*gallery|video\s*gallery|rti|right\s+to\s+information|citizen\s+charter|screen\s+reader|skip\s+to\s+main|archive|login|sign\s*in|logout|register|downloads?|links?|important\s+links?|useful\s+links?|copyright|web\s+information\s+manager|accessibility|hyperlinking\s+policy)$/i;
 const LINK_RE = /<a\b[^>]*\bhref\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s"'<>`]+))[^>]*>([\s\S]*?)<\/a>/gi;
 const MIRROR_SUFFIX_RE =
   /\s*(?:[([{]\s*(?:link|server|mirror|part)\s*[-_#:]?\s*\d*\s*[)\]}]|\b(?:link|server)\s*[-_#:]?\s*\d+\b|\bnew\s*!*\b|\bclick\s+here\b)/gi;
@@ -696,6 +698,261 @@ async function recordPortalHealth(
     .run();
 }
 
+
+const BORDERLINE_REVIEW_PROMPT = `Tum Indian sarkari exam portal monitor (@examupdatehubindia) ke AI Quality Reviewer ho.
+Tumhe kuch filtered-out links ki list di jayegi jo regex filter se miss ho gayi thi.
+Check karo ki inme se KOI BHI link competitive exam students ke liye important hai kya (jaise: notification, vacancy, result, scorecard/marks, admit card/call letter, exam date/schedule, answer key, cutoff, interview, document verification, provisional allotment, corrigendum, revised result, application date).
+Strict rules:
+- Navigation/menu/about/contact/tender/transfer/press-release/generic website links ko IGNORE karo.
+- Sirf wahi indexes return karo jo sach me exam students ke liye important hon.
+STRICT JSON ONLY: {"important_indexes": [0, 2]}`;
+
+async function aiReviewBorderlineLinks(
+  env: ModelAEnv,
+  db: LiveD1Database,
+  org: string,
+  items: Array<{ title: string; absUrl: string; isPdf: boolean; topicKey: string }>,
+): Promise<Set<number>> {
+  const important = new Set<number>();
+  if (items.length === 0) return important;
+  const slice = items.slice(0, 12);
+  const listing = slice.map((item, idx) => `${idx}: ${item.title} (${item.absUrl})`).join('\n');
+  const prompt = `Portal: ${org}\nFiltered-out links:\n${listing}\n\nKaunse index numbers students ke liye important exam updates hain?`;
+
+  const geminiKeys = [env.GEMINI_API_KEY, env.GEMINI_API_KEY_1, env.GEMINI_API_KEY_2]
+    .map((k) => (k ?? '').trim())
+    .filter((k, i, a) => k.length > 0 && a.indexOf(k) === i);
+
+  for (const key of geminiKeys) {
+    if (await isKeyInCooldown(db, 'gemini', key)) continue;
+    const models = await getActiveGeminiModels(db, key);
+    for (const model of models.slice(0, 2)) {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 8000);
+      try {
+        const resp = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'User-Agent': UA },
+            signal: ctrl.signal,
+            body: JSON.stringify({
+              systemInstruction: { parts: [{ text: BORDERLINE_REVIEW_PROMPT }] },
+              contents: [{ role: 'user', parts: [{ text: prompt }] }],
+              generationConfig: { temperature: 0.1, maxOutputTokens: 200, responseMimeType: 'application/json' },
+            }),
+          },
+        );
+        if (resp.status === 429) {
+          await markKeyCooldown(db, 'gemini', key, 45);
+          break;
+        }
+        if (!resp.ok) continue;
+        const body = (await resp.json()) as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> };
+        const raw = body.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('') ?? '';
+        const match = raw.match(/\{[\s\S]*\}/);
+        if (match) {
+          const parsed = JSON.parse(match[0]) as { important_indexes?: unknown[] };
+          if (Array.isArray(parsed.important_indexes)) {
+            for (const v of parsed.important_indexes) {
+              const n = Number(v);
+              if (Number.isInteger(n) && n >= 0 && n < slice.length) important.add(n);
+            }
+            return important;
+          }
+        }
+      } catch {
+        continue;
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+  }
+
+  const groqKeys = [env.GROQ_API_KEY, env.GROQ_API_KEY_2]
+    .map((k) => (k ?? '').trim())
+    .filter((k, i, a) => k.length > 0 && a.indexOf(k) === i);
+  for (const key of groqKeys) {
+    if (await isKeyInCooldown(db, 'groq', key)) continue;
+    const models = await getActiveGroqModels(db, key);
+    for (const model of models.slice(0, 2)) {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 8000);
+      try {
+        const resp = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}`, 'User-Agent': UA },
+          signal: ctrl.signal,
+          body: JSON.stringify({
+            model,
+            temperature: 0.1,
+            max_tokens: 200,
+            response_format: { type: 'json_object' },
+            messages: [
+              { role: 'system', content: BORDERLINE_REVIEW_PROMPT },
+              { role: 'user', content: prompt },
+            ],
+          }),
+        });
+        if (resp.status === 429) {
+          await markKeyCooldown(db, 'groq', key, 45);
+          break;
+        }
+        if (!resp.ok) continue;
+        const body = (await resp.json()) as { choices?: Array<{ message?: { content?: string } }> };
+        const raw = body.choices?.[0]?.message?.content ?? '';
+        const match = raw.match(/\{[\s\S]*\}/);
+        if (match) {
+          const parsed = JSON.parse(match[0]) as { important_indexes?: unknown[] };
+          if (Array.isArray(parsed.important_indexes)) {
+            for (const v of parsed.important_indexes) {
+              const n = Number(v);
+              if (Number.isInteger(n) && n >= 0 && n < slice.length) important.add(n);
+            }
+            return important;
+          }
+        }
+      } catch {
+        continue;
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+  }
+  return important;
+}
+
+async function fetchExtraApiLinks(portal: ExamPortal): Promise<Array<{ title: string; absUrl: string }>> {
+  const out: Array<{ title: string; absUrl: string }> = [];
+  if (portal.id === 'ibps') {
+    const wpUrls = [
+      'https://www.ibps.in/wp-json/wp/v2/posts?per_page=15',
+      'https://www.ibps.in/wp-json/wp/v2/pages?per_page=15&orderby=modified&order=desc',
+    ];
+    for (const apiUrl of wpUrls) {
+      const resp = await fetchWithTimeout(apiUrl, 8000);
+      if (!resp) continue;
+      try {
+        const items = (await resp.json()) as Array<{ link?: string; title?: { rendered?: string } }>;
+        if (!Array.isArray(items)) continue;
+        for (const it of items) {
+          const link = String(it.link ?? '').trim();
+          const title = decodeBasicEntities(String(it.title?.rendered ?? '').replace(/<[^>]+>/g, ' '))
+            .replace(/\s+/g, ' ')
+            .trim();
+          if (link && title && isOfficialUrl(link)) out.push({ title, absUrl: link });
+        }
+      } catch {
+        continue;
+      }
+    }
+  } else if (portal.id === 'ssc') {
+    const sscUrls = [
+      'https://ssc.gov.in/api/general-website/notice-board?page=1&limit=15',
+      'https://ssc.gov.in/api/general-website/notice-boards?page=1&limit=15',
+    ];
+    for (const apiUrl of sscUrls) {
+      const resp = await fetchWithTimeout(apiUrl, 8000);
+      if (!resp) continue;
+      try {
+        const body = (await resp.json()) as Record<string, unknown>;
+        const arr = (Array.isArray(body) ? body : (body.data ?? body.results ?? body.notices ?? [])) as Array<Record<string, unknown>>;
+        if (!Array.isArray(arr)) continue;
+        for (const it of arr) {
+          const title = String(it.headline ?? it.title ?? it.subject ?? it.name ?? '').replace(/\s+/g, ' ').trim();
+          const rawUrl = String(it.url ?? it.fileUrl ?? it.pdfUrl ?? it.attachment ?? it.link ?? '').trim();
+          if (!title || !rawUrl) continue;
+          try {
+            const abs = new URL(rawUrl, 'https://ssc.gov.in/').toString();
+            if (isOfficialUrl(abs)) out.push({ title, absUrl: abs });
+          } catch {
+            continue;
+          }
+        }
+      } catch {
+        continue;
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Shared Cloudflare D1 Deduplication & Health Sync endpoint for Layer-2 Hybrid GitHub Scanner.
+ * Authenticated via Bearer ADMIN_API_TOKEN so Cloudflare & GitHub share 100% identical dedup state.
+ */
+export async function handleHybridSyncRequest(request: Request, env: ModelAEnv & { ADMIN_API_TOKEN?: string }): Promise<Response> {
+  if (request.method !== 'POST') return new Response('Method not allowed', { status: 405 });
+  const expected = (env.ADMIN_API_TOKEN ?? '').trim();
+  const auth = (request.headers.get('Authorization') ?? '').trim();
+  if (!expected || auth !== `Bearer ${expected}`) {
+    return new Response('Unauthorized', { status: 401 });
+  }
+  const db = env.DB as LiveD1Database | undefined;
+  if (!db || typeof db.prepare !== 'function') {
+    return Response.json({ ok: false, error: 'DB_UNAVAILABLE' }, { status: 503 });
+  }
+  await ensureTable(db);
+  await ensureAgentTables(db);
+
+  let body: Record<string, unknown>;
+  try {
+    body = (await request.json()) as Record<string, unknown>;
+  } catch {
+    return Response.json({ ok: false, error: 'INVALID_JSON' }, { status: 400 });
+  }
+
+  const action = String(body.action ?? '').trim();
+  if (action === 'check_unseen') {
+    const portalId = String(body.portal_id ?? '').trim();
+    const org = String(body.org ?? '').trim();
+    const items = Array.isArray(body.items) ? (body.items as Array<{ title: string; url: string }>) : [];
+    const baselineKey = `baseline:${portalId}`;
+    const isSeeded = await hasHash(db, baselineKey);
+    const unseen: Array<{ title: string; url: string; uHash: string; tHash: string }> = [];
+    for (const it of items.slice(0, 80)) {
+      const uHash = await sha256Hex(`${org}|${it.url}`);
+      const tHash = await sha256Hex(`topic|${canonicalTopicKey(org, it.title)}`);
+      if (!(await hasHash(db, uHash)) && !(await hasHash(db, tHash))) {
+        unseen.push({ title: it.title, url: it.url, uHash, tHash });
+      }
+    }
+    return Response.json({ ok: true, is_seeded: isSeeded, unseen });
+  }
+
+  if (action === 'mark_seen') {
+    const portalId = String(body.portal_id ?? '').trim();
+    const org = String(body.org ?? '').trim();
+    const portalUrl = String(body.portal_url ?? '').trim();
+    const status = Number(body.http_status ?? 200);
+    const linksFound = Number(body.links_found ?? 0);
+    const errorMsg = String(body.error ?? '');
+    const setBaseline = body.set_baseline === true;
+    const records = Array.isArray(body.records)
+      ? (body.records as Array<{ title: string; url: string; kind?: string }>)
+      : [];
+
+    if (portalId && org && portalUrl) {
+      await recordPortalHealth(db, { id: portalId, org, url: portalUrl, tier: 1 }, status, linksFound, errorMsg);
+    }
+    for (const r of records.slice(0, 120)) {
+      const kind = r.kind || 'url';
+      const uHash = await sha256Hex(`${org}|${r.url}`);
+      const tHash = await sha256Hex(`topic|${canonicalTopicKey(org, r.title)}`);
+      await saveHash(db, uHash, portalId, kind, r.title, r.url);
+      if (kind !== 'skipped_ai') {
+        await saveHash(db, tHash, portalId, kind === 'url' ? 'topic' : kind, r.title, r.url);
+      }
+    }
+    if (setBaseline && portalId) {
+      await saveHash(db, `baseline:${portalId}`, portalId, 'baseline', org, portalUrl);
+    }
+    return Response.json({ ok: true, saved: records.length });
+  }
+
+  return Response.json({ ok: false, error: 'UNKNOWN_ACTION' }, { status: 400 });
+}
+
 export async function getLiveMonitorStatus(env: ModelAEnv): Promise<Response> {
   const db = env.DB as LiveD1Database | undefined;
   if (!db || typeof db.prepare !== 'function') {
@@ -818,29 +1075,63 @@ export async function runModelAScheduledTick(
     const seenInPage = new Set<string>();
     const seenTopicsInPage = new Set<string>();
     const candidates: Array<{ title: string; absUrl: string; isPdf: boolean; topicKey: string }> = [];
+    const borderline: Array<{ title: string; absUrl: string; isPdf: boolean; topicKey: string }> = [];
+
+    const considerLink = (rawTitle: string, absUrl: string) => {
+      const title = rawTitle.replace(/\s+/g, ' ').trim();
+      if (isGenericAnchor(title) || NOISE_RE.test(title) || NAV_GARBAGE_RE.test(title)) return;
+      if (!isOfficialUrl(absUrl) || seenInPage.has(absUrl)) return;
+      const isPdf = isPdfLikeUrl(absUrl);
+      const topicKey = canonicalTopicKey(portal.org, title);
+      if (seenTopicsInPage.has(topicKey)) return;
+      seenInPage.add(absUrl);
+      seenTopicsInPage.add(topicKey);
+      const entry = { title: title.slice(0, 220), absUrl, isPdf, topicKey };
+      if (isPdf || EXAM_RE.test(title)) {
+        candidates.push(entry);
+      } else if (title.length >= 18) {
+        borderline.push(entry);
+      }
+    };
 
     LINK_RE.lastIndex = 0;
     let match: RegExpExecArray | null;
     while ((match = LINK_RE.exec(htmlText)) !== null) {
       const href = decodeBasicEntities(match[1] || match[2] || match[3] || '').trim();
-      const title = decodeBasicEntities((match[4] || '').replace(/<[^>]+>/g, ' '))
-        .replace(/\s+/g, ' ')
-        .trim();
-      if (isGenericAnchor(title) || NOISE_RE.test(title)) continue;
-      let absUrl: string;
+      const title = decodeBasicEntities((match[4] || '').replace(/<[^>]+>/g, ' '));
       try {
-        absUrl = new URL(href, portal.url).toString();
+        considerLink(title, new URL(href, portal.url).toString());
       } catch {
         continue;
       }
-      if (!isOfficialUrl(absUrl) || seenInPage.has(absUrl)) continue;
-      const isPdf = isPdfLikeUrl(absUrl);
-      if (!isPdf && !EXAM_RE.test(title)) continue;
-      const topicKey = canonicalTopicKey(portal.org, title);
-      if (seenTopicsInPage.has(topicKey)) continue;
-      seenInPage.add(absUrl);
-      seenTopicsInPage.add(topicKey);
-      candidates.push({ title: title.slice(0, 220), absUrl, isPdf, topicKey });
+    }
+
+    // Native API/feed links for JS-heavy portals (IBPS WP API, SSC JSON API)
+    if (portal.id === 'ibps' || portal.id === 'ssc') {
+      const extra = await fetchExtraApiLinks(portal);
+      for (const ex of extra) considerLink(ex.title, ex.absUrl);
+    }
+
+    // AI Borderline Safety Gate: review filtered-out links with AI so NO student-important notice is missed!
+    if (isSeeded && borderline.length > 0) {
+      const unseenBorderline: Array<{ title: string; absUrl: string; isPdf: boolean; topicKey: string; uHash: string }> = [];
+      for (const b of borderline.slice(0, 20)) {
+        const uHash = await sha256Hex(`${portal.org}|${b.absUrl}`);
+        if (!(await hasHash(db, uHash))) {
+          unseenBorderline.push({ ...b, uHash });
+        }
+      }
+      if (unseenBorderline.length > 0) {
+        const chosen = await aiReviewBorderlineLinks(env, db, portal.org, unseenBorderline);
+        for (let i = 0; i < unseenBorderline.length; i++) {
+          const item = unseenBorderline[i];
+          if (chosen.has(i)) {
+            candidates.push({ title: item.title, absUrl: item.absUrl, isPdf: item.isPdf, topicKey: item.topicKey });
+          } else {
+            await saveHash(db, item.uHash, portal.id, 'skipped_ai', item.title, item.absUrl);
+          }
+        }
+      }
     }
 
     await recordPortalHealth(db, portal, status, candidates.length, '');

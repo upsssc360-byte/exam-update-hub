@@ -14,7 +14,7 @@ import { reconcilePublications } from './telegram/reconciliation';
 import { emitSafetyAlert } from './monitoring/alert_adapter';
 import { handleSafetyProbe } from './monitoring/safety_probe';
 import { reconcileExpiredSourceRights } from './sources/rights_reconciliation';
-import { getLiveMonitorStatus, runModelAScheduledTick } from './live/model_a_monitor';
+import { getLiveMonitorStatus, handleHybridSyncRequest, runModelAScheduledTick } from './live/model_a_monitor';
 import { handleTelegramWebhook } from './live/admin_bot';
 
 export default {
@@ -29,6 +29,8 @@ export default {
     }
 
     if (pathname === '/api/live/status') return getLiveMonitorStatus(env);
+
+    if (pathname === '/api/internal/hybrid-sync') return handleHybridSyncRequest(request, env);
 
     if (pathname === '/api/telegram/webhook') return handleTelegramWebhook(request, env, ctx);
 

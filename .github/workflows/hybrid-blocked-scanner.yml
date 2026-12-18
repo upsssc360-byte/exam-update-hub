@@ -1,0 +1,52 @@
+name: Hybrid JS & Blocked Portals Scanner
+
+on:
+  schedule:
+    # Every 15 minutes during 05:30 - 23:15 IST (00:00 - 17:45 UTC)
+    - cron: '*/15 0-17 * * *'
+  workflow_dispatch:
+    inputs:
+      force_run:
+        description: Bypass IST sleep window check
+        required: false
+        default: true
+        type: boolean
+
+concurrency:
+  group: hybrid-blocked-scanner
+  cancel-in-progress: false
+
+jobs:
+  scan_hybrid_portals:
+    name: Scan JS/SPA & Cloudflare-Blocked Exam Portals
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Python deps, Playwright Chromium & Hindi fonts
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq fonts-noto-core fonts-noto-extra fonts-dejavu-core
+          python -m pip install --upgrade pip
+          pip install playwright pymupdf requests google-auth
+          playwright install chromium
+
+      - name: Run Hybrid Scanner (Shared D1 Dedup + AI Borderline Gate)
+        env:
+          FORCE_RUN: ${{ inputs.force_run || 'false' }}
+          ADMIN_API_TOKEN: ${{ secrets.ADMIN_API_TOKEN }}
+          TELEGRAM_EXAM_ALERT_BOT_TOKEN: ${{ secrets.TELEGRAM_EXAM_ALERT_BOT_TOKEN }}
+          TELEGRAM_EXAM_CHAT_ID: ${{ vars.TELEGRAM_EXAM_CHAT_ID }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_API_KEY_1: ${{ secrets.GEMINI_API_KEY_1 }}
+          GEMINI_API_KEY_2: ${{ secrets.GEMINI_API_KEY_2 }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          GROQ_API_KEY_2: ${{ secrets.GROQ_API_KEY_2 }}
+        run: python scripts/hybrid_blocked_scanner.py

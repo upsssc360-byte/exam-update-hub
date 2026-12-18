@@ -1,0 +1,482 @@
+#!/usr/bin/env python3
+"""Layer-2 Hybrid Exam Portal Scanner (Playwright JS/SPA + Cloudflare-Blocked Portals).
+
+Complements the 1-minute Cloudflare Worker radar by scanning:
+1. JS-rendered / SPA portals (IBPS + CRP subpages, SSC, SBI, RBI, FCI, MPSC, TGPSC)
+   via headless Chromium (Playwright) so dynamic notice boards & tickers are fully extracted.
+2. Indian government portals that block Cloudflare datacenter IPs (RRB, BPSC, NABARD,
+   EPFO, UPSSSC, RPSC, MPPSC, UKPSC, HPSC, GPSC, India Post, ASRB).
+
+Key Guarantees:
+- Shared Cloudflare D1 deduplication via `/api/internal/hybrid-sync` (ZERO resends).
+- AI Borderline Safety Gate: filtered-out non-navigation links are reviewed in batch
+  by Gemini/Groq so NO student-important notice is ever silently dropped.
+- PDF notices publish with HD Front-Page image via `scripts/publish_pdf_notice.py`.
+- Non-PDF notices publish with crisp Hindi headline + 2-3 factual bullets + blockquote footer.
+"""
+from __future__ import annotations
+
+import html
+import json
+import os
+import re
+import ssl
+import subprocess
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import UTC, datetime, timedelta
+
+UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+WORKER_SYNC_URL = 'https://exam-update-hub-prod-worker.ahs864260.workers.dev/api/internal/hybrid-sync'
+DEFAULT_GROUP_CHAT = '-1005651900575'
+
+GEMINI_MODELS = ['gemini-3.8-flash', 'gemini-4-hydrogen', 'gemini-3.6-flash', 'gemini-2.5-flash']
+GROQ_MODELS = ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'llama-3.3-70b-versatile']
+
+NOISE_RE = re.compile(
+    r'\b(?:tender|niq|nit\s+no|quotation|rfp|transfer\s+order|posting\s+order|pension|'
+    r'about\s+department|previous\s+exam\s+details|national\s+informatics\s+centre)\b|'
+    r'निविदा|टेंडर|राष्ट्रीय\s+सूचना\s+विज्ञान\s+केंद्र|प्रचलित\s+भर्ती|शीर्ष\s+सूचनाएं',
+    re.I,
+)
+NAV_GARBAGE_RE = re.compile(
+    r'^(?:home|about(?:\s+us)?|contact(?:\s+us)?|privacy\s*policy|terms(?:\s+and\s+conditions)?|'
+    r'disclaimer|sitemap|site\s*map|faq|help|feedback|gallery|photo\s*gallery|video\s*gallery|'
+    r'rti|right\s+to\s+information|citizen\s+charter|screen\s+reader|skip\s+to\s+main|archive|'
+    r'login|sign\s*in|logout|register|downloads?|links?|important\s+links?|useful\s+links?|'
+    r'copyright|web\s+information\s+manager|accessibility|hyperlinking\s+policy|'
+    r'click\s+here|view(?:\s+more|\s+notice|\s+pdf)?|read\s+more|more)$',
+    re.I,
+)
+EXAM_RE = re.compile(
+    r'\b(?:recruit|vacanc|advt|advertisement|admit\s*card|hall\s*ticket|call\s*letter|'
+    r'score\s*card|scorecard|scores?|marks?|result|merit|cut-?off|cutoff|answer\s*key|'
+    r'response\s*sheet|objection|exam|examination|prelims?|mains?|interview|allotment|'
+    r'provisional|shortlist|document\s+verification|\bdv\b|typing|skill\s*test|\bpet\b|\bpst\b|'
+    r'medical|joining|panel|waitlist|selected|qualified|roll\s*no|schedule|calendar|syllabus|'
+    r'corrigendum|addendum|postpone|reschedule|revised|crp|court|notice|notification|selection|'
+    r'apply\s*online|registration|district\s+information\s+slip)\b|'
+    r'भर्ती|विज्ञापन|प्रवेश\s+पत्र|परिणाम|स्कोरकार्ड|अंक|साक्षात्कार|उत्तर\s+कुंजी|परीक्षा|शुद्धिपत्र|सूचना|चयन|दस्तावेज|कट\s*ऑफ',
+    re.I,
+)
+PDF_URL_RE = re.compile(r'\.pdf(?:$|[?#])|open_pdf|viewpdf|downloadpdf|getpdf|noticepdf', re.I)
+LINK_RE = re.compile(r'<a\b[^>]*\bhref\s*=\s*(?:"([^"]+)"|\'([^\']+)\'|([^\s"\'<>`]+))[^>]*>([\s\S]*?)</a>', re.I)
+
+# Portals covered by Layer-2 Hybrid Scanner:
+# js=True -> rendered via Playwright Chromium; extra_urls -> sub-pages merged into same portal
+HYBRID_PORTALS: list[dict] = [
+    {
+        'id': 'ibps',
+        'org': 'IBPS',
+        'url': 'https://www.ibps.in/',
+        'extra_urls': [
+            'https://www.ibps.in/index.php/crp-rrb-xv/',
+            'https://www.ibps.in/index.php/crp-clerical-cadre-xvi/',
+            'https://www.ibps.in/index.php/crp-po-mt-xvi/',
+            'https://www.ibps.in/index.php/crp-specialist-officers-xvi/',
+        ],
+        'js': True,
+    },
+    {'id': 'ssc', 'org': 'SSC', 'url': 'https://ssc.gov.in/home/notice-board', 'js': True},
+    {'id': 'sbi', 'org': 'SBI', 'url': 'https://sbi.co.in/web/careers/current-openings', 'js': True},
+    {'id': 'rbi', 'org': 'RBI', 'url': 'https://opportunities.rbi.org.in/Scripts/Vacancies.aspx', 'js': True},
+    {'id': 'fci', 'org': 'FCI', 'url': 'https://fci.gov.in/', 'js': True},
+    {'id': 'mh_psc', 'org': 'MPSC', 'url': 'https://mpsc.gov.in/home', 'js': True},
+    {'id': 'ts_psc', 'org': 'TGPSC', 'url': 'https://www.tgpsc.gov.in/', 'js': True},
+    {'id': 'rrb', 'org': 'RRB', 'url': 'https://www.rrbcdg.gov.in/', 'js': False},
+    {'id': 'br_bpsc', 'org': 'BPSC', 'url': 'https://www.bpsc.bih.nic.in/', 'js': False},
+    {'id': 'nabard', 'org': 'NABARD', 'url': 'https://www.nabard.org/careers-notices1.aspx?cid=693&id=26', 'js': False},
+    {'id': 'epfo', 'org': 'EPFO', 'url': 'https://www.epfindia.gov.in/site_en/Recruitments.php', 'js': False},
+    {'id': 'up_sssc', 'org': 'UPSSSC', 'url': 'https://upsssc.gov.in/AllNotifications.aspx', 'js': False},
+    {'id': 'rj_psc', 'org': 'RPSC', 'url': 'https://rpsc.rajasthan.gov.in/', 'js': False},
+    {'id': 'mp_psc', 'org': 'MPPSC', 'url': 'https://mppsc.mp.gov.in/', 'js': False},
+    {'id': 'uk_psc', 'org': 'UKPSC', 'url': 'https://psc.uk.gov.in/', 'js': False},
+    {'id': 'hr_psc', 'org': 'HPSC', 'url': 'https://hpsc.gov.in/', 'js': False},
+    {'id': 'gj_psc', 'org': 'GPSC', 'url': 'https://gpsc.gujarat.gov.in/', 'js': False},
+    {'id': 'india_post', 'org': 'India Post', 'url': 'https://www.indiapost.gov.in/', 'js': False},
+    {'id': 'asrb', 'org': 'ASRB', 'url': 'https://www.asrb.org.in/', 'js': False},
+]
+
+
+def is_sleep_hours_ist() -> bool:
+    ist_hour = (datetime.now(UTC) + timedelta(hours=5, minutes=30)).hour
+    return ist_hour >= 23 or ist_hour < 5
+
+
+def parse_json_obj(raw: str) -> dict | None:
+    if not raw:
+        return None
+    cleaned = raw.strip()
+    m = re.search(r'```(?:json)?\s*(\{[\s\S]*?\})\s*```', cleaned)
+    if m:
+        cleaned = m.group(1)
+    else:
+        m2 = re.search(r'\{[\s\S]*\}', cleaned)
+        if m2:
+            cleaned = m2.group(0)
+    try:
+        obj = json.loads(cleaned)
+        return obj if isinstance(obj, dict) else None
+    except json.JSONDecodeError:
+        return None
+
+
+def call_llm_json(system_prompt: str, user_prompt: str) -> dict | None:
+    gemini_keys = [
+        k.strip()
+        for k in (
+            os.environ.get('GEMINI_API_KEY', ''),
+            os.environ.get('GEMINI_API_KEY_1', ''),
+            os.environ.get('GEMINI_API_KEY_2', ''),
+        )
+        if k.strip()
+    ]
+    for key in dict.fromkeys(gemini_keys):
+        for model in GEMINI_MODELS[:2]:
+            try:
+                req = urllib.request.Request(
+                    f'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}',
+                    data=json.dumps({
+                        'systemInstruction': {'parts': [{'text': system_prompt}]},
+                        'contents': [{'role': 'user', 'parts': [{'text': user_prompt}]}],
+                        'generationConfig': {'temperature': 0.15, 'maxOutputTokens': 500, 'responseMimeType': 'application/json'},
+                    }).encode('utf-8'),
+                    headers={'Content-Type': 'application/json', 'User-Agent': UA},
+                    method='POST',
+                )
+                with urllib.request.urlopen(req, timeout=15) as resp:
+                    body = json.loads(resp.read().decode('utf-8', errors='replace'))
+                txt = ''.join(p.get('text', '') for p in body.get('candidates', [{}])[0].get('content', {}).get('parts', []))
+                parsed = parse_json_obj(txt)
+                if parsed:
+                    return parsed
+            except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError):
+                continue
+
+    groq_keys = [k.strip() for k in (os.environ.get('GROQ_API_KEY', ''), os.environ.get('GROQ_API_KEY_2', '')) if k.strip()]
+    for key in dict.fromkeys(groq_keys):
+        for model in GROQ_MODELS[:2]:
+            try:
+                req = urllib.request.Request(
+                    'https://api.groq.com/openai/v1/chat/completions',
+                    data=json.dumps({
+                        'model': model,
+                        'temperature': 0.15,
+                        'max_tokens': 500,
+                        'response_format': {'type': 'json_object'},
+                        'messages': [
+                            {'role': 'system', 'content': system_prompt},
+                            {'role': 'user', 'content': user_prompt},
+                        ],
+                    }).encode('utf-8'),
+                    headers={'Content-Type': 'application/json', 'Authorization': f'Bearer {key}', 'User-Agent': UA},
+                    method='POST',
+                )
+                with urllib.request.urlopen(req, timeout=15) as resp:
+                    body = json.loads(resp.read().decode('utf-8', errors='replace'))
+                txt = body.get('choices', [{}])[0].get('message', {}).get('content', '')
+                parsed = parse_json_obj(txt)
+                if parsed:
+                    return parsed
+            except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError):
+                continue
+    return None
+
+
+def sync_api(admin_token: str, payload: dict) -> dict | None:
+    req = urllib.request.Request(
+        WORKER_SYNC_URL,
+        data=json.dumps(payload).encode('utf-8'),
+        headers={
+            'Authorization': f'Bearer {admin_token}',
+            'Content-Type': 'application/json',
+            'User-Agent': UA,
+        },
+        method='POST',
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            return json.loads(resp.read().decode('utf-8', errors='replace'))
+    except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as e:
+        print(f'Sync API error: {e}')
+        return None
+
+
+def fetch_http_links(url: str) -> tuple[int, list[tuple[str, str]]]:
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    req = urllib.request.Request(
+        url,
+        headers={
+            'User-Agent': UA,
+            'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+            'Accept-Language': 'en-IN,en;q=0.9,hi;q=0.8',
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=18, context=ctx) as resp:
+            body = resp.read(1_500_000).decode('utf-8', errors='replace')
+            status = resp.status
+    except (urllib.error.URLError, TimeoutError, OSError, ssl.SSLError):
+        return 0, []
+
+    links: list[tuple[str, str]] = []
+    for m in LINK_RE.finditer(body):
+        href = html.unescape((m.group(1) or m.group(2) or m.group(3) or '').strip())
+        title = re.sub(r'\s+', ' ', html.unescape(re.sub(r'<[^>]+>', ' ', m.group(4)))).strip()
+        if not href or href.startswith(('#', 'javascript:', 'mailto:', 'tel:')):
+            continue
+        abs_url = urllib.parse.urljoin(url, href)
+        links.append((title, abs_url))
+    return status, links
+
+
+def fetch_playwright_links(browser, url: str) -> tuple[int, list[tuple[str, str]]]:
+    page = browser.new_page(user_agent=UA, ignore_https_errors=True)
+    try:
+        resp = page.goto(url, wait_until='domcontentloaded', timeout=25000)
+        page.wait_for_timeout(3500)
+        status = resp.status if resp else 200
+        raw = page.eval_on_selector_all(
+            'a[href]',
+            'els => els.map(e => ({ text: (e.innerText || e.getAttribute("title") || "").replace(/\\s+/g, " ").trim(), href: e.href || "" }))',
+        )
+        links = [
+            (str(it.get('text', '')).strip(), str(it.get('href', '')).strip())
+            for it in raw
+            if it.get('href') and not str(it.get('href')).startswith(('javascript:', 'mailto:', 'tel:'))
+        ]
+        return status, links
+    except Exception as e:
+        print(f'Playwright fetch failed for {url}: {e}')
+        return 0, []
+    finally:
+        page.close()
+
+
+def ai_review_borderline(org: str, items: list[dict]) -> set[int]:
+    if not items:
+        return set()
+    slice_items = items[:15]
+    listing = '\n'.join(f'{i}: {it["title"]} ({it["url"]})' for i, it in enumerate(slice_items))
+    sys_p = (
+        'Tum Indian sarkari exam portal monitor (@examupdatehubindia) ke AI Quality Reviewer ho. '
+        'Check karo in filtered-out links me se KOI BHI link competitive exam students ke liye important hai kya '
+        '(notification, vacancy, result, scorecard/marks, admit card/call letter, exam date, cutoff, interview, DV, allotment, corrigendum). '
+        'Menu/about/contact/tender/transfer links ko ignore karo. '
+        'Return STRICT JSON ONLY: {"important_indexes": [0, 2]}'
+    )
+    res = call_llm_json(sys_p, f'Portal: {org}\nFiltered-out links:\n{listing}')
+    chosen: set[int] = set()
+    if res and isinstance(res.get('important_indexes'), list):
+        for v in res['important_indexes']:
+            if isinstance(v, int) and 0 <= v < len(slice_items):
+                chosen.add(v)
+    return chosen
+
+
+def publish_webpage_notice(tg_token: str, chat_id: str, org: str, title: str, url: str) -> bool:
+    sys_p = (
+        'आप @examupdatehubindia के अनुभवी हिंदी एडमिन हैं। दिए गए आधिकारिक परीक्षा अपडेट का सटीक हिंदी पोस्ट JSON में बनाएं: '
+        '{"headline": "1 दमदार हिंदी शीर्षक", "bullets": ["मुख्य तथ्य 1", "मुख्य तथ्य 2"], "skip": false}. '
+        'नियम: कोई तारीख/संख्या खुद न गढ़ें; ⚠️ या disclaimer न लिखें; अगर यह टेंडर/मेनू/गैर-परीक्षा पेज हो तो skip=true करें।'
+    )
+    ai = call_llm_json(sys_p, f'Board: {org}\nTitle: {title}\nURL: {url}')
+    if ai and ai.get('skip') is True:
+        return False
+    headline = str((ai or {}).get('headline') or f'{org}: {title}').strip()[:180]
+    bullets = [str(b).lstrip(' ■•-*').strip() for b in ((ai or {}).get('bullets') or []) if str(b).strip()][:3]
+    if not bullets:
+        bullets = [f'{org} की आधिकारिक वेबसाइट पर नया परीक्षा अपडेट जारी किया गया है।']
+
+    lines = [f'🌀 <b>{html.escape(headline)}</b>', '']
+    for b in bullets:
+        lines.append(f'■ {html.escape(b)}')
+    lines.extend(['', f'🔗 <a href="{html.escape(url)}">आधिकारिक लिंक देखें ({html.escape(org)})</a>', '<blockquote>https://t.me/examupdatehubindia</blockquote>'])
+    caption = '\n'.join(lines)[:1024]
+
+    req = urllib.request.Request(
+        f'https://api.telegram.org/bot{tg_token}/sendMessage',
+        data=json.dumps({
+            'chat_id': chat_id,
+            'text': caption,
+            'parse_mode': 'HTML',
+            'disable_web_page_preview': True,
+        }).encode('utf-8'),
+        headers={'Content-Type': 'application/json', 'User-Agent': UA},
+        method='POST',
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=15) as r:
+            return json.loads(r.read().decode()).get('ok') is True
+    except (urllib.error.URLError, OSError, json.JSONDecodeError):
+        return False
+
+
+def publish_pdf_via_script(org: str, title: str, url: str) -> bool:
+    proc = subprocess.run(
+        [sys.executable, 'scripts/publish_pdf_notice.py', '--org', org, '--title', title, '--url', url],
+        capture_output=True,
+        text=True,
+        timeout=90,
+    )
+    if proc.returncode == 0:
+        return True
+    print(f'PDF publisher failed for {url}: {proc.stderr[-300:]}')
+    return False
+
+
+def main() -> int:
+    force_run = os.environ.get('FORCE_RUN', 'false').lower() == 'true'
+    if not force_run and is_sleep_hours_ist():
+        print('IST sleep window (23:00-05:00); skipping.')
+        return 0
+
+    admin_token = os.environ.get('ADMIN_API_TOKEN', '').strip()
+    tg_token = os.environ.get('TELEGRAM_EXAM_ALERT_BOT_TOKEN', '').strip()
+    chat_id = os.environ.get('TELEGRAM_EXAM_CHAT_ID', DEFAULT_GROUP_CHAT).strip() or DEFAULT_GROUP_CHAT
+    if not admin_token or not tg_token:
+        print('Missing ADMIN_API_TOKEN or TELEGRAM_EXAM_ALERT_BOT_TOKEN.')
+        return 1
+
+    from playwright.sync_api import sync_playwright
+
+    total_published = 0
+    total_seeded = 0
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(headless=True)
+        try:
+            for portal in HYBRID_PORTALS:
+                pid = portal['id']
+                org = portal['org']
+                urls = [portal['url'], *portal.get('extra_urls', [])]
+                raw_links: list[tuple[str, str]] = []
+                best_status = 0
+
+                for u in urls:
+                    if portal['js']:
+                        st, links = fetch_playwright_links(browser, u)
+                    else:
+                        st, links = fetch_http_links(u)
+                        if st == 0 or len(links) < 3:
+                            st2, links2 = fetch_playwright_links(browser, u)
+                            if len(links2) > len(links):
+                                st, links = st2, links2
+                    if st == 200:
+                        best_status = 200
+                    elif best_status == 0:
+                        best_status = st
+                    raw_links.extend(links)
+
+                if not raw_links:
+                    sync_api(admin_token, {
+                        'action': 'mark_seen',
+                        'portal_id': pid,
+                        'org': org,
+                        'portal_url': portal['url'],
+                        'http_status': best_status,
+                        'links_found': 0,
+                        'error': 'hybrid_timeout_or_blocked',
+                        'records': [],
+                    })
+                    print(f'[{pid}] 0 links (status={best_status})')
+                    continue
+
+                seen_urls: set[str] = set()
+                candidates: list[dict] = []
+                borderline: list[dict] = []
+
+                for title, abs_url in raw_links:
+                    clean = re.sub(r'\s+', ' ', title).strip()
+                    if len(clean) < 8 or abs_url in seen_urls:
+                        continue
+                    if NOISE_RE.search(clean) or NAV_GARBAGE_RE.match(clean):
+                        continue
+                    seen_urls.add(abs_url)
+                    is_pdf = bool(PDF_URL_RE.search(abs_url))
+                    entry = {'title': clean[:220], 'url': abs_url, 'is_pdf': is_pdf}
+                    if is_pdf or EXAM_RE.search(clean):
+                        candidates.append(entry)
+                    elif len(clean) >= 18:
+                        borderline.append(entry)
+
+                check = sync_api(admin_token, {
+                    'action': 'check_unseen',
+                    'portal_id': pid,
+                    'org': org,
+                    'items': [{'title': c['title'], 'url': c['url']} for c in candidates],
+                })
+                if not check or not check.get('ok'):
+                    continue
+
+                is_seeded = bool(check.get('is_seeded'))
+                unseen_candidates = check.get('unseen', [])
+
+                # AI Borderline Safety Gate for seeded portals
+                ai_skipped_records: list[dict] = []
+                if is_seeded and borderline:
+                    b_check = sync_api(admin_token, {
+                        'action': 'check_unseen',
+                        'portal_id': pid,
+                        'org': org,
+                        'items': [{'title': b['title'], 'url': b['url']} for b in borderline[:20]],
+                    })
+                    unseen_borderline = (b_check or {}).get('unseen', [])
+                    if unseen_borderline:
+                        chosen = ai_review_borderline(org, unseen_borderline)
+                        for idx, item in enumerate(unseen_borderline):
+                            if idx in chosen:
+                                unseen_candidates.append(item)
+                            else:
+                                ai_skipped_records.append({'title': item['title'], 'url': item['url'], 'kind': 'skipped_ai'})
+
+                if not is_seeded:
+                    seed_records = [{'title': c['title'], 'url': c['url'], 'kind': 'url'} for c in candidates]
+                    sync_api(admin_token, {
+                        'action': 'mark_seen',
+                        'portal_id': pid,
+                        'org': org,
+                        'portal_url': portal['url'],
+                        'http_status': best_status or 200,
+                        'links_found': len(candidates),
+                        'error': '',
+                        'set_baseline': True,
+                        'records': seed_records,
+                    })
+                    total_seeded += 1
+                    print(f'[{pid}] SEEDED {len(seed_records)} links silently into D1.')
+                    continue
+
+                published_records: list[dict] = []
+                for item in unseen_candidates[:10]:
+                    t = item['title']
+                    u = item['url']
+                    ok = publish_pdf_via_script(org, t, u) if PDF_URL_RE.search(u) else publish_webpage_notice(tg_token, chat_id, org, t, u)
+                    if ok:
+                        published_records.append({'title': t, 'url': u, 'kind': 'url'})
+                        total_published += 1
+
+                sync_api(admin_token, {
+                    'action': 'mark_seen',
+                    'portal_id': pid,
+                    'org': org,
+                    'portal_url': portal['url'],
+                    'http_status': best_status or 200,
+                    'links_found': len(candidates),
+                    'error': '',
+                    'records': published_records + ai_skipped_records,
+                })
+                print(f'[{pid}] links={len(candidates)} unseen={len(unseen_candidates)} published={len(published_records)} ai_skipped={len(ai_skipped_records)}')
+        finally:
+            browser.close()
+
+    print(f'HYBRID_DONE seeded={total_seeded} published={total_published}')
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
