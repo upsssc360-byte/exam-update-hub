@@ -57,6 +57,8 @@ export interface WorkerRuntimeEnv extends Record<string, unknown> {
   GROQ_API_KEY?: string;
   GROQ_API_KEY_2?: string;
   GH_PERSONAL_ACCESS_TOKEN?: string;
+  TELEGRAM_ADMIN_CHAT_ID?: string;
+  TELEGRAM_WEBHOOK_SECRET?: string;
 }
 
 interface ListDbStatement extends DbStatement {

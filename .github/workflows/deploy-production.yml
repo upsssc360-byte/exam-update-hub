@@ -114,6 +114,7 @@ jobs:
           PROD_D1_ID: ${{ steps.d1.outputs.d1_id }}
           TELEGRAM_EXAM_CHAT_ID: ${{ vars.TELEGRAM_EXAM_CHAT_ID }}
           TELEGRAM_MONITOR_CHAT_ID: ${{ vars.TELEGRAM_MONITOR_CHAT_ID }}
+          TELEGRAM_ADMIN_CHAT_ID: ${{ vars.TELEGRAM_ADMIN_CHAT_ID }}
           ENABLE_AUTOMATED_COLLECTION: ${{ vars.ENABLE_AUTOMATED_COLLECTION }}
           PUBLISH_PUBLIC_CHANNEL: ${{ vars.PUBLISH_PUBLIC_CHANNEL }}
         run: |
@@ -143,6 +144,7 @@ jobs:
               APP_ENV: "production",
               TELEGRAM_EXAM_CHAT_ID: process.env.TELEGRAM_EXAM_CHAT_ID,
               TELEGRAM_MONITOR_CHAT_ID: process.env.TELEGRAM_MONITOR_CHAT_ID,
+              TELEGRAM_ADMIN_CHAT_ID: process.env.TELEGRAM_ADMIN_CHAT_ID || "1138783169",
               ENABLE_AUTOMATED_COLLECTION: process.env.ENABLE_AUTOMATED_COLLECTION || "false",
               PUBLISH_PUBLIC_CHANNEL: process.env.PUBLISH_PUBLIC_CHANNEL || "false",
               LIVE_MODEL_A_ENABLED: "true"
@@ -207,10 +209,13 @@ jobs:
           if [ -n "${GH_PERSONAL_ACCESS_TOKEN}" ]; then
             printf '%s' "${GH_PERSONAL_ACCESS_TOKEN}" | npx wrangler secret put GH_PERSONAL_ACCESS_TOKEN --config apps/cloudflare/wrangler.prod.generated.jsonc
           fi
+          WEBHOOK_SECRET="$(printf '%s' "${ADMIN_API_TOKEN}" | sha256sum | cut -c1-40)"
+          printf '%s' "${WEBHOOK_SECRET}" | npx wrangler secret put TELEGRAM_WEBHOOK_SECRET --config apps/cloudflare/wrangler.prod.generated.jsonc
 
       - name: Verify production Telegram bot and @examupdatehubindia permissions (read-only)
         if: inputs.verify_telegram
         env:
+          ADMIN_API_TOKEN: ${{ secrets.ADMIN_API_TOKEN }}
           TELEGRAM_EXAM_ALERT_BOT_TOKEN: ${{ secrets.TELEGRAM_EXAM_ALERT_BOT_TOKEN }}
           TELEGRAM_EXAM_CHAT_ID: ${{ vars.TELEGRAM_EXAM_CHAT_ID }}
           TELEGRAM_MONITOR_CHAT_ID: ${{ vars.TELEGRAM_MONITOR_CHAT_ID }}
@@ -231,6 +236,19 @@ jobs:
               throw new Error("Bot is missing post permission in " + chat + " (status=" + st + ")");
             }
             console.log("VERIFIED:", me.result.username, "can post in", chat);
+            const crypto = require("crypto");
+            const secret = crypto.createHash("sha256").update(process.env.ADMIN_API_TOKEN || "").digest("hex").slice(0, 40);
+            const wh = await (await fetch(`https://api.telegram.org/bot${token}/setWebhook`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                url: "https://exam-update-hub-prod-worker.ahs864260.workers.dev/api/telegram/webhook",
+                secret_token: secret,
+                allowed_updates: ["message", "callback_query"]
+              })
+            })).json();
+            if (!wh.ok) throw new Error("setWebhook failed: " + JSON.stringify(wh));
+            console.log("WEBHOOK REGISTERED:", wh.description || "ok");
           })();
           '
 

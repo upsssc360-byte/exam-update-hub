@@ -8,6 +8,14 @@
  */
 
 import { ALL_EXAM_PORTALS, type ExamPortal } from './portals';
+import {
+  ensureAgentTables,
+  getActiveGeminiModels,
+  getActiveGroqModels,
+  isKeyInCooldown,
+  markKeyCooldown,
+  runWatchdogCheck,
+} from './self_healing';
 
 export interface LiveD1Prepared {
   bind(...values: unknown[]): LiveD1Prepared;
@@ -33,6 +41,7 @@ export interface ModelAEnv {
   GROQ_API_KEY?: string;
   GROQ_API_KEY_2?: string;
   GH_PERSONAL_ACCESS_TOKEN?: string;
+  TELEGRAM_ADMIN_CHAT_ID?: string;
 }
 
 export interface NoticeSummary {
@@ -120,10 +129,37 @@ export function isSleepHoursIst(now: Date = new Date()): boolean {
  * - Tier 1 (14 portals): 7 portals per minute -> every Tier-1 portal scanned every 2 minutes!
  * - Tier 2 & 3 (45 portals): 2 portals per minute -> every remaining portal scanned every ~22 minutes!
  */
-export function selectPortalsForMinute(now: Date = new Date()): ExamPortal[] {
+async function loadDynamicPortals(db: LiveD1Database): Promise<ExamPortal[]> {
+  await ensureAgentTables(db);
+  const existing = await db.prepare('SELECT COUNT(*) AS cnt FROM live_portals').first<{ cnt?: number }>();
+  if (!existing || Number(existing.cnt ?? 0) === 0) {
+    for (const p of ALL_EXAM_PORTALS) {
+      await db
+        .prepare('INSERT OR IGNORE INTO live_portals (id, org, url, tier, enabled) VALUES (?, ?, ?, ?, 1)')
+        .bind(p.id, p.org, p.url, p.tier)
+        .run();
+    }
+    return [...ALL_EXAM_PORTALS];
+  }
+  const rows = await db
+    .prepare('SELECT id, org, url, tier FROM live_portals WHERE enabled = 1 ORDER BY tier ASC, id ASC')
+    .all<{ id: string; org: string; url: string; tier: number }>();
+  const list = (rows.results ?? []).map((r) => ({
+    id: r.id,
+    org: r.org,
+    url: r.url,
+    tier: (r.tier === 1 || r.tier === 3 ? r.tier : 2) as 1 | 2 | 3,
+  }));
+  return list.length > 0 ? list : [...ALL_EXAM_PORTALS];
+}
+
+export function selectPortalsForMinute(
+  now: Date = new Date(),
+  sourcePortals: readonly ExamPortal[] = ALL_EXAM_PORTALS,
+): ExamPortal[] {
   const { totalMinutes } = getIstClock(now);
-  const tier1 = ALL_EXAM_PORTALS.filter((p) => p.tier === 1);
-  const rest = ALL_EXAM_PORTALS.filter((p) => p.tier !== 1);
+  const tier1 = sourcePortals.filter((p) => p.tier === 1);
+  const rest = sourcePortals.filter((p) => p.tier !== 1);
 
   const half = Math.ceil(tier1.length / 2);
   const t1Slice = totalMinutes % 2 === 0 ? tier1.slice(0, half) : tier1.slice(half);
@@ -466,6 +502,7 @@ async function callGroq(apiKey: string, model: string, userPrompt: string): Prom
 
 async function summarizeNotice(
   env: ModelAEnv,
+  db: LiveD1Database,
   org: string,
   rawTitle: string,
   url: string,
@@ -488,10 +525,13 @@ async function summarizeNotice(
     .filter((k, idx, arr) => k.length > 0 && arr.indexOf(k) === idx);
 
   for (const key of geminiKeys) {
-    for (const model of GEMINI_MODELS) {
+    if (await isKeyInCooldown(db, 'gemini', key)) continue;
+    const activeModels = await getActiveGeminiModels(db, key);
+    for (const model of activeModels.slice(0, 4)) {
       const res = await callGemini(key, model, prompt, pdfBytes);
       if (res) return res;
     }
+    await markKeyCooldown(db, 'gemini', key, 20);
   }
 
   if (!pdfBytes) {
@@ -499,10 +539,13 @@ async function summarizeNotice(
       .map((k) => (k ?? '').trim())
       .filter((k, idx, arr) => k.length > 0 && arr.indexOf(k) === idx);
     for (const key of groqKeys) {
-      for (const model of GROQ_MODELS) {
+      if (await isKeyInCooldown(db, 'groq', key)) continue;
+      const activeModels = await getActiveGroqModels(db, key);
+      for (const model of activeModels.slice(0, 3)) {
         const res = await callGroq(key, model, prompt);
         if (res) return res;
       }
+      await markKeyCooldown(db, 'groq', key, 20);
     }
   }
 
@@ -740,7 +783,8 @@ export async function runModelAScheduledTick(
   }
 
   await ensureTable(db);
-  const portals = selectPortalsForMinute(now);
+  const dynamicPortals = await loadDynamicPortals(db);
+  const portals = selectPortalsForMinute(now, dynamicPortals);
   let seededPortals = 0;
   let published = 0;
 
@@ -863,7 +907,7 @@ export async function runModelAScheduledTick(
       }
 
       const { label } = classifyTitle(c.title);
-      const summary = await summarizeNotice(env, portal.org, c.title, targetUrl, label, pageText, pdfBytes);
+      const summary = await summarizeNotice(env, db, portal.org, c.title, targetUrl, label, pageText, pdfBytes);
       if (summary.skip) {
         await saveHash(db, uHash, portal.id, 'skipped', c.title, targetUrl);
         await saveHash(db, tHash, portal.id, 'skipped', c.title, targetUrl);
@@ -881,6 +925,10 @@ export async function runModelAScheduledTick(
         published += 1;
       }
     }
+  }
+
+  if (getIstClock(now).minute % 30 === 0) {
+    await runWatchdogCheck(env, db).catch(() => undefined);
   }
 
   return {

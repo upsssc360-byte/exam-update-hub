@@ -15,6 +15,7 @@ import { emitSafetyAlert } from './monitoring/alert_adapter';
 import { handleSafetyProbe } from './monitoring/safety_probe';
 import { reconcileExpiredSourceRights } from './sources/rights_reconciliation';
 import { getLiveMonitorStatus, runModelAScheduledTick } from './live/model_a_monitor';
+import { handleTelegramWebhook } from './live/admin_bot';
 
 export default {
   async fetch(request: Request, env: WorkerRuntimeEnv = {}): Promise<Response> {
@@ -28,6 +29,8 @@ export default {
     }
 
     if (pathname === '/api/live/status') return getLiveMonitorStatus(env);
+
+    if (pathname === '/api/telegram/webhook') return handleTelegramWebhook(request, env);
 
     if (pathname === '/api/monitor/safety') return handleSafetyProbe(request,env);
 
