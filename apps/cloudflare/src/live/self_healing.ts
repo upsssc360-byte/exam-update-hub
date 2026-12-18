@@ -64,6 +64,17 @@ export async function ensureAgentTables(db: LiveD1Database): Promise<void> {
       )`,
     )
     .run();
+  await db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS agent_chat_history (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        chat_id TEXT NOT NULL,
+        role TEXT NOT NULL,
+        content TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+      )`,
+    )
+    .run();
 }
 
 async function shortKeyId(key: string): Promise<string> {

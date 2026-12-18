@@ -26,7 +26,7 @@ class SchemaTests(unittest.TestCase):
         )
 
     def test_all_migrations_and_foreign_keys_enabled(self):
-        tables = {r[0] for r in self.db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        tables = {r[0] for r in self.db.execute("SELECT name FROM sqlite_master WHERE type='table'") if not r[0].startswith("sqlite_")}
         self.assertEqual(tables, {'sources', 'jobs', 'content_items', 'deliveries', 'audit_logs',
                                   'system_health', 'approvals', 'outbox_events', 'job_processing_leases',
                                   'source_profiles', 'exam_updates', 'newspaper_rights_evidence',
@@ -39,7 +39,9 @@ class SchemaTests(unittest.TestCase):
                                   'safety_alert_attempts', 'publication_rereviews', 'publication_rereview_revocations',
                                   'publication_successor_proposals', 'publication_successors', 'publication_successor_cancellations',
                                   'source_rights_evidence', 'source_evidence_revocations', 'source_version_events',
-                                  'source_fetch_permissions', 'publication_source_bindings'})
+                                  'source_fetch_permissions', 'publication_source_bindings',
+                                  'live_seen_notices', 'live_portal_health', 'live_portals',
+                                  'admin_drafts', 'ai_model_state', 'watchdog_alerts', 'agent_chat_history'})
         self.assertEqual(self.db.execute('PRAGMA foreign_keys').fetchone()[0], 1)
         self.assertEqual(self.db.execute('PRAGMA foreign_key_check').fetchall(), [])
 

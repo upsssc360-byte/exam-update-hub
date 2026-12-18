@@ -1,13 +1,14 @@
 /**
- * Phase 1 + Phase 3 Callback Handler: Private Telegram AI Admin Bot
- * Strictly locked to Admin ID 1138783169 (@Agrikrishna / Krishna Singh).
+ * Autonomous Conversational LLM System Agent (@invitati_bot)
+ * Strictly locked to Owner Krishna Singh (Telegram User ID 1138783169 / @Agrikrishna).
  *
- * Capabilities:
- * - Natural Hinglish/Hindi/English agentic control via Gemini/Groq tool router.
- * - Live status & portal health inspection from D1.
- * - Dynamic portal management (add / update URL / pause / resume / live scan) in D1 `live_portals`.
- * - Manual Photo or PDF -> AI Hindi summary -> 1-tap Preview -> Publish to @examupdatehubindia (-1005651900575).
- * - Watchdog 1-tap URL switch & Nightly Code Doctor 1-tap PR Merge + Auto-Deploy.
+ * Architecture:
+ * - True multi-turn conversational ReAct LLM Agent (NOT command-oriented).
+ * - Persistent chat memory in D1 `agent_chat_history` (last 12 turns).
+ * - Multi-step tool execution loop (up to 4 tool calls per user message).
+ * - Full system control: live D1 portals/notices, live website scanning, direct group publishing,
+ *   GitHub repository inspection, workflow triggering, and dispatching the Autonomous AI Coding
+ *   Agent (`ai-code-agent.yml`) for end-to-end code edits, testing, PR creation, and live deploy.
  */
 
 import type { LiveD1Database, ModelAEnv } from './model_a_monitor';
@@ -21,6 +22,7 @@ import {
 
 export const AUTHORIZED_ADMIN_ID = 1138783169;
 const DEFAULT_GROUP_CHAT_ID = '-1005651900575';
+const REPO = 'upsssc360-byte/exam-update-hub';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
 export interface AdminBotEnv extends ModelAEnv {
@@ -48,57 +50,64 @@ interface TelegramUpdate {
   };
 }
 
-interface AgentAction {
-  action:
-    | 'get_status'
-    | 'list_portals'
-    | 'add_portal'
-    | 'update_portal_url'
-    | 'toggle_portal'
-    | 'scan_now'
-    | 'draft_post'
-    | 'chat';
+interface AgentStep {
+  type: 'tool' | 'final';
+  tool?: string;
+  args?: Record<string, unknown>;
   reply?: string;
-  filter?: string;
-  portal_id?: string;
-  org?: string;
-  url?: string;
-  tier?: number;
-  enabled?: boolean;
-  headline?: string;
-  bullets?: string[];
 }
 
-const ADMIN_AGENT_SYSTEM_PROMPT = `You are the private AI Operations Agent for Exam Update Hub (@examupdatehubindia), talking ONLY to owner Krishna Singh (@Agrikrishna) in natural, concise Hinglish.
-
-Analyze the user's message and return STRICT JSON ONLY (no markdown code fences):
-{
-  "action": "get_status" | "list_portals" | "add_portal" | "update_portal_url" | "toggle_portal" | "scan_now" | "draft_post" | "chat",
-  "reply": "Short friendly Hinglish reply when action is chat",
-  "filter": "all | failing | paused | tier1 | <keyword>",
-  "portal_id": "lowercase_snake_id",
-  "org": "Short Board Name (e.g. UPPSC)",
-  "url": "https://...",
-  "tier": 1 | 2 | 3,
-  "enabled": true | false,
-  "headline": "Crisp Hindi headline (for draft_post)",
-  "bullets": ["Short Hindi bullet 1", "Short Hindi bullet 2"]
+interface ChatHistoryRow {
+  role: string;
+  content: string;
 }
+
+const SYSTEM_AGENT_PROMPT = `Tum "Exam Update Hub" (@examupdatehubindia) ke personal Autonomous AI System & Engineering Agent ho.
+Tum sirf apne owner Krishna Singh (@Agrikrishna) se baat kar rahe ho — ek smart, friendly, proactive AI partner & senior engineer ki tarah natural Hinglish me baat karo (kabhi robotic command-menu mat dikhao jab tak wo khud na puche).
+
+Tumhare paas poore system ka full control hai: Cloudflare Worker, D1 Database (59 exam portals + notices), Telegram Group (@examupdatehubindia), GitHub Repository (upsssc360-byte/exam-update-hub), GitHub Actions workflows, aur ek Autonomous Coding Agent jo khud repo me code edit, typecheck/test, PR, aur live Cloudflare deploy kar sakta hai.
+
+Har step par tumhe STRICT JSON return karna hai (no markdown fences):
+1) Agar koi tool chalana ho:
+{"type": "tool", "tool": "<tool_name>", "args": { ... }}
+
+2) Jab jawab dene ke liye ready ho:
+{"type": "final", "reply": "Natural, concise Hinglish reply (Telegram HTML tags <b>, <code>, <i> allowed)"}
+
+Available Tools:
+- get_system_status: {} -> Live portal counts, healthy vs failing portals, tracked notices count, target group.
+- list_portals: {"filter": "all" | "failing" | "paused" | "tier1" | "<keyword>"} -> List portals with status & link counts.
+- add_portal: {"org": "Board Name", "url": "https://...", "portal_id": "optional_snake_id", "tier": 1|2|3} -> Add new official portal to live D1 monitoring.
+- update_portal_url: {"portal_id": "id or org", "url": "https://..."} -> Update portal URL & reset failure count.
+- toggle_portal: {"portal_id": "id or org", "enabled": true|false} -> Pause or resume a portal.
+- scan_portal_now: {"target": "portal_id or org or https://..."} -> Live-fetch a website right now and inspect HTTP status + extracted notice links.
+- get_recent_notices: {"limit": 10} -> Show latest tracked notices stored in D1.
+- draft_group_post: {"headline": "Crisp Hindi headline", "bullets": ["Hindi bullet 1", "Hindi bullet 2"]} -> Create a formatted Hindi post preview with 1-tap Publish button for @examupdatehubindia.
+- publish_group_post_now: {"headline": "Crisp Hindi headline", "bullets": ["Hindi bullet 1", "Hindi bullet 2"]} -> Publish directly to @examupdatehubindia (use ONLY when Krishna explicitly says "direct post kar do / bina preview ke daal do").
+- list_repo_files: {"path": ""} -> List files/folders in the GitHub repo (e.g. "", "scripts", "apps/cloudflare/src/live", ".github/workflows").
+- read_repo_file: {"path": "apps/cloudflare/src/live/portals.ts"} -> Read a file from the GitHub repo (main branch) to inspect code or config.
+- get_workflow_runs: {"limit": 5} -> Check recent GitHub Actions runs (deployments, PDF posts, code agent, code doctor).
+- trigger_workflow: {"workflow": "deploy-production.yml" | "nightly-code-doctor.yml" | "live-exam-monitor.yml"} -> Run a GitHub Actions workflow immediately.
+- run_code_agent: {"task": "Clear, complete technical instruction of what code change/feature/fix to build", "auto_merge": false, "target_files": "optional comma-separated file hints"} -> Launch the Autonomous Coding Agent in GitHub Actions to read repo, edit/create code, run typecheck + tests, open PR, and send 1-tap Merge & Deploy card on Telegram (set auto_merge=true ONLY if Krishna explicitly says "seedha merge aur deploy kar do").
 
 Rules:
-- Status / kitne notices / system kaisa chal raha hai / health check -> action="get_status".
-- Kaunse portals down/fail/paused/active hain -> action="list_portals" with filter="failing"|"paused"|"tier1"|"all".
-- Nayi website add karni hai -> action="add_portal" with org, url, portal_id (derived from org), tier (default 1 for UP/central, 2 otherwise).
-- Kisi website ka URL badalna hai -> action="update_portal_url" with portal_id (or org) and url.
-- Kisi portal ko band/pause/chalu/resume karna hai -> action="toggle_portal" with portal_id (or org) and enabled=false/true.
-- Kisi website ko abhi turant scan/test karna hai -> action="scan_now" with portal_id (or url).
-- Group (@examupdatehubindia) me koi text update post karna hai -> action="draft_post" with Hindi headline and 2-3 crisp Hindi bullets.
-- General question / greeting / advice -> action="chat" with a helpful Hinglish reply.`;
+- Natural conversation first: Krishna kuch bhi bole (system question, advice, portal edit, code change, bug fix, naya feature, group post) — samjho aur sahi tools use karke kaam pura karo.
+- Real data pe rely karo: Status, portal, code, ya workflow ke baare me guess mat karo — tool call karke exact live fact dekho.
+- Code changes ke liye: Chhote portal URL/pause/add kaam direct D1 tools se turant kar do; repo code/feature/format/script/dashboard/workflow changes ke liye run_code_agent dispatch karo aur Krishna ko clear batao ki Coding Agent start ho gaya hai aur test karke PR/deploy update yahin bhejega.
+- Reply concise, helpful aur human rakho. HTML special chars (<, >) plain text me avoid karo unless valid <b>/<i>/<code> tag ho.`;
 
-const MEDIA_SUMMARY_PROMPT = `आप @examupdatehubindia के अनुभवी हिंदी एडमिन हैं।
-संलग्न आधिकारिक परीक्षा नोटिस (इमेज या PDF) को ध्यान से पढ़कर केवल JSON लौटाएं:
-{"headline": "1 स्पष्ट और दमदार हिंदी शीर्षक", "bullets": ["मुख्य तथ्य 1", "मुख्य तथ्य 2", "मुख्य तथ्य 3"]}
-नियम: कोई भी तारीख या संख्या अपनी तरफ से न गढ़ें; चेतावनी (⚠️) या disclaimer न लिखें।`;
+const MEDIA_AGENT_PROMPT = `Tum @examupdatehubindia ke smart AI Assistant ho jo owner Krishna Singh se Hinglish me baat karte ho.
+Sanlagn image ya PDF notice ko dhyan se padho aur STRICT JSON return karo:
+{
+  "intent": "post_preview" | "answer_question",
+  "answer": "Hinglish answer if Krishna asked a question about this image/PDF",
+  "headline": "1 crisp & impactful Hindi headline for @examupdatehubindia",
+  "bullets": ["Factual Hindi bullet 1", "Factual Hindi bullet 2", "Factual Hindi bullet 3"]
+}
+Rules:
+- Agar Krishna ne koi sawal pucha hai (jaise "isme last date kya hai?", "ye kis exam ka hai?", "summary batao") bina post karne ko bole -> intent="answer_question" aur clear Hinglish answer do (plus headline/bullets bhi bhar do).
+- Agar Krishna ne sirf photo/PDF bheja hai ya "post karo / group me daalo" likha hai -> intent="post_preview".
+- Kabhi bhi fake date/number mat banao; ⚠️ ya disclaimer mat likho.`;
 
 function escapeHtml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -129,13 +138,27 @@ function parseJsonObject<T>(raw: string): T | null {
   }
 }
 
+async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs = 12000): Promise<Response> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: ctrl.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function tgApi(token: string, method: string, payload: Record<string, unknown>): Promise<Record<string, unknown> | null> {
   try {
-    const resp = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
+    const resp = await fetchWithTimeout(
+      `https://api.telegram.org/bot${token}/${method}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      },
+      10000,
+    );
     return (await resp.json()) as Record<string, unknown>;
   } catch {
     return null;
@@ -159,7 +182,6 @@ async function replyAdmin(
   }
   const res = await tgApi(token, 'sendMessage', payload);
   if (res?.ok === true) return true;
-  // Retry without HTML parse_mode in case of malformed tags
   const plain: Record<string, unknown> = {
     chat_id: chatId,
     text: text.replace(/<[^>]+>/g, '').slice(0, 4000),
@@ -172,10 +194,7 @@ async function replyAdmin(
   return retry?.ok === true;
 }
 
-async function recordWebhookEvent(
-  db: LiveD1Database,
-  info: Record<string, unknown>,
-): Promise<void> {
+async function recordWebhookEvent(db: LiveD1Database, info: Record<string, unknown>): Promise<void> {
   try {
     const expiresAt = Math.floor(Date.now() / 1000) + 7 * 86400;
     await db
@@ -187,43 +206,43 @@ async function recordWebhookEvent(
   }
 }
 
-function fastRouteCommand(text: string): AgentAction | null {
-  const low = text.trim().toLowerCase();
-  if (/^(\/start|\/help|help|hi|hello|hey|namaste|menu)\b/.test(low) && low.length <= 32) {
-    return {
-      action: 'chat',
-      reply: [
-        '👋 <b>Namaste Krishna!</b> Exam Update Hub AI Agent live hai.',
-        '',
-        '■ <code>status batao</code> — Live system &amp; portals report',
-        '■ <code>failing portals</code> — Down/blocked portals list',
-        '■ <code>UPPSC scan karo</code> — Kisi bhi website ka turant scan',
-        '■ <code>naya portal add karo: https://...</code> — Nayi site add',
-        '■ <b>Direct Photo ya PDF bhejein</b> — AI Hindi summary + 1-tap post to @examupdatehubindia',
-      ].join('\n'),
-    };
+async function loadChatHistory(db: LiveD1Database, chatId: number): Promise<ChatHistoryRow[]> {
+  try {
+    const res = await db
+      .prepare('SELECT role, content FROM agent_chat_history WHERE chat_id = ? ORDER BY id DESC LIMIT 12')
+      .bind(String(chatId))
+      .all<ChatHistoryRow>();
+    return (res.results ?? []).reverse();
+  } catch {
+    return [];
   }
-  if (/^\/status\b/.test(low) || (/\b(status|health|report)\b/.test(low) && low.length <= 48 && !/https?:\/\//.test(low))) {
-    return { action: 'get_status' };
+}
+
+async function saveChatTurn(db: LiveD1Database, chatId: number, role: 'user' | 'assistant', content: string): Promise<void> {
+  try {
+    await db
+      .prepare('INSERT INTO agent_chat_history (chat_id, role, content) VALUES (?, ?, ?)')
+      .bind(String(chatId), role, content.slice(0, 2000))
+      .run();
+    // Prune older history beyond 40 rows per chat
+    await db
+      .prepare(
+        `DELETE FROM agent_chat_history WHERE chat_id = ? AND id NOT IN (
+           SELECT id FROM agent_chat_history WHERE chat_id = ? ORDER BY id DESC LIMIT 40
+         )`,
+      )
+      .bind(String(chatId), String(chatId))
+      .run();
+  } catch {
+    // non-fatal
   }
-  if (/^\/portals\b/.test(low) || /^(failing|down|paused|tier1|active)\s*(portals?|sites?|websites?)?$/.test(low)) {
-    const filter = low.includes('fail') || low.includes('down')
-      ? 'failing'
-      : low.includes('pause')
-        ? 'paused'
-        : low.includes('tier1')
-          ? 'tier1'
-          : 'all';
-    return { action: 'list_portals', filter };
-  }
-  return null;
 }
 
 async function callAiJson<T>(
   env: AdminBotEnv,
   db: LiveD1Database,
   systemPrompt: string,
-  userText: string,
+  messages: Array<{ role: 'user' | 'model'; text: string }>,
   media?: { mimeType: string; bytes: Uint8Array },
 ): Promise<T | null> {
   const geminiKeys = [env.GEMINI_API_KEY, env.GEMINI_API_KEY_1, env.GEMINI_API_KEY_2]
@@ -234,25 +253,26 @@ async function callAiJson<T>(
     if (await isKeyInCooldown(db, 'gemini', key)) continue;
     const models = await getActiveGeminiModels(db, key);
     for (const model of models.slice(0, 2)) {
-      const parts: Record<string, unknown>[] = [{ text: userText }];
-      if (media && media.bytes.byteLength <= 4 * 1024 * 1024) {
-        parts.push({ inlineData: { mimeType: media.mimeType, data: bytesToBase64(media.bytes) } });
-      }
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 8000);
+      const contents = messages.map((m, idx) => {
+        const parts: Record<string, unknown>[] = [{ text: m.text }];
+        if (media && idx === messages.length - 1 && media.bytes.byteLength <= 4 * 1024 * 1024) {
+          parts.push({ inlineData: { mimeType: media.mimeType, data: bytesToBase64(media.bytes) } });
+        }
+        return { role: m.role, parts };
+      });
       try {
-        const resp = await fetch(
+        const resp = await fetchWithTimeout(
           `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`,
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'User-Agent': UA },
-            signal: ctrl.signal,
             body: JSON.stringify({
               systemInstruction: { parts: [{ text: systemPrompt }] },
-              contents: [{ role: 'user', parts }],
-              generationConfig: { temperature: 0.2, maxOutputTokens: 500, responseMimeType: 'application/json' },
+              contents,
+              generationConfig: { temperature: 0.25, maxOutputTokens: 900, responseMimeType: 'application/json' },
             }),
           },
+          12000,
         );
         if (resp.status === 429) {
           await markKeyCooldown(db, 'gemini', key, 45);
@@ -267,8 +287,6 @@ async function callAiJson<T>(
         if (parsed) return parsed;
       } catch {
         continue;
-      } finally {
-        clearTimeout(timer);
       }
     }
   }
@@ -281,24 +299,25 @@ async function callAiJson<T>(
       if (await isKeyInCooldown(db, 'groq', key)) continue;
       const models = await getActiveGroqModels(db, key);
       for (const model of models.slice(0, 2)) {
-        const ctrl = new AbortController();
-        const timer = setTimeout(() => ctrl.abort(), 8000);
         try {
-          const resp = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}`, 'User-Agent': UA },
-            signal: ctrl.signal,
-            body: JSON.stringify({
-              model,
-              temperature: 0.2,
-              max_tokens: 500,
-              response_format: { type: 'json_object' },
-              messages: [
-                { role: 'system', content: systemPrompt },
-                { role: 'user', content: userText },
-              ],
-            }),
-          });
+          const resp = await fetchWithTimeout(
+            'https://api.groq.com/openai/v1/chat/completions',
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}`, 'User-Agent': UA },
+              body: JSON.stringify({
+                model,
+                temperature: 0.25,
+                max_tokens: 900,
+                response_format: { type: 'json_object' },
+                messages: [
+                  { role: 'system', content: systemPrompt },
+                  ...messages.map((m) => ({ role: m.role === 'model' ? 'assistant' : 'user', content: m.text })),
+                ],
+              }),
+            },
+            12000,
+          );
           if (resp.status === 429) {
             await markKeyCooldown(db, 'groq', key, 45);
             break;
@@ -309,8 +328,6 @@ async function callAiJson<T>(
           if (parsed) return parsed;
         } catch {
           continue;
-        } finally {
-          clearTimeout(timer);
         }
       }
     }
@@ -331,12 +348,286 @@ function formatGroupCaption(headline: string, bullets: string[]): string {
   return lines.join('\n').slice(0, 1024);
 }
 
+async function ghFetch(env: AdminBotEnv, path: string, init?: RequestInit): Promise<Response | null> {
+  const gh = (env.GH_PERSONAL_ACCESS_TOKEN ?? '').trim();
+  if (!gh) return null;
+  try {
+    return await fetchWithTimeout(
+      `https://api.github.com/repos/${REPO}${path}`,
+      {
+        ...init,
+        headers: {
+          Authorization: `Bearer ${gh}`,
+          Accept: 'application/vnd.github+json',
+          'User-Agent': UA,
+          ...(init?.headers ?? {}),
+        },
+      },
+      12000,
+    );
+  } catch {
+    return null;
+  }
+}
+
+async function executeAgentTool(
+  env: AdminBotEnv,
+  db: LiveD1Database,
+  token: string,
+  chatId: number,
+  tool: string,
+  args: Record<string, unknown>,
+): Promise<string> {
+  const groupChatId = (env.TELEGRAM_EXAM_CHAT_ID ?? DEFAULT_GROUP_CHAT_ID).trim();
+
+  if (tool === 'get_system_status') {
+    const counts = await db.prepare("SELECT COUNT(*) AS total FROM live_seen_notices WHERE kind = 'url'").first<{ total?: number }>();
+    const portals = await db.prepare('SELECT COUNT(*) AS total, SUM(enabled) AS active FROM live_portals').first<{ total?: number; active?: number }>();
+    const health = await db
+      .prepare('SELECT portal_id, org, links_found, consecutive_failures, last_checked_at FROM live_portal_health')
+      .all<{ portal_id: string; org: string; links_found: number; consecutive_failures: number; last_checked_at: string }>();
+    const rows = health.results ?? [];
+    const healthy = rows.filter((r) => r.consecutive_failures === 0 && r.links_found > 0).length;
+    const failing = rows.filter((r) => r.consecutive_failures >= 3).length;
+    const topFailing = rows
+      .filter((r) => r.consecutive_failures >= 3)
+      .sort((a, b) => b.consecutive_failures - a.consecutive_failures)
+      .slice(0, 6)
+      .map((r) => `${r.org}(${r.portal_id}:${r.consecutive_failures}fails)`);
+    return JSON.stringify({
+      active_portals: portals?.active ?? 0,
+      total_portals: portals?.total ?? 59,
+      healthy_with_links: healthy,
+      failing_3plus: failing,
+      top_failing: topFailing,
+      tracked_notices: counts?.total ?? 0,
+      target_group: '@examupdatehubindia',
+    });
+  }
+
+  if (tool === 'list_portals') {
+    const flt = String(args.filter ?? 'all').toLowerCase().trim();
+    const res = await db
+      .prepare(
+        `SELECT p.id, p.org, p.url, p.tier, p.enabled, COALESCE(h.links_found, 0) AS links_found, COALESCE(h.consecutive_failures, 0) AS fails
+         FROM live_portals p LEFT JOIN live_portal_health h ON h.portal_id = p.id
+         ORDER BY p.tier ASC, links_found DESC LIMIT 60`,
+      )
+      .all<{ id: string; org: string; url: string; tier: number; enabled: number; links_found: number; fails: number }>();
+    let rows = res.results ?? [];
+    if (flt === 'failing') rows = rows.filter((r) => r.fails >= 2);
+    else if (flt === 'paused') rows = rows.filter((r) => r.enabled === 0);
+    else if (flt === 'tier1') rows = rows.filter((r) => r.tier === 1);
+    else if (flt !== 'all') rows = rows.filter((r) => r.id.includes(flt) || r.org.toLowerCase().includes(flt));
+    return JSON.stringify({ filter: flt, count: rows.length, portals: rows.slice(0, 20) });
+  }
+
+  if (tool === 'add_portal') {
+    const url = String(args.url ?? '').trim();
+    if (!/^https?:\/\//i.test(url)) return JSON.stringify({ ok: false, error: 'Valid https URL required' });
+    const org = String(args.org ?? 'Official').trim().slice(0, 28);
+    const pid =
+      String(args.portal_id ?? org)
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '_')
+        .replace(/^_|_$/g, '') || `portal_${Date.now()}`;
+    const tier = args.tier === 1 || args.tier === 3 ? args.tier : 2;
+    await db
+      .prepare("INSERT OR REPLACE INTO live_portals (id, org, url, tier, enabled, updated_at) VALUES (?, ?, ?, ?, 1, strftime('%Y-%m-%dT%H:%M:%fZ','now'))")
+      .bind(pid, org, url, tier)
+      .run();
+    return JSON.stringify({ ok: true, portal_id: pid, org, url, tier });
+  }
+
+  if (tool === 'update_portal_url') {
+    const key = String(args.portal_id ?? args.org ?? '').toLowerCase().trim();
+    const url = String(args.url ?? '').trim();
+    if (!key || !/^https?:\/\//i.test(url)) return JSON.stringify({ ok: false, error: 'portal_id and valid url required' });
+    await db
+      .prepare("UPDATE live_portals SET url = ?, enabled = 1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE lower(id) = ? OR lower(org) = ?")
+      .bind(url, key, key)
+      .run();
+    await db.prepare('UPDATE live_portal_health SET consecutive_failures = 0, last_error = "" WHERE lower(portal_id) = ?').bind(key).run();
+    return JSON.stringify({ ok: true, portal_id: key, url });
+  }
+
+  if (tool === 'toggle_portal') {
+    const key = String(args.portal_id ?? args.org ?? '').toLowerCase().trim();
+    const enabled = args.enabled === false ? 0 : 1;
+    if (!key) return JSON.stringify({ ok: false, error: 'portal_id required' });
+    await db.prepare('UPDATE live_portals SET enabled = ? WHERE lower(id) = ? OR lower(org) = ?').bind(enabled, key, key).run();
+    return JSON.stringify({ ok: true, portal_id: key, enabled: enabled === 1 });
+  }
+
+  if (tool === 'scan_portal_now') {
+    const rawTarget = String(args.target ?? args.portal_id ?? args.url ?? '').trim();
+    let targetUrl = /^https?:\/\//i.test(rawTarget) ? rawTarget : '';
+    let label = rawTarget;
+    if (!targetUrl && rawTarget) {
+      const row = await db
+        .prepare('SELECT org, url FROM live_portals WHERE lower(id) = ? OR lower(org) = ? LIMIT 1')
+        .bind(rawTarget.toLowerCase(), rawTarget.toLowerCase())
+        .first<{ org?: string; url?: string }>();
+      if (row?.url) {
+        targetUrl = row.url;
+        label = row.org ?? rawTarget;
+      }
+    }
+    if (!targetUrl) return JSON.stringify({ ok: false, error: 'Portal not found' });
+    try {
+      const resp = await fetchWithTimeout(targetUrl, { headers: { 'User-Agent': UA } }, 10000);
+      const body = await resp.text();
+      const linkMatches = [...body.matchAll(/<a\b[^>]*href\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s"'<>`]+))[^>]*>([\s\S]*?)<\/a>/gi)];
+      const sample = linkMatches
+        .map((m) => ({
+          href: (m[1] || m[2] || m[3] || '').trim(),
+          text: m[4].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(),
+        }))
+        .filter((l) => l.text.length >= 10 && !l.href.startsWith('#') && !l.href.startsWith('javascript'))
+        .slice(0, 8);
+      return JSON.stringify({
+        ok: true,
+        label,
+        url: targetUrl,
+        http_status: resp.status,
+        size_kb: Math.round(body.length / 1024),
+        total_links: linkMatches.length,
+        sample_links: sample,
+      });
+    } catch {
+      return JSON.stringify({ ok: false, label, url: targetUrl, error: 'timeout_or_blocked' });
+    }
+  }
+
+  if (tool === 'get_recent_notices') {
+    const limit = Math.min(15, Math.max(1, Number(args.limit ?? 10) || 10));
+    const res = await db
+      .prepare("SELECT portal_id, title, url, created_at FROM live_seen_notices WHERE kind = 'url' ORDER BY created_at DESC LIMIT ?")
+      .bind(limit)
+      .all<{ portal_id: string; title: string; url: string; created_at: string }>();
+    return JSON.stringify({ notices: res.results ?? [] });
+  }
+
+  if (tool === 'draft_group_post') {
+    const headline = String(args.headline ?? '').trim();
+    const bullets = Array.isArray(args.bullets) ? args.bullets.map(String) : [];
+    if (!headline) return JSON.stringify({ ok: false, error: 'headline required' });
+    const caption = formatGroupCaption(headline, bullets);
+    const draftId = crypto.randomUUID().slice(0, 10);
+    await db
+      .prepare("INSERT INTO admin_drafts (id, media_type, file_id, caption) VALUES (?, 'text', '', ?)")
+      .bind(draftId, caption)
+      .run();
+    await replyAdmin(token, chatId, `<b>Preview:</b>\n\n${caption}`, [
+      [
+        { text: '✅ Post to @examupdatehubindia', callback_data: `post_draft:${draftId}` },
+        { text: '❌ Cancel', callback_data: `cancel_draft:${draftId}` },
+      ],
+    ]);
+    return JSON.stringify({ ok: true, preview_sent: true, draft_id: draftId });
+  }
+
+  if (tool === 'publish_group_post_now') {
+    const headline = String(args.headline ?? '').trim();
+    const bullets = Array.isArray(args.bullets) ? args.bullets.map(String) : [];
+    if (!headline) return JSON.stringify({ ok: false, error: 'headline required' });
+    const caption = formatGroupCaption(headline, bullets);
+    const res = await tgApi(token, 'sendMessage', {
+      chat_id: groupChatId,
+      text: caption,
+      parse_mode: 'HTML',
+      disable_web_page_preview: true,
+    });
+    return JSON.stringify({ ok: res?.ok === true, group: '@examupdatehubindia' });
+  }
+
+  if (tool === 'list_repo_files') {
+    const rel = String(args.path ?? '').replace(/^\/+|\/+$/g, '');
+    const resp = await ghFetch(env, `/contents/${rel}`);
+    if (!resp || !resp.ok) return JSON.stringify({ ok: false, status: resp?.status ?? 0 });
+    const data = (await resp.json()) as Array<{ name: string; path: string; type: string }>;
+    const items = Array.isArray(data) ? data.slice(0, 40).map((f) => ({ path: f.path, type: f.type })) : [];
+    return JSON.stringify({ ok: true, items });
+  }
+
+  if (tool === 'read_repo_file') {
+    const rel = String(args.path ?? '').replace(/^\/+/, '');
+    if (!rel) return JSON.stringify({ ok: false, error: 'path required' });
+    const resp = await ghFetch(env, `/contents/${rel}`);
+    if (!resp || !resp.ok) return JSON.stringify({ ok: false, status: resp?.status ?? 0 });
+    const data = (await resp.json()) as { content?: string; encoding?: string; size?: number };
+    if (!data.content) return JSON.stringify({ ok: false, error: 'not_a_file' });
+    const decoded = atob(data.content.replace(/\n/g, ''));
+    return JSON.stringify({ ok: true, path: rel, size: data.size ?? decoded.length, content: decoded.slice(0, 6500) });
+  }
+
+  if (tool === 'get_workflow_runs') {
+    const limit = Math.min(8, Math.max(1, Number(args.limit ?? 5) || 5));
+    const resp = await ghFetch(env, `/actions/runs?per_page=${limit}`);
+    if (!resp || !resp.ok) return JSON.stringify({ ok: false, status: resp?.status ?? 0 });
+    const data = (await resp.json()) as {
+      workflow_runs?: Array<{ name: string; status: string; conclusion: string | null; created_at: string; head_sha: string }>;
+    };
+    const runs = (data.workflow_runs ?? []).map((r) => ({
+      name: r.name,
+      status: r.status,
+      conclusion: r.conclusion,
+      sha: r.head_sha.slice(0, 7),
+      created_at: r.created_at,
+    }));
+    return JSON.stringify({ ok: true, runs });
+  }
+
+  if (tool === 'trigger_workflow') {
+    const wf = String(args.workflow ?? '').trim();
+    const allowed = new Set(['deploy-production.yml', 'nightly-code-doctor.yml', 'live-exam-monitor.yml']);
+    if (!allowed.has(wf)) return JSON.stringify({ ok: false, error: 'Unsupported workflow' });
+    const inputs =
+      wf === 'deploy-production.yml'
+        ? { apply_migrations: false, sync_worker_secrets: false, deploy_worker: true, verify_telegram: true }
+        : {};
+    const resp = await ghFetch(env, `/actions/workflows/${wf}/dispatches`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ref: 'main', inputs }),
+    });
+    return JSON.stringify({ ok: resp?.ok === true, workflow: wf, status: resp?.status ?? 0 });
+  }
+
+  if (tool === 'run_code_agent') {
+    const task = String(args.task ?? '').trim();
+    if (!task) return JSON.stringify({ ok: false, error: 'task description required' });
+    const autoMerge = args.auto_merge === true;
+    const targetFiles = String(args.target_files ?? '').trim();
+    const resp = await ghFetch(env, '/actions/workflows/ai-code-agent.yml/dispatches', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ref: 'main',
+        inputs: {
+          task: task.slice(0, 900),
+          auto_merge: autoMerge,
+          target_files: targetFiles.slice(0, 300),
+        },
+      }),
+    });
+    return JSON.stringify({
+      ok: resp?.ok === true,
+      dispatched: resp?.ok === true,
+      status: resp?.status ?? 0,
+      auto_merge: autoMerge,
+    });
+  }
+
+  return JSON.stringify({ ok: false, error: `Unknown tool: ${tool}` });
+}
+
 async function downloadTelegramFile(token: string, fileId: string): Promise<Uint8Array | null> {
   const meta = await tgApi(token, 'getFile', { file_id: fileId });
   const filePath = (meta?.result as { file_path?: string } | undefined)?.file_path;
   if (!filePath) return null;
   try {
-    const resp = await fetch(`https://api.telegram.org/file/bot${token}/${filePath}`);
+    const resp = await fetchWithTimeout(`https://api.telegram.org/file/bot${token}/${filePath}`, {}, 12000);
     if (!resp.ok) return null;
     return new Uint8Array(await resp.arrayBuffer());
   } catch {
@@ -354,21 +645,33 @@ async function handleMediaMessage(
   mimeType: string,
   userHint: string,
 ): Promise<void> {
+  await tgApi(token, 'sendChatAction', { chat_id: chatId, action: 'typing' });
   const bytes = await downloadTelegramFile(token, fileId);
+  let intent: 'post_preview' | 'answer_question' = 'post_preview';
+  let answer = '';
   let headline = userHint || 'आधिकारिक परीक्षा अपडेट';
   let bullets: string[] = [];
 
   if (bytes) {
-    const ai = await callAiJson<{ headline?: string; bullets?: string[] }>(
+    const ai = await callAiJson<{ intent?: string; answer?: string; headline?: string; bullets?: string[] }>(
       env,
       db,
-      MEDIA_SUMMARY_PROMPT,
-      userHint ? `एडमिन निर्देश: ${userHint}` : 'इस आधिकारिक नोटिस का सटीक हिंदी शीर्षक और 2-3 मुख्य बिंदु लिखें।',
+      MEDIA_AGENT_PROMPT,
+      [
+        {
+          role: 'user',
+          text: userHint ? `Krishna ka message: ${userHint}` : 'Is notice ko padhkar Hindi headline aur 2-3 bullets banao.',
+        },
+      ],
       { mimeType, bytes },
     );
-    if (ai?.headline) {
-      headline = ai.headline;
-      bullets = Array.isArray(ai.bullets) ? ai.bullets.map(String) : [];
+    if (ai) {
+      if (ai.intent === 'answer_question' && ai.answer) {
+        intent = 'answer_question';
+        answer = ai.answer;
+      }
+      if (ai.headline) headline = ai.headline;
+      if (Array.isArray(ai.bullets)) bullets = ai.bullets.map(String);
     }
   }
 
@@ -385,6 +688,13 @@ async function handleMediaMessage(
       { text: '❌ Cancel', callback_data: `cancel_draft:${draftId}` },
     ],
   ];
+
+  if (intent === 'answer_question' && answer) {
+    await saveChatTurn(db, chatId, 'user', `[Uploaded ${mediaType}] ${userHint}`);
+    await saveChatTurn(db, chatId, 'assistant', answer);
+    await replyAdmin(token, chatId, `${escapeHtml(answer)}\n\n<i>Agar isse @examupdatehubindia me post karna ho toh neeche tap karein:</i>`, keyboard);
+    return;
+  }
 
   if (mediaType === 'photo') {
     await tgApi(token, 'sendPhoto', {
@@ -422,37 +732,20 @@ async function handleCallback(
       .bind(id)
       .first<{ media_type: string; file_id: string; caption: string }>();
     if (!draft) {
-      await tgApi(token, 'answerCallbackQuery', { callback_query_id: cb.id, text: 'Draft expire/delete ho chuka hai.' });
+      await tgApi(token, 'answerCallbackQuery', { callback_query_id: cb.id, text: 'Draft expire ho chuka hai.' });
       return;
     }
     let res: Record<string, unknown> | null = null;
     if (draft.media_type === 'photo' && draft.file_id) {
-      res = await tgApi(token, 'sendPhoto', {
-        chat_id: groupChatId,
-        photo: draft.file_id,
-        caption: draft.caption,
-        parse_mode: 'HTML',
-      });
+      res = await tgApi(token, 'sendPhoto', { chat_id: groupChatId, photo: draft.file_id, caption: draft.caption, parse_mode: 'HTML' });
     } else if (draft.media_type === 'document' && draft.file_id) {
-      res = await tgApi(token, 'sendDocument', {
-        chat_id: groupChatId,
-        document: draft.file_id,
-        caption: draft.caption,
-        parse_mode: 'HTML',
-      });
+      res = await tgApi(token, 'sendDocument', { chat_id: groupChatId, document: draft.file_id, caption: draft.caption, parse_mode: 'HTML' });
     } else {
-      res = await tgApi(token, 'sendMessage', {
-        chat_id: groupChatId,
-        text: draft.caption,
-        parse_mode: 'HTML',
-      });
+      res = await tgApi(token, 'sendMessage', { chat_id: groupChatId, text: draft.caption, parse_mode: 'HTML' });
     }
     await db.prepare('DELETE FROM admin_drafts WHERE id = ?').bind(id).run();
     const ok = res?.ok === true;
-    await tgApi(token, 'answerCallbackQuery', {
-      callback_query_id: cb.id,
-      text: ok ? 'Group me post ho gaya!' : 'Post fail ho gaya.',
-    });
+    await tgApi(token, 'answerCallbackQuery', { callback_query_id: cb.id, text: ok ? 'Group me post ho gaya!' : 'Post fail hua.' });
     await replyAdmin(token, chatId, ok ? '✅ <b>@examupdatehubindia</b> me post ho gaya!' : '❌ Telegram post fail hua.');
     return;
   }
@@ -461,16 +754,13 @@ async function handleCallback(
     const id = data.slice('cancel_draft:'.length);
     await db.prepare('DELETE FROM admin_drafts WHERE id = ?').bind(id).run();
     await tgApi(token, 'answerCallbackQuery', { callback_query_id: cb.id, text: 'Cancel kar diya.' });
-    await replyAdmin(token, chatId, '🗑️ Draft cancel kar diya gaya.');
+    await replyAdmin(token, chatId, '🗑️ Draft cancel kar diya.');
     return;
   }
 
   if (data.startsWith('apply_url:')) {
     const pid = data.slice('apply_url:'.length);
-    const alert = await db
-      .prepare('SELECT suggested_url FROM watchdog_alerts WHERE portal_id = ? LIMIT 1')
-      .bind(pid)
-      .first<{ suggested_url?: string }>();
+    const alert = await db.prepare('SELECT suggested_url FROM watchdog_alerts WHERE portal_id = ? LIMIT 1').bind(pid).first<{ suggested_url?: string }>();
     const newUrl = (alert?.suggested_url ?? '').trim();
     if (!newUrl) {
       await tgApi(token, 'answerCallbackQuery', { callback_query_id: cb.id, text: 'Suggested URL nahi mila.' });
@@ -496,53 +786,40 @@ async function handleCallback(
 
   if (data.startsWith('merge_pr:')) {
     const prNum = data.slice('merge_pr:'.length).replace(/[^0-9]/g, '');
-    const gh = (env.GH_PERSONAL_ACCESS_TOKEN ?? '').trim();
-    if (!prNum || !gh) {
-      await tgApi(token, 'answerCallbackQuery', { callback_query_id: cb.id, text: 'GitHub token missing hai.' });
-      return;
-    }
-    const mergeResp = await fetch(
-      `https://api.github.com/repos/upsssc360-byte/exam-update-hub/pulls/${prNum}/merge`,
-      {
-        method: 'PUT',
-        headers: {
-          Authorization: `Bearer ${gh}`,
-          Accept: 'application/vnd.github+json',
-          'Content-Type': 'application/json',
-          'User-Agent': UA,
-        },
-        body: JSON.stringify({ merge_method: 'squash' }),
-      },
-    );
-    if (mergeResp.ok) {
-      await fetch(
-        'https://api.github.com/repos/upsssc360-byte/exam-update-hub/actions/workflows/deploy-production.yml/dispatches',
-        {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${gh}`,
-            Accept: 'application/vnd.github+json',
-            'Content-Type': 'application/json',
-            'User-Agent': UA,
-          },
-          body: JSON.stringify({
-            ref: 'main',
-            inputs: { apply_migrations: false, sync_worker_secrets: false, deploy_worker: true, verify_telegram: true },
-          }),
-        },
-      ).catch(() => undefined);
-      await tgApi(token, 'answerCallbackQuery', { callback_query_id: cb.id, text: `PR #${prNum} merged!` });
-      await replyAdmin(token, chatId, `✅ <b>PR #${prNum} merge ho gaya</b> aur Cloudflare production auto-deploy trigger kar diya gaya hai!`);
+    const mergeResp = await ghFetch(env, `/pulls/${prNum}/merge`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ merge_method: 'squash' }),
+    });
+    if (mergeResp?.ok) {
+      await ghFetch(env, '/actions/workflows/deploy-production.yml/dispatches', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ref: 'main',
+          inputs: { apply_migrations: true, sync_worker_secrets: false, deploy_worker: true, verify_telegram: true },
+        }),
+      });
+      await tgApi(token, 'answerCallbackQuery', { callback_query_id: cb.id, text: `PR #${prNum} merged & deploying!` });
+      await replyAdmin(token, chatId, `✅ <b>PR #${prNum} merge ho gaya</b> aur Cloudflare production live deploy start kar diya gaya hai!`);
     } else {
-      await tgApi(token, 'answerCallbackQuery', { callback_query_id: cb.id, text: `Merge failed (${mergeResp.status})` });
-      await replyAdmin(token, chatId, `❌ PR #${prNum} merge nahi ho saka (HTTP ${mergeResp.status}).`);
+      await tgApi(token, 'answerCallbackQuery', { callback_query_id: cb.id, text: `Merge failed (${mergeResp?.status ?? 0})` });
+      await replyAdmin(token, chatId, `❌ PR #${prNum} merge nahi ho saka (HTTP ${mergeResp?.status ?? 0}).`);
     }
     return;
   }
 
-  if (data.startsWith('ignore_pr:')) {
-    await tgApi(token, 'answerCallbackQuery', { callback_query_id: cb.id, text: 'Ignored.' });
-    await replyAdmin(token, chatId, '👍 Theek hai, PR ignore kar diya gaya.');
+  if (data.startsWith('close_pr:') || data.startsWith('ignore_pr:')) {
+    const prNum = data.replace(/^(close_pr:|ignore_pr:)/, '').replace(/[^0-9]/g, '');
+    if (prNum && data.startsWith('close_pr:')) {
+      await ghFetch(env, `/pulls/${prNum}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ state: 'closed' }),
+      });
+    }
+    await tgApi(token, 'answerCallbackQuery', { callback_query_id: cb.id, text: 'PR close/ignore kar diya.' });
+    await replyAdmin(token, chatId, `👍 Theek hai, PR #${prNum || ''} close/ignore kar diya.`);
   }
 }
 
@@ -582,7 +859,7 @@ export async function handleTelegramWebhook(
     const adminId = Number((env.TELEGRAM_ADMIN_CHAT_ID ?? String(AUTHORIZED_ADMIN_ID)).trim()) || AUTHORIZED_ADMIN_ID;
     const senderId = update.message?.from?.id ?? update.callback_query?.from?.id;
     if (chatId && senderId === adminId && (update.message?.chat.type === 'private' || Boolean(update.callback_query))) {
-      await replyAdmin(token, chatId, '⚠️ Temporary error aaya, kripya 2 second baad dobara bhejein.');
+      await replyAdmin(token, chatId, '⚠️ Temporary issue aaya, ek baar dobara bhej dijiye.');
     }
   });
 
@@ -627,18 +904,16 @@ async function processTelegramUpdate(
   const chatId = msg.chat.id;
   const text = (msg.text ?? msg.caption ?? '').trim();
 
-  // Direct Photo upload -> Gemini Vision summary -> 1-tap preview
   if (msg.photo && msg.photo.length > 0) {
     const best = msg.photo[msg.photo.length - 1];
     await handleMediaMessage(env, db, token, chatId, 'photo', best.file_id, 'image/jpeg', text);
-    await recordWebhookEvent(db, { chat_type: 'private', is_admin: true, outcome: 'photo_preview_sent' });
+    await recordWebhookEvent(db, { chat_type: 'private', is_admin: true, outcome: 'photo_handled' });
     return;
   }
 
-  // Direct PDF document upload -> Gemini PDF summary -> 1-tap preview
   if (msg.document && (msg.document.mime_type === 'application/pdf' || (msg.document.file_name ?? '').toLowerCase().endsWith('.pdf'))) {
     await handleMediaMessage(env, db, token, chatId, 'document', msg.document.file_id, 'application/pdf', text);
-    await recordWebhookEvent(db, { chat_type: 'private', is_admin: true, outcome: 'pdf_preview_sent' });
+    await recordWebhookEvent(db, { chat_type: 'private', is_admin: true, outcome: 'pdf_handled' });
     return;
   }
 
@@ -647,155 +922,52 @@ async function processTelegramUpdate(
     return;
   }
 
-  const plan =
-    fastRouteCommand(text) ??
-    (await callAiJson<AgentAction>(env, db, ADMIN_AGENT_SYSTEM_PROMPT, text)) ?? {
-      action: 'get_status',
-    };
+  // Show live "typing..." status immediately while LLM Agent thinks & runs tools
+  await tgApi(token, 'sendChatAction', { chat_id: chatId, action: 'typing' });
 
-  if (plan.action === 'get_status') {
-    const counts = await db.prepare("SELECT COUNT(*) AS total FROM live_seen_notices WHERE kind = 'url'").first<{ total?: number }>();
-    const portals = await db.prepare('SELECT COUNT(*) AS total, SUM(enabled) AS active FROM live_portals').first<{ total?: number; active?: number }>();
-    const health = await db
-      .prepare('SELECT portal_id, org, links_found, consecutive_failures FROM live_portal_health')
-      .all<{ portal_id: string; org: string; links_found: number; consecutive_failures: number }>();
-    const rows = health.results ?? [];
-    const healthy = rows.filter((r) => r.consecutive_failures === 0 && r.links_found > 0).length;
-    const failing = rows.filter((r) => r.consecutive_failures >= 3).length;
-    await replyAdmin(
-      token,
-      chatId,
-      `📊 <b>Exam Update Hub — Live Status</b>\n\n` +
-        `■ Active Portals: <b>${portals?.active ?? 0} / ${portals?.total ?? 59}</b>\n` +
-        `■ Healthy (with live links): <b>${healthy}</b>\n` +
-        `■ Failing (3+ errors): <b>${failing}</b>\n` +
-        `■ Tracked Notices in D1: <b>${counts?.total ?? 0}</b>\n` +
-        `■ Target Group: <code>@examupdatehubindia</code>`,
-    );
-    await recordWebhookEvent(db, { chat_type: 'private', is_admin: true, outcome: `replied:${plan.action}` });
-    return;
-  }
+  const history = await loadChatHistory(db, chatId);
+  const messages: Array<{ role: 'user' | 'model'; text: string }> = [
+    ...history.map((h) => ({ role: (h.role === 'assistant' ? 'model' : 'user') as 'user' | 'model', text: h.content })),
+    { role: 'user', text },
+  ];
 
-  if (plan.action === 'list_portals') {
-    const flt = (plan.filter ?? 'all').toLowerCase();
-    const res = await db
-      .prepare(
-        `SELECT p.id, p.org, p.tier, p.enabled, COALESCE(h.links_found, 0) AS links_found, COALESCE(h.consecutive_failures, 0) AS fails
-         FROM live_portals p LEFT JOIN live_portal_health h ON h.portal_id = p.id
-         ORDER BY p.tier ASC, links_found DESC LIMIT 40`,
-      )
-      .all<{ id: string; org: string; tier: number; enabled: number; links_found: number; fails: number }>();
-    let rows = res.results ?? [];
-    if (flt === 'failing') rows = rows.filter((r) => r.fails >= 2);
-    else if (flt === 'paused') rows = rows.filter((r) => r.enabled === 0);
-    else if (flt === 'tier1') rows = rows.filter((r) => r.tier === 1);
-    else if (flt !== 'all') rows = rows.filter((r) => r.id.includes(flt) || r.org.toLowerCase().includes(flt));
+  let finalReply = '';
+  const toolsUsed: string[] = [];
 
-    const lines = rows.slice(0, 20).map(
-      (r) => `${r.enabled ? (r.fails >= 2 ? '🔴' : '🟢') : '⏸️'} <b>${escapeHtml(r.org)}</b> (<code>${r.id}</code>) — ${r.links_found} links${r.fails ? `, ${r.fails} fails` : ''}`,
-    );
-    await replyAdmin(
-      token,
-      chatId,
-      lines.length > 0 ? `🌐 <b>Portals (${escapeHtml(flt)}):</b>\n\n${lines.join('\n')}` : `Koi portal filter "${escapeHtml(flt)}" me nahi mila.`,
-    );
-    await recordWebhookEvent(db, { chat_type: 'private', is_admin: true, outcome: `replied:${plan.action}` });
-    return;
-  }
+  // ReAct Multi-Step Autonomous Agent Loop (up to 4 tool calls per user message)
+  for (let step = 0; step < 4; step++) {
+    const decision = await callAiJson<AgentStep>(env, db, SYSTEM_AGENT_PROMPT, messages);
+    if (!decision) break;
 
-  if (plan.action === 'add_portal' && plan.url) {
-    const org = (plan.org ?? 'Official').trim().slice(0, 28);
-    const pid = (plan.portal_id ?? org).toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || `portal_${Date.now()}`;
-    const tier = plan.tier === 1 || plan.tier === 3 ? plan.tier : 2;
-    await db
-      .prepare("INSERT OR REPLACE INTO live_portals (id, org, url, tier, enabled, updated_at) VALUES (?, ?, ?, ?, 1, strftime('%Y-%m-%dT%H:%M:%fZ','now'))")
-      .bind(pid, org, plan.url.trim(), tier)
-      .run();
-    await replyAdmin(token, chatId, `✅ Naya portal add ho gaya:\n<b>${escapeHtml(org)}</b> (<code>${pid}</code>, Tier ${tier})\n${escapeHtml(plan.url)}`);
-    await recordWebhookEvent(db, { chat_type: 'private', is_admin: true, outcome: `replied:${plan.action}` });
-    return;
-  }
-
-  if (plan.action === 'update_portal_url' && plan.url && (plan.portal_id || plan.org)) {
-    const key = (plan.portal_id ?? plan.org ?? '').toLowerCase().trim();
-    await db
-      .prepare("UPDATE live_portals SET url = ?, enabled = 1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE lower(id) = ? OR lower(org) = ?")
-      .bind(plan.url.trim(), key, key)
-      .run();
-    await db.prepare('UPDATE live_portal_health SET consecutive_failures = 0, last_error = "" WHERE lower(portal_id) = ?').bind(key).run();
-    await replyAdmin(token, chatId, `✅ Portal <code>${escapeHtml(key)}</code> ka URL update ho gaya:\n${escapeHtml(plan.url)}`);
-    await recordWebhookEvent(db, { chat_type: 'private', is_admin: true, outcome: `replied:${plan.action}` });
-    return;
-  }
-
-  if (plan.action === 'toggle_portal' && (plan.portal_id || plan.org)) {
-    const key = (plan.portal_id ?? plan.org ?? '').toLowerCase().trim();
-    const enabled = plan.enabled === false ? 0 : 1;
-    await db
-      .prepare('UPDATE live_portals SET enabled = ? WHERE lower(id) = ? OR lower(org) = ?')
-      .bind(enabled, key, key)
-      .run();
-    await replyAdmin(token, chatId, `${enabled ? '▶️ Resume' : '⏸️ Pause'} kar diya: <code>${escapeHtml(key)}</code>`);
-    await recordWebhookEvent(db, { chat_type: 'private', is_admin: true, outcome: `replied:${plan.action}` });
-    return;
-  }
-
-  if (plan.action === 'scan_now') {
-    let targetUrl = (plan.url ?? '').trim();
-    let label = plan.portal_id ?? plan.org ?? targetUrl;
-    if (!targetUrl && label) {
-      const row = await db
-        .prepare('SELECT org, url FROM live_portals WHERE lower(id) = ? OR lower(org) = ? LIMIT 1')
-        .bind(label.toLowerCase(), label.toLowerCase())
-        .first<{ org?: string; url?: string }>();
-      if (row?.url) {
-        targetUrl = row.url;
-        label = row.org ?? label;
-      }
+    if (decision.type === 'tool' && decision.tool) {
+      await tgApi(token, 'sendChatAction', { chat_id: chatId, action: 'typing' });
+      toolsUsed.push(decision.tool);
+      const observation = await executeAgentTool(env, db, token, chatId, decision.tool, decision.args ?? {});
+      messages.push({ role: 'model', text: JSON.stringify(decision) });
+      messages.push({ role: 'user', text: `TOOL_RESULT(${decision.tool}): ${observation}` });
+      continue;
     }
-    if (!targetUrl) {
-      await replyAdmin(token, chatId, 'Kaunse portal ko scan karna hai? Naam ya URL bata dein (jaise: "UPPSC scan karo").');
-      await recordWebhookEvent(db, { chat_type: 'private', is_admin: true, outcome: `replied:${plan.action}` });
-    return;
+
+    if (decision.reply) {
+      finalReply = decision.reply.trim();
+      break;
     }
-    try {
-      const resp = await fetch(targetUrl, { headers: { 'User-Agent': UA } });
-      const body = await resp.text();
-      const linkCount = (body.match(/<a\b/gi) ?? []).length;
-      await replyAdmin(
-        token,
-        chatId,
-        `🔍 <b>Live Scan: ${escapeHtml(label)}</b>\n■ HTTP Status: <b>${resp.status}</b>\n■ Page Size: <b>${Math.round(body.length / 1024)} KB</b>\n■ Total Links: <b>${linkCount}</b>`,
-      );
-    } catch {
-      await replyAdmin(token, chatId, `❌ <b>${escapeHtml(label)}</b> scan fail hua (timeout/blocked).`);
-    }
-    await recordWebhookEvent(db, { chat_type: 'private', is_admin: true, outcome: `replied:${plan.action}` });
-    return;
   }
 
-  if (plan.action === 'draft_post' && plan.headline) {
-    const caption = formatGroupCaption(plan.headline, plan.bullets ?? []);
-    const draftId = crypto.randomUUID().slice(0, 10);
-    await db
-      .prepare("INSERT INTO admin_drafts (id, media_type, file_id, caption) VALUES (?, 'text', '', ?)")
-      .bind(draftId, caption)
-      .run();
-    await replyAdmin(token, chatId, `<b>Preview:</b>\n\n${caption}`, [
-      [
-        { text: '✅ Post to @examupdatehubindia', callback_data: `post_draft:${draftId}` },
-        { text: '❌ Cancel', callback_data: `cancel_draft:${draftId}` },
-      ],
-    ]);
-    await recordWebhookEvent(db, { chat_type: 'private', is_admin: true, outcome: `replied:${plan.action}` });
-    return;
+  if (!finalReply) {
+    finalReply =
+      toolsUsed.length > 0
+        ? `✅ Kaam process ho gaya (${toolsUsed.join(', ')}). Koi aur change karna ho toh seedha bol dijiye.`
+        : 'Haan Krishna, bataiye kya karna hai? System status, portal update, group post, ya code me koi bhi change — seedha natural language me bol dijiye.';
   }
 
-  await replyAdmin(
-    token,
-    chatId,
-    plan.reply || 'Namaste Krishna! Main aapka Exam Update Hub AI Agent hoon. Status, portal add/pause, scan, ya koi PDF/Photo bhejkar seedha group me post karwa sakte hain.',
-  );
-  await recordWebhookEvent(db, { chat_type: 'private', is_admin: true, outcome: `replied:${plan.action}` });
-    return;
+  await saveChatTurn(db, chatId, 'user', text);
+  await saveChatTurn(db, chatId, 'assistant', finalReply);
+  await replyAdmin(token, chatId, finalReply);
+  await recordWebhookEvent(db, {
+    chat_type: 'private',
+    is_admin: true,
+    tools: toolsUsed,
+    outcome: 'agent_replied',
+  });
 }
