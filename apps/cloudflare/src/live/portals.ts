@@ -195,6 +195,12 @@ export const ALL_EXAM_PORTALS: readonly ExamPortal[] = [
     ]
   },
   {
+    "id": "up_essc",
+    "org": "UPESSC",
+    "url": "https://upessc.up.gov.in/",
+    "tier": 1
+  },
+  {
     "id": "uk_psc",
     "org": "UKPSC",
     "url": "https://psc.uk.gov.in/",

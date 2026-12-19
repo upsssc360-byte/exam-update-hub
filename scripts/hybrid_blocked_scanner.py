@@ -126,6 +126,7 @@ HYBRID_PORTALS: list[dict] = [
         'extra_urls': ['https://upsssc.gov.in/'],
         'js': False,
     },
+    {'id': 'up_essc', 'org': 'UPESSC', 'url': 'https://upessc.up.gov.in/', 'js': False},
     {'id': 'rj_psc', 'org': 'RPSC', 'url': 'https://rpsc.rajasthan.gov.in/', 'js': False},
     {'id': 'mp_psc', 'org': 'MPPSC', 'url': 'https://mppsc.mp.gov.in/', 'js': False},
     {'id': 'uk_psc', 'org': 'UKPSC', 'url': 'https://psc.uk.gov.in/', 'js': False},

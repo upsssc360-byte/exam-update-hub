@@ -85,7 +85,8 @@ Available Tools:
 - scan_portal_now: {"target": "portal_id or org or https://..."} -> Live-fetch a website right now and inspect HTTP status + extracted notice links.
 - get_recent_notices: {"limit": 10} -> Show latest tracked notices stored in D1.
 - draft_group_post: {"headline": "Crisp Hindi headline", "bullets": ["Hindi bullet 1", "Hindi bullet 2"]} -> Create a formatted Hindi post preview with 1-tap Publish button for @examhubindia1.
-- publish_group_post_now: {"headline": "Crisp Hindi headline", "bullets": ["Hindi bullet 1", "Hindi bullet 2"]} -> Publish directly to @examhubindia1 (use ONLY when Krishna explicitly says "direct post kar do / bina preview ke daal do").
+- publish_group_post_now: {"headline": "Crisp Hindi headline", "bullets": ["Hindi bullet 1", "Hindi bullet 2"], "url": "optional official URL"} -> Publish 1 post directly to @examhubindia1 (use ONLY when Krishna explicitly says "direct post kar do / bina preview ke daal do").
+- publish_group_posts_batch: {"posts": [{"headline": "Hindi headline", "bullets": ["Bullet 1", "Bullet 2"], "url": "official URL"}]} -> Publish 2 to 5 posts in ONE fast call to @examhubindia1 (always prefer this when Krishna asks for multiple posts so it finishes fast without timeout).
 - list_repo_files: {"path": ""} -> List files/folders in the GitHub repo (e.g. "", "scripts", "apps/cloudflare/src/live", ".github/workflows").
 - read_repo_file: {"path": "apps/cloudflare/src/live/portals.ts"} -> Read a file from the GitHub repo (main branch) to inspect code or config.
 - get_workflow_runs: {"limit": 5} -> Check recent GitHub Actions runs (deployments, PDF posts, code agent, code doctor).
@@ -556,6 +557,37 @@ async function executeAgentTool(
     return JSON.stringify({ ok: res?.ok === true, group: '@examhubindia1' });
   }
 
+  if (tool === 'publish_group_posts_batch') {
+    const rawPosts = Array.isArray(args.posts) ? (args.posts as Array<Record<string, unknown>>) : [];
+    let sentCount = 0;
+    const errors: string[] = [];
+    for (const item of rawPosts.slice(0, 5)) {
+      const headline = String(item.headline ?? '').trim();
+      const bullets = Array.isArray(item.bullets) ? item.bullets.map(String) : [];
+      const linkUrl = String(item.url ?? '').trim();
+      if (!headline) continue;
+      let caption = formatGroupCaption(headline, bullets);
+      if (linkUrl.startsWith('http://') || linkUrl.startsWith('https://')) {
+        caption = caption.replace(
+          '<blockquote>https://t.me/examhubindia1</blockquote>',
+          `🔗 <a href="${escapeHtml(linkUrl)}">आधिकारिक लिंक देखें</a>\n<blockquote>https://t.me/examhubindia1</blockquote>`,
+        );
+      }
+      const res = await tgApi(token, 'sendMessage', {
+        chat_id: groupChatId,
+        text: caption,
+        parse_mode: 'HTML',
+        disable_web_page_preview: true,
+      });
+      if (res?.ok === true) {
+        sentCount += 1;
+      } else {
+        errors.push(String(res?.description ?? 'send_failed').slice(0, 80));
+      }
+    }
+    return JSON.stringify({ ok: sentCount > 0, sent: sentCount, group: '@examhubindia1', errors });
+  }
+
   if (tool === 'list_repo_files') {
     const rel = String(args.path ?? '').replace(/^\/+|\/+$/g, '');
     const resp = await ghFetch(env, `/contents/${rel}`);
@@ -977,8 +1009,10 @@ async function processTelegramUpdate(
   let finalReply = '';
   const toolsUsed: string[] = [];
 
-  // ReAct Multi-Step Autonomous Agent Loop (up to 4 tool calls per user message)
+  // ReAct Multi-Step Autonomous Agent Loop (up to 4 tool calls, 18s wall-clock guard before CF 30s timeout)
+  const loopStartedAt = Date.now();
   for (let step = 0; step < 4; step++) {
+    if (step > 0 && Date.now() - loopStartedAt > 18_000) break;
     const decision = await callAiJson<AgentStep>(env, db, SYSTEM_AGENT_PROMPT, messages);
     if (!decision) break;
 
