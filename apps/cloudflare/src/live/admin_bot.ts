@@ -563,9 +563,24 @@ async function executeAgentTool(
     const errors: string[] = [];
     for (const item of rawPosts.slice(0, 5)) {
       const headline = String(item.headline ?? '').trim();
+      const org = String(item.org ?? item.portal_id ?? 'Exam Update').trim();
       const bullets = Array.isArray(item.bullets) ? item.bullets.map(String) : [];
       const linkUrl = String(item.url ?? '').trim();
       if (!headline) continue;
+      if ((linkUrl.startsWith('http://') || linkUrl.startsWith('https://')) && env.GH_PERSONAL_ACCESS_TOKEN) {
+        const wfResp = await ghFetch(env, '/actions/workflows/publish-pdf-notice.yml/dispatches', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            ref: 'main',
+            inputs: { org: org.slice(0, 80), title: headline.slice(0, 200), pdf_url: linkUrl },
+          }),
+        });
+        if (wfResp && wfResp.ok) {
+          sentCount += 1;
+          continue;
+        }
+      }
       let caption = formatGroupCaption(headline, bullets);
       if (linkUrl.startsWith('http://') || linkUrl.startsWith('https://')) {
         caption = caption.replace(
@@ -585,7 +600,7 @@ async function executeAgentTool(
         errors.push(String(res?.description ?? 'send_failed').slice(0, 80));
       }
     }
-    return JSON.stringify({ ok: sentCount > 0, sent: sentCount, group: '@examhubindia1', errors });
+    return JSON.stringify({ ok: sentCount > 0, dispatched_with_visual: sentCount, group: '@examhubindia1', errors });
   }
 
   if (tool === 'list_repo_files') {
