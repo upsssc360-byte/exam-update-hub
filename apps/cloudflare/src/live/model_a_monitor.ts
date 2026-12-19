@@ -1591,8 +1591,8 @@ async function runDailyRemindersAndDigest(
     const rows = await db
       .prepare(
         `SELECT portal_id, title, url FROM live_seen_notices
-         WHERE kind = 'url' AND created_at >= ?
-         ORDER BY created_at DESC LIMIT 15`,
+         WHERE kind = 'url' AND seen_at >= ?
+         ORDER BY seen_at DESC LIMIT 15`,
       )
       .bind(sinceUtc)
       .all<{ portal_id: string; title: string; url: string }>();

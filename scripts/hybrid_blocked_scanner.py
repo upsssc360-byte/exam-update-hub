@@ -30,8 +30,13 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
-from scripts.publish_pdf_notice import is_stale_pre_today
+_REPO_ROOT = str(Path(__file__).resolve().parent.parent)
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+
+from scripts.publish_pdf_notice import is_stale_pre_today  # noqa: E402
 
 UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
 WORKER_SYNC_URL = 'https://exam-update-hub-prod-worker.ahs864260.workers.dev/api/internal/hybrid-sync'
@@ -145,6 +150,9 @@ HYBRID_PORTALS: list[dict] = [
         'extra_urls': ['https://www.asrb.org.in/'],
         'js': False,
     },
+    {'id': 'cg_psc', 'org': 'CGPSC', 'url': 'https://psc.cg.gov.in/', 'js': False},
+    {'id': 'hp_psc', 'org': 'HPPSC', 'url': 'https://www.hppsc.hp.gov.in/hppsc/', 'js': False},
+    {'id': 'patna_high_court', 'org': 'Patna High Court', 'url': 'https://patnahighcourt.gov.in/', 'js': False},
 ]
 
 
@@ -285,7 +293,8 @@ def fetch_http_links(url: str) -> tuple[int, list[tuple[str, str]]]:
                         raw_b = gzip.decompress(raw_b)
                     body = raw_b.decode('utf-8', errors='replace')
                     status = r_resp.status
-            except (urllib.error.URLError, TimeoutError, OSError):
+            except (urllib.error.URLError, TimeoutError, OSError) as r_err:
+                print(f'RELAY_FAIL url={url} err={r_err}')
                 return 0, []
         else:
             return 0, []

@@ -117,6 +117,7 @@ jobs:
           TELEGRAM_ADMIN_CHAT_ID: ${{ vars.TELEGRAM_ADMIN_CHAT_ID }}
           ENABLE_AUTOMATED_COLLECTION: ${{ vars.ENABLE_AUTOMATED_COLLECTION }}
           PUBLISH_PUBLIC_CHANNEL: ${{ vars.PUBLISH_PUBLIC_CHANNEL }}
+          INDIA_RELAY_URL: ${{ vars.INDIA_RELAY_URL }}
         run: |
           node -e '
           const fs = require("fs");
@@ -147,7 +148,8 @@ jobs:
               TELEGRAM_ADMIN_CHAT_ID: process.env.TELEGRAM_ADMIN_CHAT_ID || "1138783169",
               ENABLE_AUTOMATED_COLLECTION: process.env.ENABLE_AUTOMATED_COLLECTION || "false",
               PUBLISH_PUBLIC_CHANNEL: process.env.PUBLISH_PUBLIC_CHANNEL || "false",
-              LIVE_MODEL_A_ENABLED: "true"
+              LIVE_MODEL_A_ENABLED: "true",
+              INDIA_RELAY_URL: process.env.INDIA_RELAY_URL || "https://test-8182.onvoroa.com"
             }
           };
           fs.writeFileSync("apps/cloudflare/wrangler.prod.generated.jsonc", JSON.stringify(cfg, null, 2));

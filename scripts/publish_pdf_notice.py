@@ -366,6 +366,11 @@ def main() -> int:
     allowed_hosts = build_allowed_hosts(load_all_portals())
     target_url = args.notice_url.strip()
 
+    stale_meta, stale_meta_ref = is_stale_pre_today(args.title, target_url)
+    if stale_meta:
+        print(f'SKIPPED_STALE_PRE_TODAY org={args.org} date={stale_meta_ref} title={args.title[:70]}')
+        return 0
+
     # Multi-PDF Album mode (2-10 related PDFs bundled into ONE single compact Telegram message!)
     if args.album_urls.strip():
         try:
@@ -383,12 +388,7 @@ def main() -> int:
                         base = f'{base}.pdf'
                     downloaded.append((base[:64], b))
             if len(downloaded) >= 2:
-                stale_meta, stale_meta_ref = is_stale_pre_today(args.title, target_url)
-    if stale_meta:
-        print(f'SKIPPED_STALE_PRE_TODAY org={args.org} date={stale_meta_ref} title={args.title[:70]}')
-        return 0
-
-    with tempfile.TemporaryDirectory() as td:
+                with tempfile.TemporaryDirectory() as td:
                     first_pdf = Path(td) / 'first.pdf'
                     first_pdf.write_bytes(downloaded[0][1])
                     pdf_text = extract_pdf_text(first_pdf)
