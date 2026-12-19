@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import html
+import gzip
 import json
 import os
 import re
@@ -127,6 +128,21 @@ def _download_official_pdf(url: str, allowed_hosts: frozenset[str], timeout: int
             data = resp.read(15 * 1024 * 1024)
             return data if data.startswith(b'%PDF') else None
     except (urllib.error.URLError, TimeoutError, OSError, ssl.SSLError):
+        relay_base = (os.environ.get('INDIA_RELAY_URL') or 'https://test-8182.onvoroa.com').strip().rstrip('/')
+        relay_tok = (os.environ.get('INDIA_RELAY_TOKEN') or os.environ.get('ADMIN_API_TOKEN') or '').strip()
+        if relay_base and relay_tok:
+            try:
+                r_req = urllib.request.Request(
+                    f'{relay_base}/fetch?url={urllib.parse.quote(url, safe="")}&raw=1',
+                    headers={'Authorization': f'Bearer {relay_tok}', 'Accept-Encoding': 'gzip', 'User-Agent': UA},
+                )
+                with urllib.request.urlopen(r_req, timeout=25) as r_resp:
+                    raw = r_resp.read(15 * 1024 * 1024)
+                    if 'gzip' in (r_resp.headers.get('Content-Encoding') or '').lower():
+                        raw = gzip.decompress(raw)
+                    return raw if raw.startswith(b'%PDF') else None
+            except (urllib.error.URLError, TimeoutError, OSError):
+                return None
         return None
 
 

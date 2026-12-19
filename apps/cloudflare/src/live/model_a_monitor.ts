@@ -42,7 +42,14 @@ export interface ModelAEnv {
   GROQ_API_KEY_2?: string;
   GH_PERSONAL_ACCESS_TOKEN?: string;
   TELEGRAM_ADMIN_CHAT_ID?: string;
+  INDIA_RELAY_URL?: string;
+  INDIA_RELAY_TOKEN?: string;
+  ADMIN_API_TOKEN?: string;
 }
+
+const DEFAULT_INDIA_RELAY_URL = 'https://test-8182.onvoroa.com';
+let activeRelayUrl = DEFAULT_INDIA_RELAY_URL;
+let activeRelayToken = '';
 
 export interface NoticeSummary {
   headline: string;
@@ -496,13 +503,28 @@ async function fetchWithTimeout(url: string, timeoutMs = 12000): Promise<Respons
       redirect: 'follow',
       signal: ctrl.signal,
     });
-    if (!resp.ok || !isOfficialUrl(resp.url)) return null;
-    return resp;
+    if (resp.ok && isOfficialUrl(resp.url || url)) return resp;
   } catch {
-    return null;
+    // Direct fetch from Cloudflare edge failed/timed out; fall through to Mumbai India Relay
   } finally {
     clearTimeout(timer);
   }
+  if (activeRelayUrl && activeRelayToken) {
+    const rCtrl = new AbortController();
+    const rTimer = setTimeout(() => rCtrl.abort(), 16_000);
+    try {
+      const rResp = await fetch(`${activeRelayUrl}/fetch?url=${encodeURIComponent(url)}`, {
+        headers: { Authorization: `Bearer ${activeRelayToken}`, 'User-Agent': UA },
+        signal: rCtrl.signal,
+      });
+      if (rResp.ok) return rResp;
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(rTimer);
+    }
+  }
+  return null;
 }
 
 function findEmbeddedPdfUrl(htmlText: string, pageUrl: string): string | null {
@@ -1196,6 +1218,8 @@ export async function runModelAScheduledTick(
   env: ModelAEnv,
   now: Date = new Date(),
 ): Promise<ModelATickResult> {
+  activeRelayUrl = (env.INDIA_RELAY_URL ?? DEFAULT_INDIA_RELAY_URL).trim().replace(/\/+$/, '');
+  activeRelayToken = (env.INDIA_RELAY_TOKEN ?? env.ADMIN_API_TOKEN ?? '').trim();
   if (
     env.LIVE_MODEL_A_ENABLED !== 'true' ||
     env.ENABLE_AUTOMATED_COLLECTION !== 'true' ||
