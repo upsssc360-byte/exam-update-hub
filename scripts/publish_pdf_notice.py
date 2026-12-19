@@ -225,7 +225,7 @@ def build_frontpage_caption(
     lines.extend([
         '',
         f'{link_emoji} <a href="{html.escape(url)}">{link_label}</a>',
-        '<blockquote>https://t.me/examupdatehubindia</blockquote>',
+        '<blockquote>https://t.me/examhubindia1</blockquote>',
     ])
     return '\n'.join(lines)[:1024]
 
@@ -404,7 +404,7 @@ def main() -> int:
                 pdf_path,
                 tmp / 'front_page.png',
                 dpi=180,
-                watermark_text='Join Now: @examupdatehubindia',
+                watermark_text='Join Now: @examhubindia1',
             )
             extracted_text = extract_pdf_text(pdf_path)
         else:
@@ -426,7 +426,7 @@ def main() -> int:
                         pdf_path,
                         tmp / 'front_page.png',
                         dpi=180,
-                        watermark_text='Join Now: @examupdatehubindia',
+                        watermark_text='Join Now: @examhubindia1',
                     )
                     extracted_text = extract_pdf_text(pdf_path)
             if png_path is None and ok_shot:
@@ -457,7 +457,7 @@ def main() -> int:
             return 0
 
         caption = build_frontpage_caption(args.org, args.title[:220], target_url, summary, is_pdf=is_pdf)
-        fname = f'{args.org}_{"PDF" if is_pdf else "Notice"}_@examupdatehubindia.png'
+        fname = f'{args.org}_{"PDF" if is_pdf else "Notice"}_@examhubindia1.png'
         ok = send_photo(token, chat_id, png_path, caption, fname)
         if ok:
             _save_deadline_to_d1(args.org, summary.headline or args.title, target_url, _extract_last_date_iso(extracted_text))

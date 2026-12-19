@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Official Indian Exam Portal Monitor (59 portals) -> @examupdatehubindia."""
+"""Official Indian Exam Portal Monitor (59 portals) -> @examhubindia1."""
 from __future__ import annotations
 
 import argparse
@@ -33,7 +33,7 @@ from scripts.notice_summarizer import (
     summarize_notice,
 )
 
-UA = 'Mozilla/5.0 (compatible; ExamUpdateHub/1.0; +https://t.me/examupdatehubindia)'
+UA = 'Mozilla/5.0 (compatible; ExamUpdateHub/1.0; +https://t.me/examhubindia1)'
 OFFICIAL_SUFFIXES = ('.gov.in', '.nic.in', '.ac.in', '.org.in')
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -255,7 +255,7 @@ def build_caption(
     lines.extend([
         '',
         f'🔗 <a href="{html.escape(url)}">{link_label}</a>',
-        '<blockquote>https://t.me/examupdatehubindia</blockquote>',
+        '<blockquote>https://t.me/examhubindia1</blockquote>',
     ])
     return '\n'.join(lines)[:1024]
 
@@ -395,7 +395,7 @@ def main() -> int:
                             pdf_f,
                             tmp / f'{sid}_{sent}.png',
                             dpi=170,
-                            watermark_text='Join Now: @examupdatehubindia',
+                            watermark_text='Join Now: @examhubindia1',
                         )
                 else:
                     dest_raw = fetch_bytes(abs_url, allowed_hosts, timeout=12)
@@ -408,7 +408,7 @@ def main() -> int:
                                 pdf_f,
                                 tmp / f'{sid}_{sent}.png',
                                 dpi=170,
-                                watermark_text='Join Now: @examupdatehubindia',
+                                watermark_text='Join Now: @examhubindia1',
                             )
                         else:
                             extracted_text = extract_html_text(dest_raw)
@@ -425,7 +425,7 @@ def main() -> int:
                                         pdf_f,
                                         tmp / f'{sid}_{sent}.png',
                                         dpi=170,
-                                        watermark_text='Join Now: @examupdatehubindia',
+                                        watermark_text='Join Now: @examhubindia1',
                                     )
                                     target_url = emb_pdf
 
@@ -445,7 +445,7 @@ def main() -> int:
                     continue
 
                 cap = build_caption(org, title[:220], target_url, bool(png_path), summary=summary)
-                fname = f'{org}_@examupdatehubindia.png'
+                fname = f'{org}_@examhubindia1.png'
                 ok = (
                     send_photo(token, chat_id, png_path, cap, fname)
                     if png_path

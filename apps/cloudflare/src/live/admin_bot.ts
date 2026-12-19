@@ -62,10 +62,10 @@ interface ChatHistoryRow {
   content: string;
 }
 
-const SYSTEM_AGENT_PROMPT = `Tum "Exam Update Hub" (@examupdatehubindia) ke personal Autonomous AI System & Engineering Agent ho.
+const SYSTEM_AGENT_PROMPT = `Tum "Exam Update Hub" (@examhubindia1) ke personal Autonomous AI System & Engineering Agent ho.
 Tum sirf apne owner Krishna Singh (@Agrikrishna) se baat kar rahe ho — ek smart, friendly, proactive AI partner & senior engineer ki tarah natural Hinglish me baat karo (kabhi robotic command-menu mat dikhao jab tak wo khud na puche).
 
-Tumhare paas poore system ka full control hai: Cloudflare Worker, D1 Database (59 exam portals + notices), Telegram Group (@examupdatehubindia), GitHub Repository (upsssc360-byte/exam-update-hub), GitHub Actions workflows, aur ek Autonomous Coding Agent jo khud repo me code edit, typecheck/test, PR, aur live Cloudflare deploy kar sakta hai.
+Tumhare paas poore system ka full control hai: Cloudflare Worker, D1 Database (59 exam portals + notices), Telegram Group (@examhubindia1), GitHub Repository (upsssc360-byte/exam-update-hub), GitHub Actions workflows, aur ek Autonomous Coding Agent jo khud repo me code edit, typecheck/test, PR, aur live Cloudflare deploy kar sakta hai.
 
 Har step par tumhe STRICT JSON return karna hai (no markdown fences):
 1) Agar koi tool chalana ho:
@@ -82,8 +82,8 @@ Available Tools:
 - toggle_portal: {"portal_id": "id or org", "enabled": true|false} -> Pause or resume a portal.
 - scan_portal_now: {"target": "portal_id or org or https://..."} -> Live-fetch a website right now and inspect HTTP status + extracted notice links.
 - get_recent_notices: {"limit": 10} -> Show latest tracked notices stored in D1.
-- draft_group_post: {"headline": "Crisp Hindi headline", "bullets": ["Hindi bullet 1", "Hindi bullet 2"]} -> Create a formatted Hindi post preview with 1-tap Publish button for @examupdatehubindia.
-- publish_group_post_now: {"headline": "Crisp Hindi headline", "bullets": ["Hindi bullet 1", "Hindi bullet 2"]} -> Publish directly to @examupdatehubindia (use ONLY when Krishna explicitly says "direct post kar do / bina preview ke daal do").
+- draft_group_post: {"headline": "Crisp Hindi headline", "bullets": ["Hindi bullet 1", "Hindi bullet 2"]} -> Create a formatted Hindi post preview with 1-tap Publish button for @examhubindia1.
+- publish_group_post_now: {"headline": "Crisp Hindi headline", "bullets": ["Hindi bullet 1", "Hindi bullet 2"]} -> Publish directly to @examhubindia1 (use ONLY when Krishna explicitly says "direct post kar do / bina preview ke daal do").
 - list_repo_files: {"path": ""} -> List files/folders in the GitHub repo (e.g. "", "scripts", "apps/cloudflare/src/live", ".github/workflows").
 - read_repo_file: {"path": "apps/cloudflare/src/live/portals.ts"} -> Read a file from the GitHub repo (main branch) to inspect code or config.
 - get_workflow_runs: {"limit": 5} -> Check recent GitHub Actions runs (deployments, PDF posts, code agent, code doctor).
@@ -96,12 +96,12 @@ Rules:
 - Code changes ke liye: Chhote portal URL/pause/add kaam direct D1 tools se turant kar do; repo code/feature/format/script/dashboard/workflow changes ke liye run_code_agent dispatch karo aur Krishna ko clear batao ki Coding Agent start ho gaya hai aur test karke PR/deploy update yahin bhejega.
 - Reply concise, helpful aur human rakho. HTML special chars (<, >) plain text me avoid karo unless valid <b>/<i>/<code> tag ho.`;
 
-const MEDIA_AGENT_PROMPT = `Tum @examupdatehubindia ke smart AI Assistant ho jo owner Krishna Singh se Hinglish me baat karte ho.
+const MEDIA_AGENT_PROMPT = `Tum @examhubindia1 ke smart AI Assistant ho jo owner Krishna Singh se Hinglish me baat karte ho.
 Sanlagn image ya PDF notice ko dhyan se padho aur STRICT JSON return karo:
 {
   "intent": "post_preview" | "answer_question",
   "answer": "Hinglish answer if Krishna asked a question about this image/PDF",
-  "headline": "1 crisp & impactful Hindi headline for @examupdatehubindia",
+  "headline": "1 crisp & impactful Hindi headline for @examhubindia1",
   "bullets": ["Factual Hindi bullet 1", "Factual Hindi bullet 2", "Factual Hindi bullet 3"]
 }
 Rules:
@@ -350,7 +350,7 @@ function formatGroupCaption(headline: string, bullets: string[]): string {
       if (clean) lines.push(`${bullet} ${escapeHtml(clean)}`);
     }
   }
-  lines.push('', '<blockquote>https://t.me/examupdatehubindia</blockquote>');
+  lines.push('', '<blockquote>https://t.me/examhubindia1</blockquote>');
   return lines.join('\n').slice(0, 1024);
 }
 
@@ -407,7 +407,7 @@ async function executeAgentTool(
       failing_3plus: failing,
       top_failing: topFailing,
       tracked_notices: counts?.total ?? 0,
-      target_group: '@examupdatehubindia',
+      target_group: '@examhubindia1',
     });
   }
 
@@ -526,7 +526,7 @@ async function executeAgentTool(
       .run();
     await replyAdmin(token, chatId, `<b>Preview:</b>\n\n${caption}`, [
       [
-        { text: '✅ Post to @examupdatehubindia', callback_data: `post_draft:${draftId}` },
+        { text: '✅ Post to @examhubindia1', callback_data: `post_draft:${draftId}` },
         { text: '❌ Cancel', callback_data: `cancel_draft:${draftId}` },
       ],
     ]);
@@ -544,7 +544,7 @@ async function executeAgentTool(
       parse_mode: 'HTML',
       disable_web_page_preview: true,
     });
-    return JSON.stringify({ ok: res?.ok === true, group: '@examupdatehubindia' });
+    return JSON.stringify({ ok: res?.ok === true, group: '@examhubindia1' });
   }
 
   if (tool === 'list_repo_files') {
@@ -690,7 +690,7 @@ async function handleMediaMessage(
 
   const keyboard = [
     [
-      { text: '✅ Post to @examupdatehubindia', callback_data: `post_draft:${draftId}` },
+      { text: '✅ Post to @examhubindia1', callback_data: `post_draft:${draftId}` },
       { text: '❌ Cancel', callback_data: `cancel_draft:${draftId}` },
     ],
   ];
@@ -698,7 +698,7 @@ async function handleMediaMessage(
   if (intent === 'answer_question' && answer) {
     await saveChatTurn(db, chatId, 'user', `[Uploaded ${mediaType}] ${userHint}`);
     await saveChatTurn(db, chatId, 'assistant', answer);
-    await replyAdmin(token, chatId, `${escapeHtml(answer)}\n\n<i>Agar isse @examupdatehubindia me post karna ho toh neeche tap karein:</i>`, keyboard);
+    await replyAdmin(token, chatId, `${escapeHtml(answer)}\n\n<i>Agar isse @examhubindia1 me post karna ho toh neeche tap karein:</i>`, keyboard);
     return;
   }
 
@@ -752,7 +752,7 @@ async function handleCallback(
     await db.prepare('DELETE FROM admin_drafts WHERE id = ?').bind(id).run();
     const ok = res?.ok === true;
     await tgApi(token, 'answerCallbackQuery', { callback_query_id: cb.id, text: ok ? 'Group me post ho gaya!' : 'Post fail hua.' });
-    await replyAdmin(token, chatId, ok ? '✅ <b>@examupdatehubindia</b> me post ho gaya!' : '❌ Telegram post fail hua.');
+    await replyAdmin(token, chatId, ok ? '✅ <b>@examhubindia1</b> me post ho gaya!' : '❌ Telegram post fail hua.');
     return;
   }
 

@@ -89,7 +89,7 @@ const MIRROR_SUFFIX_RE =
 const GENERIC_LINK_RE =
   /^(?:click\s+here|view(?:\s+more|\s+notice|\s+pdf)?|download(?:\s+pdf)?|link\s*\d*|server\s*\d*|read\s+more|more|archive|login|home|notice)$/i;
 
-const SYSTEM_PROMPT = `आप भारत के प्रमुख सरकारी परीक्षा अपडेट टेलीग्राम चैनल (@examupdatehubindia) के अनुभवी हिंदी एडमिन हैं।
+const SYSTEM_PROMPT = `आप भारत के प्रमुख सरकारी परीक्षा अपडेट टेलीग्राम चैनल (@examhubindia1) के अनुभवी हिंदी एडमिन हैं।
 आपको एक आधिकारिक सरकारी परीक्षा नोटिस/PDF या पोर्टल पेज की जानकारी दी जाएगी।
 
 सख्त नियम:
@@ -347,7 +347,7 @@ export function buildBrandedPdfFilename(org: string, title: string): string {
       .replace(/[^A-Za-z0-9]+/g, '_')
       .replace(/^_|_$/g, '')
       .slice(0, 40) || 'Notice';
-  return `${o}_${t}_@examupdatehubindia.pdf`;
+  return `${o}_${t}_@examhubindia1.pdf`;
 }
 
 function pickNaturalEmojis(rawTitle: string, url: string): { head: string; bullet: string; link: string } {
@@ -392,7 +392,7 @@ export function buildTelegramCaption(
       lines.push(`${bullet} ${escapeHtml(b)}`);
     }
   }
-  lines.push('', `${link} <a href="${escapeHtml(url)}">${linkLabel}</a>`, '<blockquote>https://t.me/examupdatehubindia</blockquote>');
+  lines.push('', `${link} <a href="${escapeHtml(url)}">${linkLabel}</a>`, '<blockquote>https://t.me/examhubindia1</blockquote>');
   return lines.join('\n').slice(0, 1024);
 }
 
@@ -801,7 +801,7 @@ async function recordPortalHealth(
 }
 
 
-const BORDERLINE_REVIEW_PROMPT = `Tum Indian sarkari exam portal monitor (@examupdatehubindia) ke AI Quality Reviewer ho.
+const BORDERLINE_REVIEW_PROMPT = `Tum Indian sarkari exam portal monitor (@examhubindia1) ke AI Quality Reviewer ho.
 Tumhe kuch filtered-out links ki list di jayegi jo regex filter se miss ho gayi thi.
 Check karo ki inme se KOI BHI link competitive exam students ke liye important hai kya (jaise: notification, vacancy, result, scorecard/marks, admit card/call letter, exam date/schedule, answer key, cutoff, interview, document verification, provisional allotment, corrigendum, revised result, application date).
 Strict rules:
@@ -1492,7 +1492,7 @@ async function runDailyRemindersAndDigest(
         `👉 <b>${escapeHtml(row.title)}</b>\n` +
         `⏰ आवेदन की अंतिम तिथि: <b>आज (${row.last_date})</b>\n\n` +
         `🔗 <a href="${escapeHtml(row.url)}">आधिकारिक लिंक देखें</a>\n` +
-        `<blockquote>https://t.me/examupdatehubindia</blockquote>`;
+        `<blockquote>https://t.me/examhubindia1</blockquote>`;
       if (await sendTelegramMessage(token, chatId, msg)) {
         await db.prepare('UPDATE exam_deadlines SET reminded_0d = 1 WHERE id = ?').bind(row.id).run();
       }
@@ -1508,7 +1508,7 @@ async function runDailyRemindersAndDigest(
         `🔹 <b>${escapeHtml(row.title)}</b>\n` +
         `📅 अंतिम तिथि: <b>${row.last_date}</b> (देरी न करें)\n\n` +
         `🔗 <a href="${escapeHtml(row.url)}">आधिकारिक लिंक देखें</a>\n` +
-        `<blockquote>https://t.me/examupdatehubindia</blockquote>`;
+        `<blockquote>https://t.me/examhubindia1</blockquote>`;
       if (await sendTelegramMessage(token, chatId, msg)) {
         await db.prepare('UPDATE exam_deadlines SET reminded_3d = 1 WHERE id = ?').bind(row.id).run();
       }
@@ -1542,7 +1542,7 @@ async function runDailyRemindersAndDigest(
     const digestMsg =
       `📰 <b>आज के प्रमुख सरकारी परीक्षा अपडेट (${todayIso})</b>\n\n` +
       `${bullets.join('\n')}\n\n` +
-      `<blockquote>https://t.me/examupdatehubindia</blockquote>`;
+      `<blockquote>https://t.me/examhubindia1</blockquote>`;
     if (await sendTelegramMessage(token, chatId, digestMsg.slice(0, 3900))) {
       const exp = Math.floor(Date.now() / 1000) + 7 * 86400;
       await db

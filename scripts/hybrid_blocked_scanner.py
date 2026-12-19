@@ -307,7 +307,7 @@ def ai_review_borderline(org: str, items: list[dict]) -> set[int]:
     slice_items = items[:15]
     listing = '\n'.join(f'{i}: {it["title"]} ({it["url"]})' for i, it in enumerate(slice_items))
     sys_p = (
-        'Tum Indian sarkari exam portal monitor (@examupdatehubindia) ke AI Quality Reviewer ho. '
+        'Tum Indian sarkari exam portal monitor (@examhubindia1) ke AI Quality Reviewer ho. '
         'Check karo in filtered-out links me se KOI BHI link competitive exam students ke liye important hai kya '
         '(notification, vacancy, result, scorecard/marks, admit card/call letter, exam date, cutoff, interview, DV, allotment, corrigendum). '
         'Menu/about/contact/tender/transfer links ko ignore karo. '
@@ -324,7 +324,7 @@ def ai_review_borderline(org: str, items: list[dict]) -> set[int]:
 
 def publish_webpage_notice(tg_token: str, chat_id: str, org: str, title: str, url: str) -> bool:
     sys_p = (
-        'आप @examupdatehubindia के अनुभवी हिंदी एडमिन हैं। दिए गए आधिकारिक परीक्षा अपडेट का सटीक हिंदी पोस्ट JSON में बनाएं: '
+        'आप @examhubindia1 के अनुभवी हिंदी एडमिन हैं। दिए गए आधिकारिक परीक्षा अपडेट का सटीक हिंदी पोस्ट JSON में बनाएं: '
         '{"headline": "1 दमदार हिंदी शीर्षक", "bullets": ["मुख्य तथ्य 1", "मुख्य तथ्य 2"], "skip": false}. '
         'नियम: कोई तारीख/संख्या खुद न गढ़ें; ⚠️ या disclaimer न लिखें; अगर यह टेंडर/मेनू/गैर-परीक्षा पेज हो तो skip=true करें।'
     )
@@ -339,7 +339,7 @@ def publish_webpage_notice(tg_token: str, chat_id: str, org: str, title: str, ur
     lines = [f'🌀 <b>{html.escape(headline)}</b>', '']
     for b in bullets:
         lines.append(f'■ {html.escape(b)}')
-    lines.extend(['', f'🔗 <a href="{html.escape(url)}">आधिकारिक लिंक देखें ({html.escape(org)})</a>', '<blockquote>https://t.me/examupdatehubindia</blockquote>'])
+    lines.extend(['', f'🔗 <a href="{html.escape(url)}">आधिकारिक लिंक देखें ({html.escape(org)})</a>', '<blockquote>https://t.me/examhubindia1</blockquote>'])
     caption = '\n'.join(lines)[:1024]
 
     req = urllib.request.Request(
