@@ -36,11 +36,13 @@ interface TelegramUpdate {
   message?: {
     message_id: number;
     from?: { id: number; username?: string; first_name?: string };
-    chat: { id: number; type: string };
+    chat: { id: number; type: string; username?: string };
     text?: string;
     caption?: string;
     photo?: Array<{ file_id: string; file_size?: number }>;
     document?: { file_id: string; file_name?: string; mime_type?: string; file_size?: number };
+    new_chat_members?: Array<{ id: number; username?: string; first_name?: string }>;
+    left_chat_member?: { id: number; username?: string; first_name?: string };
   };
   callback_query?: {
     id: string;
@@ -883,6 +885,34 @@ async function processTelegramUpdate(
   token: string,
   update: TelegramUpdate,
 ): Promise<void> {
+  // Auto-delete join/add/leave service messages in the target Telegram group (@examhubindia1)
+  const incomingMsg = update.message;
+  if (
+    incomingMsg &&
+    (incomingMsg.chat.type === 'group' || incomingMsg.chat.type === 'supergroup') &&
+    ((incomingMsg.new_chat_members && incomingMsg.new_chat_members.length > 0) || Boolean(incomingMsg.left_chat_member))
+  ) {
+    const groupChatId = (env.TELEGRAM_EXAM_CHAT_ID ?? DEFAULT_GROUP_CHAT_ID).trim();
+    const matchesTargetGroup =
+      String(incomingMsg.chat.id) === groupChatId ||
+      String(incomingMsg.chat.id) === DEFAULT_GROUP_CHAT_ID ||
+      (Boolean(incomingMsg.chat.username) && `@${incomingMsg.chat.username!.toLowerCase()}` === groupChatId.toLowerCase());
+    if (matchesTargetGroup) {
+      const delRes = await tgApi(token, 'deleteMessage', {
+        chat_id: incomingMsg.chat.id,
+        message_id: incomingMsg.message_id,
+      });
+      await ensureAgentTables(db);
+      await recordWebhookEvent(db, {
+        chat_type: incomingMsg.chat.type,
+        is_admin: false,
+        outcome: delRes?.ok === true ? 'deleted_service_message' : 'delete_service_message_failed',
+        reason: delRes?.ok === true ? undefined : String(delRes?.description ?? 'delete_failed').slice(0, 120),
+      });
+      return;
+    }
+  }
+
   await ensureAgentTables(db);
 
   // HARD SECURITY LOCK: Ignore EVERY user except Krishna Singh (1138783169)
