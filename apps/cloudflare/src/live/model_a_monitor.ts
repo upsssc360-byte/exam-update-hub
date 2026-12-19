@@ -1114,7 +1114,7 @@ export async function getLiveMonitorStatus(env: ModelAEnv): Promise<Response> {
     portals_checked_so_far: rows.length,
     portals_healthy_with_links: healthy,
     tracked_notices: Number(counts?.total ?? 0),
-    target_chat: (env.TELEGRAM_EXAM_CHAT_ID ?? '-1005651900575').trim(),
+    target_chat: (env.TELEGRAM_EXAM_CHAT_ID ?? '-1005681917446').trim(),
     webhook_last_event: webhookLastEvent,
     portals: rows,
   });
@@ -1173,7 +1173,7 @@ export async function runModelAScheduledTick(
     return { executed: false, reason: 'sleep_window_ist', checkedPortals: 0, seededPortals: 0, published: 0 };
   }
   const token = (env.TELEGRAM_EXAM_ALERT_BOT_TOKEN ?? '').trim();
-  const chatId = (env.TELEGRAM_EXAM_CHAT_ID ?? '-1005651900575').trim();
+  const chatId = (env.TELEGRAM_EXAM_CHAT_ID ?? '-1005681917446').trim();
   const db = env.DB as LiveD1Database | undefined;
   if (!token || !db || typeof db.prepare !== 'function') {
     return { executed: false, reason: 'missing_token_or_db', checkedPortals: 0, seededPortals: 0, published: 0 };
@@ -1352,6 +1352,7 @@ export async function runModelAScheduledTick(
     }
 
     for (const c of candidates) {
+      if (published >= 2) break; // Anti-spam burst protection (max 2 posts per 1-min tick)
       if (seedOnlyUrls.has(c.absUrl)) continue;
       const uHash = await sha256Hex(`${portal.org}|${c.absUrl}`);
       const tHash = await sha256Hex(`topic|${c.topicKey}`);

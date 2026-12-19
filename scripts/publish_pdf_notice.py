@@ -342,7 +342,7 @@ def main() -> int:
     args = ap.parse_args()
 
     token = os.environ.get('TELEGRAM_EXAM_ALERT_BOT_TOKEN', '').strip()
-    chat_id = os.environ.get('TELEGRAM_EXAM_CHAT_ID', '-1005651900575').strip()
+    chat_id = os.environ.get('TELEGRAM_EXAM_CHAT_ID', '-1005681917446').strip()
     if not token:
         print('Missing TELEGRAM_EXAM_ALERT_BOT_TOKEN', file=sys.stderr)
         return 1

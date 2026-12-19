@@ -21,7 +21,7 @@ import {
 } from './self_healing';
 
 export const AUTHORIZED_ADMIN_ID = 1138783169;
-const DEFAULT_GROUP_CHAT_ID = '-1005651900575';
+const DEFAULT_GROUP_CHAT_ID = '-1005681917446';
 const REPO = 'upsssc360-byte/exam-update-hub';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 

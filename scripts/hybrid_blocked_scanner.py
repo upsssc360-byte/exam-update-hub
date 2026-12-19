@@ -32,7 +32,7 @@ from scripts.publish_pdf_notice import is_stale_pre_today
 
 UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
 WORKER_SYNC_URL = 'https://exam-update-hub-prod-worker.ahs864260.workers.dev/api/internal/hybrid-sync'
-DEFAULT_GROUP_CHAT = '-1005651900575'
+DEFAULT_GROUP_CHAT = '-1005681917446'
 
 GEMINI_MODELS = ['gemini-3.8-flash', 'gemini-4-hydrogen', 'gemini-3.6-flash', 'gemini-2.5-flash']
 GROQ_MODELS = ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'llama-3.3-70b-versatile']
@@ -602,6 +602,9 @@ def main() -> int:
                         published_records.append({'title': it['title'], 'url': it['url'], 'kind': 'stale_old'})
                     else:
                         fresh_unseen.append(it)
+                if total_published >= 4:
+                    print(f'[{pid}] Anti-spam cap reached (4 posts/run); deferring remaining {len(fresh_unseen)} notices to next run.')
+                    break
                 batch = fresh_unseen[:10]
                 pdf_batch = [it for it in batch if PDF_URL_RE.search(it['url'])]
                 non_pdf_batch = [it for it in batch if not PDF_URL_RE.search(it['url'])]
