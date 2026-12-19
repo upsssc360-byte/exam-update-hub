@@ -182,6 +182,7 @@ jobs:
         if: inputs.sync_worker_secrets
         env:
           ADMIN_API_TOKEN: ${{ secrets.ADMIN_API_TOKEN }}
+          INDIA_RELAY_TOKEN: ${{ secrets.INDIA_RELAY_TOKEN }}
           TELEGRAM_EXAM_ALERT_BOT_TOKEN: ${{ secrets.TELEGRAM_EXAM_ALERT_BOT_TOKEN }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_API_KEY_1: ${{ secrets.GEMINI_API_KEY_1 }}
@@ -192,6 +193,9 @@ jobs:
         run: |
           set -euo pipefail
           printf '%s' "${ADMIN_API_TOKEN}" | npx wrangler secret put ADMIN_API_TOKEN --config apps/cloudflare/wrangler.prod.generated.jsonc
+          if [ -n "${INDIA_RELAY_TOKEN}" ]; then
+            printf '%s' "${INDIA_RELAY_TOKEN}" | npx wrangler secret put INDIA_RELAY_TOKEN --config apps/cloudflare/wrangler.prod.generated.jsonc
+          fi
           printf '%s' "${TELEGRAM_EXAM_ALERT_BOT_TOKEN}" | npx wrangler secret put TELEGRAM_EXAM_ALERT_BOT_TOKEN --config apps/cloudflare/wrangler.prod.generated.jsonc
           if [ -n "${GEMINI_API_KEY}" ]; then
             printf '%s' "${GEMINI_API_KEY}" | npx wrangler secret put GEMINI_API_KEY --config apps/cloudflare/wrangler.prod.generated.jsonc
