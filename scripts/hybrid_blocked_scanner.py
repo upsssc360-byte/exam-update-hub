@@ -16,6 +16,7 @@ Key Guarantees:
 """
 from __future__ import annotations
 
+import gzip
 import html
 import json
 import os
@@ -276,10 +277,13 @@ def fetch_http_links(url: str) -> tuple[int, list[tuple[str, str]]]:
             try:
                 r_req = urllib.request.Request(
                     f'{relay_base}/fetch?url={urllib.parse.quote(url, safe="")}',
-                    headers={'Authorization': f'Bearer {relay_tok}', 'User-Agent': UA},
+                    headers={'Authorization': f'Bearer {relay_tok}', 'Accept-Encoding': 'gzip', 'User-Agent': UA},
                 )
                 with urllib.request.urlopen(r_req, timeout=22) as r_resp:
-                    body = r_resp.read(1_500_000).decode('utf-8', errors='replace')
+                    raw_b = r_resp.read(1_500_000)
+                    if 'gzip' in (r_resp.headers.get('Content-Encoding') or '').lower():
+                        raw_b = gzip.decompress(raw_b)
+                    body = raw_b.decode('utf-8', errors='replace')
                     status = r_resp.status
             except (urllib.error.URLError, TimeoutError, OSError):
                 return 0, []

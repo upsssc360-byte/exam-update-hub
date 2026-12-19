@@ -1,15 +1,20 @@
 #!/usr/bin/env node
 /**
  * Lightweight Mumbai (India IP) HTTP Fetch Relay for Exam Update Hub (Node.js 20, zero dependencies).
- * Runs on Voroa Free Nano tier (512 MB RAM, Mumbai region, ~25 MB RAM usage).
+ * Bandwidth-optimized for Voroa Free Nano tier (5 GB/mo egress, 512 MB RAM, 750 hrs/mo):
+ * - Gzip-compresses egress responses (~80-85% bandwidth reduction!).
+ * - Supports ETag / If-None-Match 304 Not Modified so unchanged govt pages cost ~0 bytes!
+ * - Strips heavy <script>/<style>/<svg> bloat from HTML responses unless ?raw=1 is requested.
  */
+import crypto from 'node:crypto';
 import http from 'node:http';
 import https from 'node:https';
 import zlib from 'node:zlib';
 
 const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
-const MAX_BYTES = 12 * 1024 * 1024;
+const MAX_HTML_BYTES = 1_200_000;
+const MAX_PDF_BYTES = 10 * 1024 * 1024;
 const ALLOWED_SUFFIXES = [
   '.gov.in',
   '.nic.in',
@@ -51,6 +56,15 @@ function sendJson(res, status, obj) {
   res.end(buf);
 }
 
+function stripHeavyHtmlBloat(htmlStr) {
+  return htmlStr
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '')
+    .replace(/<svg\b[^>]*>[\s\S]*?<\/svg>/gi, '')
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/\s{2,}/g, ' ');
+}
+
 function fetchUpstream(targetUrl, redirects = 0) {
   return new Promise((resolve, reject) => {
     if (redirects > 5) return reject(new Error('too_many_redirects'));
@@ -78,11 +92,14 @@ function fetchUpstream(targetUrl, redirects = 0) {
           if (!isAllowedExamUrl(nextUrl)) return reject(new Error('redirect_domain_not_allowed'));
           return resolve(fetchUpstream(nextUrl, redirects + 1));
         }
+        const ctype = String(up.headers['content-type'] || 'application/octet-stream');
+        const isHtml = ctype.toLowerCase().includes('text/html');
+        const cap = isHtml ? MAX_HTML_BYTES : MAX_PDF_BYTES;
         const chunks = [];
         let total = 0;
         up.on('data', (c) => {
           total += c.length;
-          if (total <= MAX_BYTES) chunks.push(c);
+          if (total <= cap) chunks.push(c);
         });
         up.on('end', () => {
           let buf = Buffer.concat(chunks);
@@ -93,12 +110,7 @@ function fetchUpstream(targetUrl, redirects = 0) {
           } catch {
             // keep raw buffer if server sent malformed encoding
           }
-          resolve({
-            status: code,
-            contentType: String(up.headers['content-type'] || 'application/octet-stream'),
-            finalUrl: targetUrl,
-            body: buf,
-          });
+          resolve({ status: code, contentType: ctype, finalUrl: targetUrl, body: buf });
         });
         up.on('error', reject);
       },
@@ -115,7 +127,13 @@ const server = http.createServer(async (req, res) => {
   try {
     const reqUrl = new URL(req.url || '/', 'http://localhost');
     if (reqUrl.pathname === '/' || reqUrl.pathname === '/health') {
-      return sendJson(res, 200, { ok: true, service: 'exam-hub-india-relay', region: 'mumbai-in', runtime: 'node20' });
+      return sendJson(res, 200, {
+        ok: true,
+        service: 'exam-hub-india-relay',
+        region: 'mumbai-in',
+        runtime: 'node20',
+        bandwidth_saver: 'gzip+html_trim+etag',
+      });
     }
     if (reqUrl.pathname !== '/fetch') {
       return sendJson(res, 404, { ok: false, error: 'not_found' });
@@ -126,16 +144,33 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 401, { ok: false, error: 'unauthorized' });
     }
     const targetUrl = (reqUrl.searchParams.get('url') || '').trim();
+    const wantRaw = reqUrl.searchParams.get('raw') === '1';
     if (!targetUrl || !isAllowedExamUrl(targetUrl)) {
       return sendJson(res, 403, { ok: false, error: 'domain_not_allowed' });
     }
     const out = await fetchUpstream(targetUrl);
-    res.writeHead(out.status, {
+    let payload = out.body;
+    if (!wantRaw && out.contentType.toLowerCase().includes('text/html')) {
+      payload = Buffer.from(stripHeavyHtmlBloat(payload.toString('utf8')), 'utf8');
+    }
+
+    const etag = `"${crypto.createHash('sha1').update(payload).digest('hex').slice(0, 16)}"`;
+    if (String(req.headers['if-none-match'] || '').trim() === etag) {
+      res.writeHead(304, { ETag: etag, 'X-Final-URL': out.finalUrl });
+      return res.end();
+    }
+
+    const acceptGzip = String(req.headers['accept-encoding'] || '').toLowerCase().includes('gzip');
+    const finalBody = acceptGzip ? zlib.gzipSync(payload, { level: 6 }) : payload;
+    const headers = {
       'Content-Type': out.contentType,
       'X-Final-URL': out.finalUrl,
-      'Content-Length': String(out.body.length),
-    });
-    res.end(out.body);
+      ETag: etag,
+      'Content-Length': String(finalBody.length),
+    };
+    if (acceptGzip) headers['Content-Encoding'] = 'gzip';
+    res.writeHead(out.status, headers);
+    res.end(finalBody);
   } catch (err) {
     const msg = err instanceof Error ? err.message.slice(0, 120) : 'upstream_error';
     sendJson(res, 504, { ok: false, error: msg });
@@ -144,5 +179,5 @@ const server = http.createServer(async (req, res) => {
 
 const port = Number(process.env.PORT || 8080);
 server.listen(port, '0.0.0.0', () => {
-  console.log(`[india-relay] Node20 relay listening on 0.0.0.0:${port}`);
+  console.log(`[india-relay] Node20 bandwidth-saver relay listening on 0.0.0.0:${port}`);
 });
