@@ -263,12 +263,28 @@ def fetch_http_links(url: str) -> tuple[int, list[tuple[str, str]]]:
             'Accept-Language': 'en-IN,en;q=0.9,hi;q=0.8',
         },
     )
+    body = ''
+    status = 0
     try:
         with urllib.request.urlopen(req, timeout=10, context=ctx) as resp:
             body = resp.read(1_500_000).decode('utf-8', errors='replace')
             status = resp.status
     except (urllib.error.URLError, TimeoutError, OSError, ssl.SSLError):
-        return 0, []
+        relay_base = os.environ.get('INDIA_RELAY_URL', '').strip().rstrip('/')
+        relay_tok = (os.environ.get('INDIA_RELAY_TOKEN') or os.environ.get('ADMIN_API_TOKEN') or '').strip()
+        if relay_base and relay_tok:
+            try:
+                r_req = urllib.request.Request(
+                    f'{relay_base}/fetch?url={urllib.parse.quote(url, safe="")}',
+                    headers={'Authorization': f'Bearer {relay_tok}', 'User-Agent': UA},
+                )
+                with urllib.request.urlopen(r_req, timeout=22) as r_resp:
+                    body = r_resp.read(1_500_000).decode('utf-8', errors='replace')
+                    status = r_resp.status
+            except (urllib.error.URLError, TimeoutError, OSError):
+                return 0, []
+        else:
+            return 0, []
 
     links: list[tuple[str, str]] = []
     for m in LINK_RE.finditer(body):
