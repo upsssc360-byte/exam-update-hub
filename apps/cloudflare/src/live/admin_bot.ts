@@ -508,11 +508,11 @@ async function executeAgentTool(
   }
 
   if (tool === 'get_recent_notices') {
-    const limit = Math.min(15, Math.max(1, Number(args.limit ?? 10) || 10));
+    const limit = Math.min(30, Math.max(1, Number(args.limit ?? 15) || 15));
     const res = await db
-      .prepare("SELECT portal_id, title, url, created_at FROM live_seen_notices WHERE kind = 'url' ORDER BY created_at DESC LIMIT ?")
+      .prepare("SELECT portal_id, title, url, seen_at FROM live_seen_notices WHERE kind = 'url' ORDER BY seen_at DESC LIMIT ?")
       .bind(limit)
-      .all<{ portal_id: string; title: string; url: string; created_at: string }>();
+      .all<{ portal_id: string; title: string; url: string; seen_at: string }>();
     return JSON.stringify({ notices: res.results ?? [] });
   }
 
@@ -538,8 +538,15 @@ async function executeAgentTool(
   if (tool === 'publish_group_post_now') {
     const headline = String(args.headline ?? '').trim();
     const bullets = Array.isArray(args.bullets) ? args.bullets.map(String) : [];
+    const linkUrl = String(args.url ?? '').trim();
     if (!headline) return JSON.stringify({ ok: false, error: 'headline required' });
-    const caption = formatGroupCaption(headline, bullets);
+    let caption = formatGroupCaption(headline, bullets);
+    if (linkUrl.startsWith('http://') || linkUrl.startsWith('https://')) {
+      caption = caption.replace(
+        '<blockquote>https://t.me/examhubindia1</blockquote>',
+        `🔗 <a href="${escapeHtml(linkUrl)}">आधिकारिक लिंक देखें</a>\n<blockquote>https://t.me/examhubindia1</blockquote>`,
+      );
+    }
     const res = await tgApi(token, 'sendMessage', {
       chat_id: groupChatId,
       text: caption,
