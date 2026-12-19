@@ -9,6 +9,7 @@ import html
 import http.client
 import json
 import os
+import random
 import re
 import ssl
 import sys
@@ -456,7 +457,7 @@ def main() -> int:
                     known.add(topic_hash)
                     sent += 1
                     print(f'PUBLISHED (ai={summary.used_ai}): {org} -> {summary.headline[:80]}')
-                    time.sleep(1.2)
+                    time.sleep(random.uniform(65.0, 95.0))
 
     state_path.parent.mkdir(parents=True, exist_ok=True)
     state_path.write_text(json.dumps({'hashes': sorted(known)[-10000:]}))

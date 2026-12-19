@@ -19,7 +19,9 @@ from __future__ import annotations
 import html
 import json
 import os
+import random
 import re
+import time
 import ssl
 import subprocess
 import sys
@@ -28,13 +30,7 @@ import urllib.parse
 import urllib.request
 from datetime import UTC, datetime, timedelta
 
-from pathlib import Path
-
-_REPO_ROOT = str(Path(__file__).resolve().parent.parent)
-if _REPO_ROOT not in sys.path:
-    sys.path.insert(0, _REPO_ROOT)
-
-from scripts.publish_pdf_notice import is_stale_pre_today  # noqa: E402
+from scripts.publish_pdf_notice import is_stale_pre_today
 
 UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
 WORKER_SYNC_URL = 'https://exam-update-hub-prod-worker.ahs864260.workers.dev/api/internal/hybrid-sync'
@@ -615,18 +611,31 @@ def main() -> int:
                 pdf_batch = [it for it in batch if PDF_URL_RE.search(it['url'])]
                 non_pdf_batch = [it for it in batch if not PDF_URL_RE.search(it['url'])]
 
+                def _human_pace_sleep() -> None:
+                    if total_published > 0:
+                        delay = random.uniform(65.0, 95.0)
+                        print(f'[{pid}] Anti-ban human pacing: sleeping {delay:.1f}s before next post...')
+                        time.sleep(delay)
+
                 if len(pdf_batch) >= 2:
+                    _human_pace_sleep()
                     if publish_album_via_script(org, pdf_batch[0]['title'], [it['url'] for it in pdf_batch]):
                         for it in pdf_batch:
                             published_records.append({'title': it['title'], 'url': it['url'], 'kind': 'url'})
                         total_published += 1
                 else:
                     for it in pdf_batch:
+                        if total_published >= 4:
+                            break
+                        _human_pace_sleep()
                         if publish_visual_via_script(org, it['title'], it['url']):
                             published_records.append({'title': it['title'], 'url': it['url'], 'kind': 'url'})
                             total_published += 1
 
                 for item in non_pdf_batch[:4]:
+                    if total_published >= 4:
+                        break
+                    _human_pace_sleep()
                     if publish_visual_via_script(org, item['title'], item['url']):
                         published_records.append({'title': item['title'], 'url': item['url'], 'kind': 'url'})
                         total_published += 1

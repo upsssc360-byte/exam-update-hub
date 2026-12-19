@@ -1043,6 +1043,9 @@ export async function handleHybridSyncRequest(request: Request, env: ModelAEnv &
     if (portalId && org && portalUrl) {
       await recordPortalHealth(db, { id: portalId, org, url: portalUrl, tier: 1 }, status, linksFound, errorMsg);
     }
+    if (!setBaseline && records.some((r) => (r.kind || 'url') === 'url')) {
+      await markGroupPublishTimestamp(db, new Date());
+    }
     for (const r of records.slice(0, 120)) {
       const kind = r.kind || 'url';
       const uHash = await sha256Hex(`${org}|${r.url}`);
@@ -1139,6 +1142,37 @@ async function saveHash(
     )
     .bind(hash, portalId, kind, title.slice(0, 200), url.slice(0, 500))
     .run();
+}
+
+const MIN_AUTOMATED_PUBLISH_GAP_MS = 65_000;
+const LAST_PUBLISH_KEY = 'system:last_group_publish_at';
+
+async function isPublishCooldownActive(db: LiveD1Database, now: Date): Promise<boolean> {
+  try {
+    const row = await db
+      .prepare('SELECT title FROM live_seen_notices WHERE hash = ? LIMIT 1')
+      .bind(LAST_PUBLISH_KEY)
+      .first<{ title?: string }>();
+    if (!row?.title) return false;
+    const lastMs = Date.parse(row.title);
+    if (Number.isNaN(lastMs)) return false;
+    return now.getTime() - lastMs < MIN_AUTOMATED_PUBLISH_GAP_MS;
+  } catch {
+    return false;
+  }
+}
+
+async function markGroupPublishTimestamp(db: LiveD1Database, now: Date): Promise<void> {
+  try {
+    await db
+      .prepare(
+        'INSERT OR REPLACE INTO live_seen_notices (hash, portal_id, kind, title, url) VALUES (?, ?, ?, ?, ?)',
+      )
+      .bind(LAST_PUBLISH_KEY, 'system', 'rate_limit', now.toISOString(), '')
+      .run();
+  } catch {
+    // Non-fatal
+  }
 }
 
 export function isPdfLikeUrl(url: string): boolean {
@@ -1351,8 +1385,9 @@ export async function runModelAScheduledTick(
       }
     }
 
+    let cooldownActive = await isPublishCooldownActive(db, now);
     for (const c of candidates) {
-      if (published >= 2) break; // Anti-spam burst protection (max 2 posts per 1-min tick)
+      if (published >= 1 || cooldownActive) break; // Human-paced anti-ban lock: max 1 post/tick & >=65s global gap
       if (seedOnlyUrls.has(c.absUrl)) continue;
       const uHash = await sha256Hex(`${portal.org}|${c.absUrl}`);
       const tHash = await sha256Hex(`topic|${c.topicKey}`);
@@ -1418,6 +1453,8 @@ export async function runModelAScheduledTick(
         if (dispatched) {
           await saveHash(db, uHash, portal.id, 'url', c.title, targetUrl);
           await saveHash(db, tHash, portal.id, 'topic', c.title, targetUrl);
+          await markGroupPublishTimestamp(db, now);
+          cooldownActive = true;
           published += 1;
           continue;
         }
@@ -1439,6 +1476,8 @@ export async function runModelAScheduledTick(
       if (ok) {
         await saveHash(db, uHash, portal.id, 'url', summary.headline, targetUrl);
         await saveHash(db, tHash, portal.id, 'topic', summary.headline, targetUrl);
+        await markGroupPublishTimestamp(db, now);
+        cooldownActive = true;
         published += 1;
       }
     }
