@@ -197,7 +197,8 @@ export const ALL_EXAM_PORTALS: readonly ExamPortal[] = [
   {
     "id": "up_essc",
     "org": "UPESSC",
-    "url": "https://upessc.up.gov.in/",
+    "url": "https://apply.upessc.org/",
+    "sections": ["https://apply.upessc.org/admit-card", "https://upessc.up.gov.in/"],
     "tier": 1
   },
   {

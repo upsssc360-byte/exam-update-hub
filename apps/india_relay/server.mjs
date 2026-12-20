@@ -22,6 +22,7 @@ const ALLOWED_SUFFIXES = [
   '.ac.in',
   'ibps.in',
   'nabard.org',
+  'upessc.org',
   'allahabadhighcourt.in',
   'delhihighcourt.nic.in',
   'patnahighcourt.gov.in',
