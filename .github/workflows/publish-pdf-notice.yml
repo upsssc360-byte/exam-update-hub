@@ -37,7 +37,6 @@ jobs:
           ADMIN_API_TOKEN: ${{ secrets.ADMIN_API_TOKEN }}
           INDIA_RELAY_TOKEN: ${{ secrets.INDIA_RELAY_TOKEN }}
           INDIA_RELAY_URL: ${{ vars.INDIA_RELAY_URL }}
-          INDIA_RELAY_URL: ${{ vars.INDIA_RELAY_URL }}
           TELEGRAM_EXAM_ALERT_BOT_TOKEN: ${{ secrets.TELEGRAM_EXAM_ALERT_BOT_TOKEN }}
           TELEGRAM_EXAM_CHAT_ID: ${{ vars.TELEGRAM_EXAM_CHAT_ID }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
