@@ -96,7 +96,7 @@ export const ALL_EXAM_PORTALS: readonly ExamPortal[] = [
   {
     "id": "asrb",
     "org": "ASRB",
-    "url": "https://www.asrb.gov.in/",
+    "url": "https://www.asrb.org.in/",
     "tier": 2,
     "sections": [
       "https://www.asrb.org.in/"

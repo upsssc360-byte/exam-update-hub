@@ -143,13 +143,7 @@ HYBRID_PORTALS: list[dict] = [
         'extra_urls': ['https://hpsc.gov.in/en-us/Examination/Results'],
         'js': False,
     },
-    {
-        'id': 'asrb',
-        'org': 'ASRB',
-        'url': 'https://www.asrb.gov.in/',
-        'extra_urls': ['https://www.asrb.org.in/'],
-        'js': False,
-    },
+    {'id': 'asrb', 'org': 'ASRB', 'url': 'https://www.asrb.org.in/', 'js': False},
     {'id': 'cg_psc', 'org': 'CGPSC', 'url': 'https://psc.cg.gov.in/', 'js': False},
     {'id': 'hp_psc', 'org': 'HPPSC', 'url': 'https://www.hppsc.hp.gov.in/hppsc/', 'js': False},
     {'id': 'patna_high_court', 'org': 'Patna High Court', 'url': 'https://patnahighcourt.gov.in/', 'js': False},
@@ -275,7 +269,7 @@ def fetch_http_links(url: str) -> tuple[int, list[tuple[str, str]]]:
     body = ''
     status = 0
     try:
-        with urllib.request.urlopen(req, timeout=10, context=ctx) as resp:
+        with urllib.request.urlopen(req, timeout=6, context=ctx) as resp:
             body = resp.read(1_500_000).decode('utf-8', errors='replace')
             status = resp.status
     except (urllib.error.URLError, TimeoutError, OSError, ssl.SSLError):
@@ -287,7 +281,7 @@ def fetch_http_links(url: str) -> tuple[int, list[tuple[str, str]]]:
                     f'{relay_base}/fetch?url={urllib.parse.quote(url, safe="")}',
                     headers={'Authorization': f'Bearer {relay_tok}', 'Accept-Encoding': 'gzip', 'User-Agent': UA},
                 )
-                with urllib.request.urlopen(r_req, timeout=22) as r_resp:
+                with urllib.request.urlopen(r_req, timeout=12) as r_resp:
                     raw_b = r_resp.read(1_500_000)
                     if 'gzip' in (r_resp.headers.get('Content-Encoding') or '').lower():
                         raw_b = gzip.decompress(raw_b)
@@ -313,7 +307,7 @@ def fetch_http_links(url: str) -> tuple[int, list[tuple[str, str]]]:
 def fetch_playwright_links(browser, url: str) -> tuple[int, list[tuple[str, str]]]:
     page = browser.new_page(user_agent=UA, ignore_https_errors=True)
     try:
-        resp = page.goto(url, wait_until='domcontentloaded', timeout=15000)
+        resp = page.goto(url, wait_until='domcontentloaded', timeout=10000)
         page.wait_for_timeout(2000)
         status = resp.status if resp else 200
         raw = page.eval_on_selector_all(

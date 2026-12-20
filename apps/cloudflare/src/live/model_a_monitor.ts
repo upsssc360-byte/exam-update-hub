@@ -150,9 +150,10 @@ function extractPastOrTodayDatesIso(text: string, todayIso: string): string[] {
   for (const m of text.matchAll(/\b(20\d{2})[./-](\d{1,2})[./-](\d{1,2})\b/g)) {
     addDate(Number(m[1]), Number(m[2]), Number(m[3]));
   }
-  for (const m of text.matchAll(/\b(\d{1,2})\s*(?:st|nd|rd|th)?\s+(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t|tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)[,.]?\s+(20\d{2})\b/gi)) {
+  for (const m of text.matchAll(/\b(\d{1,2})\s*(?:st|nd|rd|th)?\s+(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t|tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)[,.]?\s+(20\d{2}|\d{2})\b/gi)) {
     const mon = MONTH_MAP[m[2].toLowerCase()];
-    if (mon) addDate(Number(m[3]), mon, Number(m[1]));
+    const yr = m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3]);
+    if (mon) addDate(yr, mon, Number(m[1]));
   }
   for (const m of text.matchAll(/\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t|tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+(\d{1,2})(?:st|nd|rd|th)?[,.]?\s+(20\d{2})\b/gi)) {
     const mon = MONTH_MAP[m[1].toLowerCase()];
@@ -293,9 +294,11 @@ export function canonicalTopicKey(org: string, title: string): string {
   return `${org.toLowerCase().trim()}|${base}`;
 }
 
+const TEMPLATE_OR_UI_GARBAGE_RE = /\{\{|\}\}|\|\s*translate|\bsetting_hm\b|\bsitesettings\b/i;
+
 export function isGenericAnchor(title: string): boolean {
   const cleaned = cleanRawTitle(title);
-  return cleaned.length < 8 || GENERIC_LINK_RE.test(cleaned);
+  return cleaned.length < 8 || GENERIC_LINK_RE.test(cleaned) || TEMPLATE_OR_UI_GARBAGE_RE.test(cleaned);
 }
 
 function decodeBasicEntities(s: string): string {
@@ -1447,7 +1450,7 @@ export async function runModelAScheduledTick(
             const destHtml = await resp.text().catch(() => '');
             pageText = extractVisibleHtmlText(destHtml);
             const embPdf = findEmbeddedPdfUrl(destHtml, c.absUrl);
-            if (embPdf) {
+            if (embPdf && !isStalePreTodayNotice('', embPdf, '', now)) {
               const pdfResp = await fetchWithTimeout(embPdf, 10_000);
               if (pdfResp) {
                 const buf = new Uint8Array(await pdfResp.arrayBuffer());

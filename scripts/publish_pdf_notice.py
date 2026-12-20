@@ -69,13 +69,14 @@ def _extract_past_or_today_dates(text: str, today_iso: str) -> list[str]:
     for m in re.finditer(r'\b(20\d{2})[./-](\d{1,2})[./-](\d{1,2})\b', text):
         _add(int(m.group(1)), int(m.group(2)), int(m.group(3)))
     for m in re.finditer(
-        r'\b(\d{1,2})\s*(?:st|nd|rd|th)?\s+(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t|tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)[,.]?\s+(20\d{2})\b',
+        r'\b(\d{1,2})\s*(?:st|nd|rd|th)?\s+(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t|tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)[,.]?\s+(20\d{2}|\d{2})\b',
         text,
         re.IGNORECASE,
     ):
         mon = _MONTH_NUM.get(m.group(2).lower())
         if mon:
-            _add(int(m.group(3)), mon, int(m.group(1)))
+            yr = 2000 + int(m.group(3)) if len(m.group(3)) == 2 else int(m.group(3))
+            _add(yr, mon, int(m.group(1)))
     for m in re.finditer(
         r'\b(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t|tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+(\d{1,2})(?:st|nd|rd|th)?[,.]?\s+(20\d{2})\b',
         text,
@@ -366,6 +367,12 @@ def main() -> int:
     allowed_hosts = build_allowed_hosts(load_all_portals())
     target_url = args.notice_url.strip()
 
+    if re.search(r'\{\{|\}\}|\|\s*translate|\bsetting_hm\b', args.title, re.IGNORECASE) or re.search(
+        r'#(?:sitesettings|main|content|skip|top|nav|footer|header)\b', target_url, re.IGNORECASE
+    ):
+        print(f'SKIPPED_TEMPLATE_OR_UI_GARBAGE org={args.org} title={args.title[:70]} url={target_url[:80]}')
+        return 0
+
     stale_meta, stale_meta_ref = is_stale_pre_today(args.title, target_url)
     if stale_meta:
         print(f'SKIPPED_STALE_PRE_TODAY org={args.org} date={stale_meta_ref} title={args.title[:70]}')
@@ -431,7 +438,8 @@ def main() -> int:
                 shot_path,
                 allowed_hosts,
             )
-            if embedded_pdf:
+            emb_stale, _ = is_stale_pre_today('', embedded_pdf) if embedded_pdf else (False, '')
+            if embedded_pdf and not emb_stale:
                 emb_bytes = _download_official_pdf(embedded_pdf, allowed_hosts)
                 if emb_bytes:
                     is_pdf = True
