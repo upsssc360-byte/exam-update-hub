@@ -1593,6 +1593,7 @@ export async function runModelAScheduledTick(
   const ist = getIstClock(now);
   if (ist.minute % 30 === 0) {
     await runWatchdogCheck(env, db).catch(() => undefined);
+    await maybeDispatchHybridScanner(env, db, now).catch(() => undefined);
   }
   if ((ist.hour === 8 && ist.minute === 30) || (ist.hour === 21 && ist.minute === 0)) {
     await runDailyRemindersAndDigest(env, db, token, chatId, now).catch(() => undefined);
@@ -1696,5 +1697,56 @@ async function runDailyRemindersAndDigest(
         .bind(digestKey, JSON.stringify({ count: items.length }), exp)
         .run();
     }
+  }
+}
+
+
+async function maybeDispatchHybridScanner(
+  env: ModelAEnv,
+  db: LiveD1Database,
+  now: Date,
+): Promise<boolean> {
+  const ghToken = (env.GH_PERSONAL_ACCESS_TOKEN ?? '').trim();
+  if (!ghToken) return false;
+  const nowSec = Math.floor(now.getTime() / 1000);
+  const stateKey = 'system:last_hybrid_dispatch_at';
+  const prev = await db
+    .prepare('SELECT expires_at FROM ai_model_state WHERE state_key = ? LIMIT 1')
+    .bind(stateKey)
+    .first<{ expires_at?: number }>();
+  if (prev && Number(prev.expires_at ?? 0) > nowSec) return false;
+
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 8000);
+  try {
+    const resp = await fetch(
+      'https://api.github.com/repos/upsssc360-byte/exam-update-hub/actions/workflows/hybrid-blocked-scanner.yml/dispatches',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${ghToken}`,
+          Accept: 'application/vnd.github+json',
+          'Content-Type': 'application/json',
+          'User-Agent': UA,
+        },
+        body: JSON.stringify({
+          ref: 'main',
+          inputs: { force_run: 'false' },
+        }),
+        signal: ctrl.signal,
+      },
+    );
+    clearTimeout(timer);
+    if (resp.status === 204 || resp.ok) {
+      await db
+        .prepare('INSERT OR REPLACE INTO ai_model_state (state_key, value_json, expires_at) VALUES (?, ?, ?)')
+        .bind(stateKey, JSON.stringify({ dispatched_at: now.toISOString() }), nowSec + 28 * 60)
+        .run();
+      return true;
+    }
+    return false;
+  } catch {
+    clearTimeout(timer);
+    return false;
   }
 }
