@@ -12,8 +12,8 @@ import {
 import { ALL_EXAM_PORTALS } from '../../apps/cloudflare/src/live/portals';
 
 describe('Model A Cloudflare Real-Time Monitor', () => {
-  it('loads all 29 focused competitive exam portals and rotates Tier 1 every 2 minutes', () => {
-    expect(ALL_EXAM_PORTALS.length).toBe(29);
+  it('loads all 30 focused competitive exam portals and rotates Tier 1 every 2 minutes', () => {
+    expect(ALL_EXAM_PORTALS.length).toBe(30);
     expect(ALL_EXAM_PORTALS.some((p) => p.id === 'sbi' || p.id === 'rbi' || p.id === 'india_post')).toBe(false);
     expect(ALL_EXAM_PORTALS.find((p) => p.id === 'ssc')?.sections?.length).toBeGreaterThanOrEqual(2);
     const evenBatch = selectPortalsForMinute(new Date('2026-12-18T05:30:00Z')); // 11:00 IST (even)
@@ -68,7 +68,8 @@ describe('Model A Cloudflare Real-Time Monitor', () => {
 
   it('blocks pre-today historical notices while allowing today IST notices', () => {
     const now = new Date('2026-12-18T15:00:00Z'); // 20:30 IST on 2026-12-18
-    expect(isStalePreTodayNotice('Result dated 17-12-2026', 'https://ssc.gov.in/a.pdf', '', now)).toBe(true);
+    expect(isStalePreTodayNotice('Result dated 16-12-2026', 'https://ssc.gov.in/a.pdf', '', now)).toBe(true);
+    expect(isStalePreTodayNotice('Result dated 17-12-2026', 'https://ssc.gov.in/a.pdf', '', now)).toBe(false);
     expect(isStalePreTodayNotice('Old Notice 2025', 'https://sci.gov.in/notice_2025.pdf', '', now)).toBe(true);
     expect(isStalePreTodayNotice('Notice', 'https://uppsc.up.nic.in/a.pdf', 'Dated: 04.12.2026', now)).toBe(true);
     expect(isStalePreTodayNotice('Result 18-12-2026', 'https://ssc.gov.in/18122026.pdf', '', now)).toBe(false);

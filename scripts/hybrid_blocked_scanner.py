@@ -42,8 +42,8 @@ UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like 
 WORKER_SYNC_URL = 'https://exam-update-hub-prod-worker.ahs864260.workers.dev/api/internal/hybrid-sync'
 DEFAULT_GROUP_CHAT = '-1005681917446'
 
-GEMINI_MODELS = ['gemini-3.8-flash', 'gemini-4-hydrogen', 'gemini-3.6-flash', 'gemini-2.5-flash']
-GROQ_MODELS = ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'llama-3.3-70b-versatile']
+GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash', 'gemini-3.6-flash']
+GROQ_MODELS = ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'openai/gpt-oss-120b']
 
 NOISE_RE = re.compile(
     r'\b(?:tender|niq|nit\s+no|quotation|rfp|transfer\s+order|posting\s+order|pension|'
@@ -124,7 +124,7 @@ HYBRID_PORTALS: list[dict] = [
         'js': False,
     },
     {'id': 'nabard', 'org': 'NABARD', 'url': 'https://www.nabard.org/careers-notices1.aspx?cid=693&id=26', 'js': False},
-    {'id': 'epfo', 'org': 'EPFO', 'url': 'https://www.epfindia.gov.in/site_en/Recruitments.php', 'js': False},
+    {'id': 'epfo', 'org': 'EPFO', 'url': 'https://pmvbry.epfindia.gov.in/archive-recruitments/', 'js': False},
     {
         'id': 'up_sssc',
         'org': 'UPSSSC',
@@ -145,10 +145,11 @@ HYBRID_PORTALS: list[dict] = [
     {
         'id': 'hr_psc',
         'org': 'HPSC',
-        'url': 'https://hpsc.gov.in/en-us/',
+        'url': 'https://hpsc.gov.in/',
         'extra_urls': ['https://hpsc.gov.in/en-us/Examination/Results'],
         'js': False,
     },
+    {'id': 'hr_sssc', 'org': 'HSSC', 'url': 'https://hssc.gov.in/', 'js': False},
     {'id': 'asrb', 'org': 'ASRB', 'url': 'https://www.asrb.org.in/', 'js': False},
     {'id': 'cg_psc', 'org': 'CGPSC', 'url': 'https://psc.cg.gov.in/', 'js': False},
     {'id': 'hp_psc', 'org': 'HPPSC', 'url': 'https://www.hppsc.hp.gov.in/hppsc/', 'js': False},

@@ -9,17 +9,17 @@ const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML,
 const DEFAULT_ADMIN_ID = '1138783169';
 
 export const DEFAULT_GEMINI_MODELS = [
-  'gemini-3.8-flash',
-  'gemini-4-hydrogen',
-  'gemini-3.6-flash',
   'gemini-2.5-flash',
+  'gemini-2.5-flash-lite',
+  'gemini-2.0-flash',
+  'gemini-3.6-flash',
 ] as const;
 
 export const DEFAULT_GROQ_MODELS = [
+  'llama-3.3-70b-versatile',
+  'llama-3.1-8b-instant',
   'openai/gpt-oss-120b',
   'openai/gpt-oss-20b',
-  'qwen/qwen3.8-27b',
-  'llama-3.3-70b-versatile',
 ] as const;
 
 export async function ensureAgentTables(db: LiveD1Database): Promise<void> {
@@ -142,7 +142,7 @@ export async function getActiveGeminiModels(db: LiveD1Database, apiKey: string):
 
   try {
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 8000);
+    const timer = setTimeout(() => ctrl.abort(), 3500);
     const resp = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`,
       { headers: { 'User-Agent': UA }, signal: ctrl.signal },
@@ -193,7 +193,7 @@ export async function getActiveGroqModels(db: LiveD1Database, apiKey: string): P
 
   try {
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 8000);
+    const timer = setTimeout(() => ctrl.abort(), 3500);
     const resp = await fetch('https://api.groq.com/openai/v1/models', {
       headers: { Authorization: `Bearer ${apiKey}`, 'User-Agent': UA },
       signal: ctrl.signal,
@@ -227,7 +227,7 @@ async function discoverAlternativeNoticeUrl(portalUrl: string): Promise<string> 
   try {
     const origin = new URL(portalUrl).origin;
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 8000);
+    const timer = setTimeout(() => ctrl.abort(), 3500);
     const resp = await fetch(origin, {
       headers: {
         'User-Agent': UA,
@@ -276,9 +276,9 @@ export async function runWatchdogCheck(
       `SELECT h.portal_id, h.org, h.url, h.last_status, h.last_error, h.consecutive_failures
        FROM live_portal_health h
        INNER JOIN live_portals p ON p.id = h.portal_id AND p.enabled = 1
-       WHERE h.consecutive_failures >= 5
+       WHERE h.consecutive_failures >= 15
        ORDER BY h.consecutive_failures DESC
-       LIMIT 3`,
+       LIMIT 2`,
     )
     .all<{
       portal_id: string;
@@ -298,7 +298,7 @@ export async function runWatchdogCheck(
       .prepare('SELECT last_alert_at FROM watchdog_alerts WHERE portal_id = ? LIMIT 1')
       .bind(row.portal_id)
       .first<{ last_alert_at?: number }>();
-    if (prev && nowSec - Number(prev.last_alert_at ?? 0) < 12 * 3600) {
+    if (prev && nowSec - Number(prev.last_alert_at ?? 0) < 48 * 3600) {
       continue;
     }
 

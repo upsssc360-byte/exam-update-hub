@@ -84,8 +84,11 @@ export const ALL_EXAM_PORTALS: readonly ExamPortal[] = [
   {
     "id": "epfo",
     "org": "EPFO",
-    "url": "https://www.epfindia.gov.in/site_en/Recruitments.php",
-    "tier": 2
+    "url": "https://pmvbry.epfindia.gov.in/archive-recruitments/",
+    "tier": 2,
+    "sections": [
+      "https://www.epfindia.gov.in/"
+    ]
   },
   {
     "id": "icar",
@@ -124,11 +127,17 @@ export const ALL_EXAM_PORTALS: readonly ExamPortal[] = [
   {
     "id": "hr_psc",
     "org": "HPSC",
-    "url": "https://hpsc.gov.in/en-us/",
+    "url": "https://hpsc.gov.in/",
     "tier": 2,
     "sections": [
       "https://hpsc.gov.in/en-us/Examination/Results"
     ]
+  },
+  {
+    "id": "hr_sssc",
+    "org": "HSSC",
+    "url": "https://hssc.gov.in/",
+    "tier": 2
   },
   {
     "id": "hp_psc",

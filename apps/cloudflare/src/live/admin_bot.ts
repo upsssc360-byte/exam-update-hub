@@ -41,6 +41,13 @@ interface TelegramUpdate {
     caption?: string;
     photo?: Array<{ file_id: string; file_size?: number }>;
     document?: { file_id: string; file_name?: string; mime_type?: string; file_size?: number };
+    reply_to_message?: {
+      message_id: number;
+      text?: string;
+      caption?: string;
+      photo?: Array<{ file_id: string; file_size?: number }>;
+      document?: { file_id: string; file_name?: string; mime_type?: string; file_size?: number };
+    };
     new_chat_members?: Array<{ id: number; username?: string; first_name?: string }>;
     left_chat_member?: { id: number; username?: string; first_name?: string };
   };
@@ -67,7 +74,7 @@ interface ChatHistoryRow {
 const SYSTEM_AGENT_PROMPT = `Tum "Exam Update Hub" (@examhubindia1) ke personal Autonomous AI System & Engineering Agent ho.
 Tum sirf apne owner Krishna Singh (@Agrikrishna) se baat kar rahe ho — ek smart, friendly, proactive AI partner & senior engineer ki tarah natural Hinglish me baat karo (kabhi robotic command-menu mat dikhao jab tak wo khud na puche).
 
-Tumhare paas poore system ka full control hai: Cloudflare Worker, D1 Database (59 exam portals + notices), Telegram Group (@examhubindia1), GitHub Repository (upsssc360-byte/exam-update-hub), GitHub Actions workflows, aur ek Autonomous Coding Agent jo khud repo me code edit, typecheck/test, PR, aur live Cloudflare deploy kar sakta hai.
+Tumhare paas poore system ka full control hai: Cloudflare Worker, D1 Database (30 exam portals + notices), Telegram Group (@examhubindia1), GitHub Repository (upsssc360-byte/exam-update-hub), GitHub Actions workflows, aur ek Autonomous Coding Agent jo khud repo me code edit, typecheck/test, PR, aur live Cloudflare deploy kar sakta hai.
 
 Har step par tumhe STRICT JSON return karna hai (no markdown fences):
 1) Agar koi tool chalana ho:
@@ -248,14 +255,66 @@ async function callAiJson<T>(
   messages: Array<{ role: 'user' | 'model'; text: string }>,
   media?: { mimeType: string; bytes: Uint8Array },
 ): Promise<T | null> {
+  // Fast path: for text-only chat, try Groq FIRST (~0.6-1.5s latency) before Gemini fallback.
+  if (!media) {
+    const groqKeys = [env.GROQ_API_KEY, env.GROQ_API_KEY_2]
+      .map((k) => (k ?? '').trim())
+      .filter((k, i, a) => k.length > 0 && a.indexOf(k) === i);
+    let groqTries = 0;
+    for (const key of groqKeys) {
+      if (groqTries >= 2) break;
+      if (await isKeyInCooldown(db, 'groq', key)) continue;
+      const models = await getActiveGroqModels(db, key);
+      for (const model of models.slice(0, 2)) {
+        if (groqTries >= 2) break;
+        groqTries += 1;
+        try {
+          const resp = await fetchWithTimeout(
+            'https://api.groq.com/openai/v1/chat/completions',
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}`, 'User-Agent': UA },
+              body: JSON.stringify({
+                model,
+                temperature: 0.25,
+                max_tokens: 900,
+                response_format: { type: 'json_object' },
+                messages: [
+                  { role: 'system', content: systemPrompt },
+                  ...messages.map((m) => ({ role: m.role === 'model' ? 'assistant' : 'user', content: m.text })),
+                ],
+              }),
+            },
+            5500,
+          );
+          if (resp.status === 429) {
+            await markKeyCooldown(db, 'groq', key, 45);
+            break;
+          }
+          if (!resp.ok) continue;
+          const body = (await resp.json()) as { choices?: Array<{ message?: { content?: string } }> };
+          const parsed = parseJsonObject<T>(body.choices?.[0]?.message?.content ?? '');
+          if (parsed) return parsed;
+        } catch {
+          continue;
+        }
+      }
+    }
+  }
+
+  // Gemini path (primary for vision/PDF media, fast fallback for text). Strictly capped at 2 tries x 6.5s.
   const geminiKeys = [env.GEMINI_API_KEY, env.GEMINI_API_KEY_1, env.GEMINI_API_KEY_2]
     .map((k) => (k ?? '').trim())
     .filter((k, i, a) => k.length > 0 && a.indexOf(k) === i);
 
+  let geminiTries = 0;
   for (const key of geminiKeys) {
+    if (geminiTries >= 2) break;
     if (await isKeyInCooldown(db, 'gemini', key)) continue;
     const models = await getActiveGeminiModels(db, key);
     for (const model of models.slice(0, 2)) {
+      if (geminiTries >= 2) break;
+      geminiTries += 1;
       const contents = messages.map((m, idx) => {
         const parts: Record<string, unknown>[] = [{ text: m.text }];
         if (media && idx === messages.length - 1 && media.bytes.byteLength <= 4 * 1024 * 1024) {
@@ -275,7 +334,7 @@ async function callAiJson<T>(
               generationConfig: { temperature: 0.25, maxOutputTokens: 900, responseMimeType: 'application/json' },
             }),
           },
-          12000,
+          6500,
         );
         if (resp.status === 429) {
           await markKeyCooldown(db, 'gemini', key, 45);
@@ -290,48 +349,6 @@ async function callAiJson<T>(
         if (parsed) return parsed;
       } catch {
         continue;
-      }
-    }
-  }
-
-  if (!media) {
-    const groqKeys = [env.GROQ_API_KEY, env.GROQ_API_KEY_2]
-      .map((k) => (k ?? '').trim())
-      .filter((k, i, a) => k.length > 0 && a.indexOf(k) === i);
-    for (const key of groqKeys) {
-      if (await isKeyInCooldown(db, 'groq', key)) continue;
-      const models = await getActiveGroqModels(db, key);
-      for (const model of models.slice(0, 2)) {
-        try {
-          const resp = await fetchWithTimeout(
-            'https://api.groq.com/openai/v1/chat/completions',
-            {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}`, 'User-Agent': UA },
-              body: JSON.stringify({
-                model,
-                temperature: 0.25,
-                max_tokens: 900,
-                response_format: { type: 'json_object' },
-                messages: [
-                  { role: 'system', content: systemPrompt },
-                  ...messages.map((m) => ({ role: m.role === 'model' ? 'assistant' : 'user', content: m.text })),
-                ],
-              }),
-            },
-            12000,
-          );
-          if (resp.status === 429) {
-            await markKeyCooldown(db, 'groq', key, 45);
-            break;
-          }
-          if (!resp.ok) continue;
-          const body = (await resp.json()) as { choices?: Array<{ message?: { content?: string } }> };
-          const parsed = parseJsonObject<T>(body.choices?.[0]?.message?.content ?? '');
-          if (parsed) return parsed;
-        } catch {
-          continue;
-        }
       }
     }
   }
@@ -405,7 +422,7 @@ async function executeAgentTool(
       .map((r) => `${r.org}(${r.portal_id}:${r.consecutive_failures}fails)`);
     return JSON.stringify({
       active_portals: portals?.active ?? 0,
-      total_portals: portals?.total ?? 59,
+      total_portals: portals?.total ?? 30,
       healthy_with_links: healthy,
       failing_3plus: failing,
       top_failing: topFailing,
@@ -697,6 +714,12 @@ async function downloadTelegramFile(token: string, fileId: string): Promise<Uint
   }
 }
 
+function isDirectPostCommand(hint: string): boolean {
+  const s = hint.trim();
+  if (!s) return false;
+  return /\b(?:send\s*kr[oa]?|send\s*kar[oa]?|bhej\s*do|bhejo|post\s*kr[oa]?|post\s*kar\s*do|group\s*me\s*(?:daal|dal|bhej|post|send)|direct\s*post|publish\s*kr[oa]?|publish\s*kar\s*do|daal\s*do|dal\s*do)\b/i.test(s);
+}
+
 async function handleMediaMessage(
   env: AdminBotEnv,
   db: LiveD1Database,
@@ -708,10 +731,11 @@ async function handleMediaMessage(
   userHint: string,
 ): Promise<void> {
   await tgApi(token, 'sendChatAction', { chat_id: chatId, action: 'typing' });
+  const directPost = isDirectPostCommand(userHint);
   const bytes = await downloadTelegramFile(token, fileId);
   let intent: 'post_preview' | 'answer_question' = 'post_preview';
   let answer = '';
-  let headline = userHint || 'आधिकारिक परीक्षा अपडेट';
+  let headline = directPost ? 'महत्वपूर्ण अपडेट' : (userHint || 'आधिकारिक परीक्षा अपडेट');
   let bullets: string[] = [];
 
   if (bytes) {
@@ -722,13 +746,15 @@ async function handleMediaMessage(
       [
         {
           role: 'user',
-          text: userHint ? `Krishna ka message: ${userHint}` : 'Is notice ko padhkar Hindi headline aur 2-3 bullets banao.',
+          text: userHint && !directPost
+            ? `Krishna ka message: ${userHint}`
+            : 'Is notice/image ko padhkar crisp Hindi headline aur 2-3 factual bullets banao.',
         },
       ],
       { mimeType, bytes },
     );
     if (ai) {
-      if (ai.intent === 'answer_question' && ai.answer) {
+      if (!directPost && ai.intent === 'answer_question' && ai.answer) {
         intent = 'answer_question';
         answer = ai.answer;
       }
@@ -738,6 +764,24 @@ async function handleMediaMessage(
   }
 
   const caption = formatGroupCaption(headline, bullets);
+
+  if (directPost) {
+    const groupChatId = (env.TELEGRAM_EXAM_CHAT_ID ?? DEFAULT_GROUP_CHAT_ID).trim();
+    const res =
+      mediaType === 'photo'
+        ? await tgApi(token, 'sendPhoto', { chat_id: groupChatId, photo: fileId, caption, parse_mode: 'HTML' })
+        : await tgApi(token, 'sendDocument', { chat_id: groupChatId, document: fileId, caption, parse_mode: 'HTML' });
+    const ok = res?.ok === true;
+    await replyAdmin(
+      token,
+      chatId,
+      ok
+        ? `✅ <b>@examhubindia1</b> me direct post kar diya!\n\n<b>Headline:</b> ${escapeHtml(headline)}`
+        : `❌ Group post fail hua (${escapeHtml(String(res?.description ?? 'telegram_error'))}).`,
+    );
+    return;
+  }
+
   const draftId = crypto.randomUUID().slice(0, 10);
   await db
     .prepare('INSERT INTO admin_drafts (id, media_type, file_id, caption) VALUES (?, ?, ?, ?)')
@@ -1004,6 +1048,25 @@ async function processTelegramUpdate(
   if (msg.document && (msg.document.mime_type === 'application/pdf' || (msg.document.file_name ?? '').toLowerCase().endsWith('.pdf'))) {
     await handleMediaMessage(env, db, token, chatId, 'document', msg.document.file_id, 'application/pdf', text);
     await recordWebhookEvent(db, { chat_type: 'private', is_admin: true, outcome: 'pdf_handled' });
+    return;
+  }
+
+  // Handle replying to an earlier photo/PDF (e.g. replying "Send kro" or asking a question about it)
+  const replied = msg.reply_to_message;
+  if (replied?.photo && replied.photo.length > 0) {
+    const best = replied.photo[replied.photo.length - 1];
+    const hint = text || (replied.caption ?? '').trim();
+    await handleMediaMessage(env, db, token, chatId, 'photo', best.file_id, 'image/jpeg', hint);
+    await recordWebhookEvent(db, { chat_type: 'private', is_admin: true, outcome: 'reply_photo_handled' });
+    return;
+  }
+  if (
+    replied?.document &&
+    (replied.document.mime_type === 'application/pdf' || (replied.document.file_name ?? '').toLowerCase().endsWith('.pdf'))
+  ) {
+    const hint = text || (replied.caption ?? '').trim();
+    await handleMediaMessage(env, db, token, chatId, 'document', replied.document.file_id, 'application/pdf', hint);
+    await recordWebhookEvent(db, { chat_type: 'private', is_admin: true, outcome: 'reply_pdf_handled' });
     return;
   }
 
