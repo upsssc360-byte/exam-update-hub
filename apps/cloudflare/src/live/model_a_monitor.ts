@@ -1247,19 +1247,11 @@ async function saveHash(
     .run();
 }
 
-const MIN_AUTOMATED_PUBLISH_GAP_MS = 480_000; // 8 min base + up to 6 min human jitter (8-14 min spacing)
-const MAX_DAILY_AUTOMATED_POSTS = 14; // Human-like daily ceiling to prevent Telegram spam triggers
+const MIN_AUTOMATED_PUBLISH_GAP_MS = 480_000; // 8 min base + up to 6 min human jitter (8-14 min spacing, no daily cap)
 const LAST_PUBLISH_KEY = 'system:last_group_publish_at';
 
 async function isPublishCooldownActive(db: LiveD1Database, now: Date): Promise<boolean> {
   try {
-    const todayKey = `system:daily_post_count:${istDateIso(now, 0)}`;
-    const dailyRow = await db
-      .prepare('SELECT title FROM live_seen_notices WHERE hash = ? LIMIT 1')
-      .bind(todayKey)
-      .first<{ title?: string }>();
-    if (Number(dailyRow?.title ?? 0) >= MAX_DAILY_AUTOMATED_POSTS) return true;
-
     const row = await db
       .prepare('SELECT title FROM live_seen_notices WHERE hash = ? LIMIT 1')
       .bind(LAST_PUBLISH_KEY)
@@ -1282,18 +1274,6 @@ async function markGroupPublishTimestamp(db: LiveD1Database, now: Date): Promise
         'INSERT OR REPLACE INTO live_seen_notices (hash, portal_id, kind, title, url) VALUES (?, ?, ?, ?, ?)',
       )
       .bind(LAST_PUBLISH_KEY, 'system', 'rate_limit', now.toISOString(), '')
-      .run();
-    const todayKey = `system:daily_post_count:${istDateIso(now, 0)}`;
-    const cur = await db
-      .prepare('SELECT title FROM live_seen_notices WHERE hash = ? LIMIT 1')
-      .bind(todayKey)
-      .first<{ title?: string }>();
-    const nextCount = Number(cur?.title ?? 0) + 1;
-    await db
-      .prepare(
-        'INSERT OR REPLACE INTO live_seen_notices (hash, portal_id, kind, title, url) VALUES (?, ?, ?, ?, ?)',
-      )
-      .bind(todayKey, 'system', 'rate_limit', String(nextCount), '')
       .run();
   } catch {
     // Non-fatal

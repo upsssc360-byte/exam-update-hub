@@ -36,7 +36,7 @@ _REPO_ROOT = str(Path(__file__).resolve().parent.parent)
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
-from scripts.publish_pdf_notice import is_stale_pre_today
+from scripts.publish_pdf_notice import is_stale_pre_today  # noqa: E402
 
 UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
 WORKER_SYNC_URL = 'https://exam-update-hub-prod-worker.ahs864260.workers.dev/api/internal/hybrid-sync'
@@ -154,6 +154,21 @@ HYBRID_PORTALS: list[dict] = [
     {'id': 'cg_psc', 'org': 'CGPSC', 'url': 'https://psc.cg.gov.in/', 'js': False},
     {'id': 'hp_psc', 'org': 'HPPSC', 'url': 'https://www.hppsc.hp.gov.in/hppsc/', 'js': False},
     {'id': 'patna_high_court', 'org': 'Patna High Court', 'url': 'https://patnahighcourt.gov.in/', 'js': False},
+    # Verified National Expansion Portals (exact notice-board & careers sections)
+    {'id': 'bssc', 'org': 'BSSC', 'url': 'https://bssc.bihar.gov.in/NoticeBoard.htm', 'extra_urls': ['https://bssc.bihar.gov.in/'], 'js': False},
+    {'id': 'mpesb', 'org': 'MPESB', 'url': 'https://esb.mp.gov.in/', 'js': False},
+    {'id': 'rssb', 'org': 'RSMSSB', 'url': 'https://rsmssb.rajasthan.gov.in/page?menuName=Home', 'extra_urls': ['https://rsmssb.rajasthan.gov.in/page?menuName=xSUMQBu0V74='], 'js': False},
+    {'id': 'jkssb', 'org': 'JKSSB', 'url': 'https://jkssb.nic.in/WhatsNew.html', 'js': False},
+    {'id': 'wbpsc', 'org': 'WBPSC', 'url': 'https://psc.wb.gov.in/notification_announcement.jsp', 'extra_urls': ['https://psc.wb.gov.in/advertisement.jsp', 'https://psc.wb.gov.in/results.jsp'], 'js': False},
+    {'id': 'psssb', 'org': 'PSSSB', 'url': 'https://sssb.punjab.gov.in/rules-notifications/', 'extra_urls': ['https://sssb.punjab.gov.in/previous-results/'], 'js': False},
+    {'id': 'ossc', 'org': 'OSSC', 'url': 'https://www.ossc.gov.in/Public/OSSC/Default.aspx', 'js': False},
+    {'id': 'osssc', 'org': 'OSSSC', 'url': 'https://osssc.gov.in/Public/OSSSC/Default.aspx', 'js': False},
+    {'id': 'rbi', 'org': 'RBI Opportunities', 'url': 'https://opportunities.rbi.org.in/Scripts/Vacancies.aspx', 'js': True},
+    {'id': 'lic', 'org': 'LIC Careers', 'url': 'https://licindia.in/careers', 'extra_urls': ['https://licindia.in/web/guest/notices'], 'js': True},
+    {'id': 'aai', 'org': 'AAI', 'url': 'https://www.aai.aero/en/careers/recruitment', 'js': True},
+    {'id': 'fssai', 'org': 'FSSAI', 'url': 'https://www.fssai.gov.in/jobs@fssai.php', 'js': True},
+    {'id': 'drdo_rac', 'org': 'DRDO RAC', 'url': 'https://rac.gov.in/content.php?lang=en&id=39', 'extra_urls': ['https://rac.gov.in/content.php?lang=en&id=62'], 'js': False},
+    {'id': 'nvs', 'org': 'NVS', 'url': 'https://navodaya.gov.in/nvs/en/Recruitment/Notification-Vacancies/', 'js': True},
 ]
 
 
