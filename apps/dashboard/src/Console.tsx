@@ -90,6 +90,24 @@ interface SourceItem {
   verification_status: string;
   last_verified_at: string | null;
   enabled: number;
+  is_expansion?: boolean;
+  source_class?: string;
+  origin?: string;
+  record_type?: string;
+  group?: string | null;
+  parent_authority_id?: string | null;
+  canonical_verification_status?: string | null;
+  db_verification_status?: string | null;
+  operational_status?: string;
+  collection_status?: string;
+  collection_blocked?: boolean;
+  rights_review_status?: string;
+  rights_approval_status?: string;
+  health_status?: string;
+  display_status?: string;
+  dashboard_label?: string;
+  fixture_only?: boolean;
+  fixture_label?: string;
 }
 
 interface UpdateItem {
@@ -190,7 +208,23 @@ const OFFLINE_FIXTURE_SOURCES: SourceItem[] = [
   { id: 'ibps', organization: 'Institute of Banking Personnel Selection', jurisdiction: 'central', official_domain: 'ibps.in', verification_status: 'PARTIAL', last_verified_at: '2026-12-02T07:18:00Z', enabled: 0 },
   { id: 'upsssc', organization: 'UPSSSC', jurisdiction: 'uttar_pradesh', official_domain: 'upsssc.gov.in', verification_status: 'PARTIAL', last_verified_at: '2026-12-02T05:02:00Z', enabled: 0 },
   { id: 'bpsc', organization: 'Bihar Public Service Commission', jurisdiction: 'bihar', official_domain: 'bpsc.bihar.gov.in', verification_status: 'PARTIAL', last_verified_at: '2026-12-02T05:02:00Z', enabled: 0 },
-];
+].map((row) => ({
+  ...row,
+  is_expansion: false,
+  source_class: 'offline_fixture',
+  origin: 'existing',
+  record_type: 'OFFLINE_FIXTURE_NOT_LIVE',
+  operational_status: 'OFFLINE_FIXTURE_NOT_LIVE',
+  collection_status: 'FIXTURE_ONLY',
+  collection_blocked: true,
+  rights_review_status: 'fixture_only',
+  rights_approval_status: 'not_approved',
+  health_status: 'OFFLINE_FIXTURE_NOT_LIVE',
+  display_status: 'OFFLINE_FIXTURE_NOT_LIVE',
+  dashboard_label: 'OFFLINE FIXTURE (NOT LIVE)',
+  fixture_only: true,
+  fixture_label: 'FIXTURE_ONLY',
+}));
 
 const OFFLINE_FIXTURE_SUBSYSTEMS: SubsystemStatus[] = [
   { subsystem: 'core_runtime', status: 'not_configured', mandatory: true },
@@ -485,7 +519,7 @@ export function OperationsConsole() {
             <span className="kicker">OPERATIONS &amp; MULTI-AGENT CONSOLE <i /></span>
             <h2>Exam Update Hub — Staging &amp; Orchestration</h2>
             <p className="console-sub">
-              State: <strong>{mode === 'connected' ? 'Live Authenticated Backend' : mode === 'offline_fixture' ? 'Offline Sample Fixture (Not Live)' : 'Unauthenticated — Connect Admin API'}</strong> · Public Target: <code>@examhubindia1</code>
+              State: <strong>{mode === 'connected' ? 'Live Authenticated Backend' : mode === 'offline_fixture' ? 'Offline Sample Fixture (Not Live)' : 'Unauthenticated — Connect Admin API'}</strong> · Public Target: <code>-1005639528588</code>
             </p>
           </div>
           <div className="console-auth-box">
@@ -667,29 +701,56 @@ export function OperationsConsole() {
               )}
 
               {(tab === 'source_health' || tab === 'registry') && (
-                <div className="table-wrap">
+                <div>
+                  {mode === 'offline_fixture' && (
+                    <p role="note" style={{ marginBottom: '10px', fontSize: '12px' }}>
+                      <strong>OFFLINE FIXTURE (NOT LIVE)</strong> · FIXTURE_ONLY · OFFLINE_FIXTURE_NOT_LIVE — synthetic rows for layout only; not real official sources and no health or collection is implied.
+                    </p>
+                  )}
+                  <div className="table-wrap">
                   <table className="console-table">
-                    <thead><tr><th>ID</th><th>Organization</th><th>Jurisdiction</th><th>Official Domain</th><th>Status</th><th>Last Verified</th><th>State</th><th>Actions</th></tr></thead>
+                    <thead><tr><th>ID</th><th>Organization</th><th>Jurisdiction</th><th>Official Domain</th><th>Type / Origin</th><th>Verification</th><th>Collection / Health</th><th>Last Verified</th><th>State</th><th>Actions</th></tr></thead>
                     <tbody>
                       {sources.length === 0 ? (
-                        <tr><td colSpan={8}>No source profiles returned from backend.</td></tr>
-                      ) : sources.map(s => (
+                        <tr><td colSpan={10}>No source profiles returned from backend.</td></tr>
+                      ) : sources.map(s => {
+                        const fixture = s.fixture_only === true || mode === 'offline_fixture';
+                        const typeLabel = s.is_expansion
+                          ? `${s.record_type ?? 'expansion'}${s.parent_authority_id ? ` · parent ${s.parent_authority_id}` : ''} · ${s.origin ?? 'existing'}${s.group ? ` · ${s.group}` : ''}`
+                          : fixture
+                            ? 'OFFLINE FIXTURE (NOT LIVE) · FIXTURE_ONLY'
+                            : 'protected/existing';
+                        return (
                         <tr key={s.id}>
                           <td><code>{s.id}</code></td>
                           <td>{s.organization}</td>
                           <td>{s.jurisdiction}</td>
                           <td>{s.official_domain ?? 'UNVERIFIED'}</td>
-                          <td><span className="pill">{s.verification_status}</span></td>
+                          <td>{typeLabel}</td>
+                          <td>
+                            <span className="pill">{s.verification_status}</span>
+                            {s.db_verification_status && s.db_verification_status !== s.verification_status && (
+                              <div style={{ fontSize: '11px' }}>DB: {s.db_verification_status}</div>
+                            )}
+                          </td>
+                          <td>
+                            <div><strong>{s.display_status ?? (s.enabled === 1 ? 'ENABLED_CONFIG_ONLY' : 'DISABLED')}</strong></div>
+                            <div style={{ fontSize: '11px' }}>{s.health_status ?? 'NO_HEALTH_TELEMETRY'} · {s.collection_status ?? 'COLLECTION_BLOCKED'}</div>
+                            <div style={{ fontSize: '11px' }}>Rights: {s.rights_approval_status ?? 'not_approved'} · {s.rights_review_status ?? 'pending_independent_review'}</div>
+                            {fixture && <div style={{ fontSize: '11px' }}>{s.dashboard_label ?? 'OFFLINE FIXTURE (NOT LIVE)'} · {s.fixture_label ?? 'FIXTURE_ONLY'} · OFFLINE_FIXTURE_NOT_LIVE</div>}
+                          </td>
                           <td>{s.last_verified_at ?? 'Never'}</td>
-                          <td>{s.enabled === 1 ? 'Active' : 'Disabled'}</td>
+                          <td>{s.enabled === 1 ? 'DB Enabled' : 'Disabled'}</td>
                           <td className="row-actions">
                             <button type="button" onClick={() => triggerAction(`/api/admin/sources/${s.id}/pause`)} title="Pause"><PauseCircle size={14} /></button>
                             <span title="Controlled egress and source rights are not verified">Resume held</span>
                           </td>
                         </tr>
-                      ))}
+                        );
+                      })}
                     </tbody>
                   </table>
+                  </div>
                 </div>
               )}
 

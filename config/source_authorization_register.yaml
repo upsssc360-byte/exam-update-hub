@@ -659,3 +659,386 @@ sources:
   approval_status: unverified
   registry_file: config/source_registry/future_states.yaml
   notes: Unverified planning entry; no collection permitted.
+
+# --- National & Hindi-belt official portal expansion (registry metadata only) ---
+# Appended 2026-12-21 from config/source_expansion/national_portal_expansion.yaml.
+# All entries are fail-closed: unverified, canonical_domain null, evidence_location null,
+# no allowed method and no review expiry; public ownership/availability is not permission.
+- id: mpesb
+  source_name: Madhya Pradesh Employees Selection Board
+  canonical_domain: null
+  candidate_homepage: esb.mp.gov.in
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_expansion/national_portal_expansion.yaml
+  notes: Unverified expansion registry entry; no collection permitted pending independent rights review, controlled-egress enablement and activation approval.
+- id: rssb
+  source_name: Rajasthan Subordinate and Ministerial Services Selection Board (RSMSSB)
+  canonical_domain: null
+  candidate_homepage: rsmssb.rajasthan.gov.in
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_expansion/national_portal_expansion.yaml
+  notes: Unverified expansion registry entry; no collection permitted pending independent rights review, controlled-egress enablement and activation approval.
+- id: rajasthan_recruitment
+  source_name: Rajasthan Recruitment Portal (Department of Personnel, Rajasthan)
+  canonical_domain: null
+  candidate_homepage: recruitment.rajasthan.gov.in
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_expansion/national_portal_expansion.yaml
+  notes: Unverified expansion registry entry; no collection permitted pending independent rights review, controlled-egress enablement and activation approval.
+- id: jssc
+  source_name: Jharkhand Staff Selection Commission
+  canonical_domain: null
+  candidate_homepage: jssc.nic.in
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_expansion/national_portal_expansion.yaml
+  notes: Unverified expansion registry entry; no collection permitted pending independent rights review, controlled-egress enablement and activation approval.
+- id: uksssc
+  source_name: Uttarakhand Subordinate Service Selection Commission
+  canonical_domain: null
+  candidate_homepage: sssc.uk.gov.in
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_expansion/national_portal_expansion.yaml
+  notes: Unverified expansion registry entry; no collection permitted pending independent rights review, controlled-egress enablement and activation approval.
+- id: ossc
+  source_name: Odisha Staff Selection Commission
+  canonical_domain: null
+  candidate_homepage: ossc.gov.in
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_expansion/national_portal_expansion.yaml
+  notes: Unverified expansion registry entry; no collection permitted pending independent rights review, controlled-egress enablement and activation approval.
+- id: osssc
+  source_name: Odisha Sub-ordinate Staff Selection Commission
+  canonical_domain: null
+  candidate_homepage: osssc.gov.in
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_expansion/national_portal_expansion.yaml
+  notes: Unverified expansion registry entry; no collection permitted pending independent rights review, controlled-egress enablement and activation approval.
+- id: jkssb
+  source_name: Jammu and Kashmir Services Selection Board
+  canonical_domain: null
+  candidate_homepage: jkssb.nic.in
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_expansion/national_portal_expansion.yaml
+  notes: Unverified expansion registry entry; no collection permitted pending independent rights review, controlled-egress enablement and activation approval.
+- id: psssb
+  source_name: Punjab Subordinate Services Selection Board
+  canonical_domain: null
+  candidate_homepage: sssb.punjab.gov.in
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_expansion/national_portal_expansion.yaml
+  notes: Unverified expansion registry entry; no collection permitted pending independent rights review, controlled-egress enablement and activation approval.
+- id: wbssc
+  source_name: West Bengal Staff Selection Commission
+  canonical_domain: null
+  candidate_homepage: westbengalssc.com
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_expansion/national_portal_expansion.yaml
+  notes: Unverified expansion registry entry; no collection permitted pending independent rights review, controlled-egress enablement and activation approval.
+- id: rbi
+  source_name: Reserve Bank of India Opportunities
+  canonical_domain: null
+  candidate_homepage: rbi.org.in
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_expansion/national_portal_expansion.yaml
+  notes: Unverified expansion registry entry; no collection permitted pending independent rights review, controlled-egress enablement and activation approval.
+- id: lic
+  source_name: Life Insurance Corporation of India Careers
+  canonical_domain: null
+  candidate_homepage: licindia.in
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_expansion/national_portal_expansion.yaml
+  notes: Unverified expansion registry entry; no collection permitted pending independent rights review, controlled-egress enablement and activation approval.
+- id: india_post_gds
+  source_name: India Post GDS Online Engagement
+  canonical_domain: null
+  candidate_homepage: indiapost.gov.in
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_expansion/national_portal_expansion.yaml
+  notes: Unverified expansion registry entry; no collection permitted pending independent rights review, controlled-egress enablement and activation approval.
+- id: aai
+  source_name: Airports Authority of India
+  canonical_domain: null
+  candidate_homepage: aai.aero
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_expansion/national_portal_expansion.yaml
+  notes: Unverified expansion registry entry; no collection permitted pending independent rights review, controlled-egress enablement and activation approval.
+- id: fssai
+  source_name: Food Safety and Standards Authority of India
+  canonical_domain: null
+  candidate_homepage: fssai.gov.in
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_expansion/national_portal_expansion.yaml
+  notes: Unverified expansion registry entry; no collection permitted pending independent rights review, controlled-egress enablement and activation approval.
+- id: drdo_rac
+  source_name: Recruitment and Assessment Centre, DRDO
+  canonical_domain: null
+  candidate_homepage: rac.gov.in
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_expansion/national_portal_expansion.yaml
+  notes: Unverified expansion registry entry; no collection permitted pending independent rights review, controlled-egress enablement and activation approval.
+- id: isro
+  source_name: Indian Space Research Organisation
+  canonical_domain: null
+  candidate_homepage: isro.gov.in
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_expansion/national_portal_expansion.yaml
+  notes: Unverified expansion registry entry; no collection permitted pending independent rights review, controlled-egress enablement and activation approval.
+- id: kvs
+  source_name: Kendriya Vidyalaya Sangathan
+  canonical_domain: null
+  candidate_homepage: kvs.gov.in
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_expansion/national_portal_expansion.yaml
+  notes: Unverified expansion registry entry; no collection permitted pending independent rights review, controlled-egress enablement and activation approval.
+- id: nvs
+  source_name: Navodaya Vidyalaya Samiti
+  canonical_domain: null
+  candidate_homepage: navodaya.gov.in
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_expansion/national_portal_expansion.yaml
+  notes: Unverified expansion registry entry; no collection permitted pending independent rights review, controlled-egress enablement and activation approval.
+- id: upsc_online
+  source_name: Union Public Service Commission Online Application Portal
+  canonical_domain: null
+  candidate_homepage: upsconline.nic.in
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_expansion/national_portal_expansion.yaml
+  notes: Unverified expansion registry entry; no collection permitted pending independent rights review, controlled-egress enablement and activation approval.
+- id: rrb_unified
+  source_name: Railway Recruitment Boards Unified Portal
+  canonical_domain: null
+  candidate_homepage: indianrailways.gov.in
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_expansion/national_portal_expansion.yaml
+  notes: Unverified expansion registry entry; no collection permitted pending independent rights review, controlled-egress enablement and activation approval.
+- id: rrb_apply
+  source_name: Railway Recruitment Board Online Application Portal
+  canonical_domain: null
+  candidate_homepage: rrbapply.gov.in
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_expansion/national_portal_expansion.yaml
+  notes: Unverified expansion registry entry; no collection permitted pending independent rights review, controlled-egress enablement and activation approval.
+- id: nta_home
+  source_name: National Testing Agency
+  canonical_domain: null
+  candidate_homepage: nta.ac.in
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_expansion/national_portal_expansion.yaml
+  notes: Unverified expansion registry entry; no collection permitted pending independent rights review, controlled-egress enablement and activation approval.
+- id: nta_exams
+  source_name: National Testing Agency Exam Portal
+  canonical_domain: null
+  candidate_homepage: nta.ac.in
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_expansion/national_portal_expansion.yaml
+  notes: Unverified expansion registry entry; no collection permitted pending independent rights review, controlled-egress enablement and activation approval.
+- id: ctet_home
+  source_name: Central Teacher Eligibility Test
+  canonical_domain: null
+  candidate_homepage: ctet.nic.in
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_expansion/national_portal_expansion.yaml
+  notes: Unverified expansion registry entry; no collection permitted pending independent rights review, controlled-egress enablement and activation approval.
+- id: ctet_latest_news
+  source_name: Central Teacher Eligibility Test Latest News
+  canonical_domain: null
+  candidate_homepage: ctet.nic.in
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_expansion/national_portal_expansion.yaml
+  notes: Unverified expansion registry entry; no collection permitted pending independent rights review, controlled-egress enablement and activation approval.
+- id: ibps_reg
+  source_name: Institute of Banking Personnel Selection Registration Portal
+  canonical_domain: null
+  candidate_homepage: ibps.in
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_expansion/national_portal_expansion.yaml
+  notes: Unverified expansion registry entry; no collection permitted pending independent rights review, controlled-egress enablement and activation approval.
