@@ -40,7 +40,7 @@ from scripts.publish_pdf_notice import is_stale_pre_today
 
 UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
 WORKER_SYNC_URL = 'https://exam-update-hub-prod-worker.ahs864260.workers.dev/api/internal/hybrid-sync'
-DEFAULT_GROUP_CHAT = '-1005681917446'
+DEFAULT_GROUP_CHAT = '-1005639528588'
 
 GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash', 'gemini-3.6-flash']
 GROQ_MODELS = ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'openai/gpt-oss-120b']
@@ -340,7 +340,7 @@ def ai_review_borderline(org: str, items: list[dict]) -> set[int]:
     slice_items = items[:15]
     listing = '\n'.join(f'{i}: {it["title"]} ({it["url"]})' for i, it in enumerate(slice_items))
     sys_p = (
-        'Tum Indian sarkari exam portal monitor (PENDING_ADMIN_INPUT) ke AI Quality Reviewer ho. '
+        'Tum Indian sarkari exam portal monitor (@examindiano1) ke AI Quality Reviewer ho. '
         'Check karo in filtered-out links me se KOI BHI link competitive exam students ke liye important hai kya '
         '(notification, vacancy, result, scorecard/marks, admit card/call letter, exam date, cutoff, interview, DV, allotment, corrigendum). '
         'Menu/about/contact/tender/transfer links ko ignore karo. '
@@ -357,7 +357,7 @@ def ai_review_borderline(org: str, items: list[dict]) -> set[int]:
 
 def publish_webpage_notice(tg_token: str, chat_id: str, org: str, title: str, url: str) -> bool:
     sys_p = (
-        'आप PENDING_ADMIN_INPUT के अनुभवी हिंदी एडमिन हैं। दिए गए आधिकारिक परीक्षा अपडेट का सटीक हिंदी पोस्ट JSON में बनाएं: '
+        'आप @examindiano1 के अनुभवी हिंदी एडमिन हैं। दिए गए आधिकारिक परीक्षा अपडेट का सटीक हिंदी पोस्ट JSON में बनाएं: '
         '{"headline": "1 दमदार हिंदी शीर्षक", "bullets": ["मुख्य तथ्य 1", "मुख्य तथ्य 2"], "skip": false}. '
         'नियम: कोई तारीख/संख्या खुद न गढ़ें; ⚠️ या disclaimer न लिखें; अगर यह टेंडर/मेनू/गैर-परीक्षा पेज हो तो skip=true करें।'
     )
@@ -372,7 +372,7 @@ def publish_webpage_notice(tg_token: str, chat_id: str, org: str, title: str, ur
     lines = [f'🌀 <b>{html.escape(headline)}</b>', '']
     for b in bullets:
         lines.append(f'■ {html.escape(b)}')
-    lines.extend(['', f'🔗 <a href="{html.escape(url)}">आधिकारिक लिंक देखें ({html.escape(org)})</a>', '<blockquote>https://t.me/PENDING_ADMIN_INPUT</blockquote>'])
+    lines.extend(['', f'🔗 <a href="{html.escape(url)}">आधिकारिक लिंक देखें ({html.escape(org)})</a>', '<blockquote>https://t.me/examindiano1</blockquote>'])
     caption = '\n'.join(lines)[:1024]
 
     req = urllib.request.Request(

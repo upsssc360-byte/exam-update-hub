@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pymupdf
 
-UA = 'Mozilla/5.0 (compatible; ExamUpdateHub/1.0; +https://t.me/PENDING_ADMIN_INPUT)'
+UA = 'Mozilla/5.0 (compatible; ExamUpdateHub/1.0; +https://t.me/examindiano1)'
 
 GEMINI_PREFERRED_MODELS: tuple[str, ...] = (
     'gemini-3.8-flash',
@@ -50,7 +50,7 @@ GENERIC_LINK_RE = re.compile(
 )
 
 SYSTEM_PROMPT = """\
-आप भारत के प्रमुख सरकारी परीक्षा अपडेट टेलीग्राम चैनल (PENDING_ADMIN_INPUT) के अनुभवी हिंदी एडमिन हैं।
+आप भारत के प्रमुख सरकारी परीक्षा अपडेट टेलीग्राम चैनल (@examindiano1) के अनुभवी हिंदी एडमिन हैं।
 आपको एक आधिकारिक सरकारी परीक्षा नोटिस/PDF या पोर्टल पेज की जानकारी दी जाएगी।
 
 सख्त नियम:

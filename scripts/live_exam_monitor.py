@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Official Indian Exam Portal Monitor (59 portals) -> PENDING_ADMIN_INPUT."""
+"""Official Indian Exam Portal Monitor (59 portals) -> @examindiano1."""
 from __future__ import annotations
 
 import argparse
@@ -34,7 +34,7 @@ from scripts.notice_summarizer import (
     summarize_notice,
 )
 
-UA = 'Mozilla/5.0 (compatible; ExamUpdateHub/1.0; +https://t.me/PENDING_ADMIN_INPUT)'
+UA = 'Mozilla/5.0 (compatible; ExamUpdateHub/1.0; +https://t.me/examindiano1)'
 OFFICIAL_SUFFIXES = ('.gov.in', '.nic.in', '.ac.in', '.org.in')
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -256,7 +256,7 @@ def build_caption(
     lines.extend([
         '',
         f'🔗 <a href="{html.escape(url)}">{link_label}</a>',
-        '<blockquote>https://t.me/PENDING_ADMIN_INPUT</blockquote>',
+        '<blockquote>https://t.me/examindiano1</blockquote>',
     ])
     return '\n'.join(lines)[:1024]
 
@@ -315,7 +315,7 @@ def main() -> int:
         return 0
 
     token = os.environ.get('TELEGRAM_EXAM_ALERT_BOT_TOKEN', '').strip()
-    chat_id = os.environ.get('TELEGRAM_EXAM_CHAT_ID', '-1005681917446').strip()
+    chat_id = os.environ.get('TELEGRAM_EXAM_CHAT_ID', '-1005639528588').strip()
     if not token:
         print('Missing bot token')
         return 0
@@ -396,7 +396,7 @@ def main() -> int:
                             pdf_f,
                             tmp / f'{sid}_{sent}.png',
                             dpi=170,
-                            watermark_text='Join Now: PENDING_ADMIN_INPUT',
+                            watermark_text='Join Now: @examindiano1',
                         )
                 else:
                     dest_raw = fetch_bytes(abs_url, allowed_hosts, timeout=12)
@@ -409,7 +409,7 @@ def main() -> int:
                                 pdf_f,
                                 tmp / f'{sid}_{sent}.png',
                                 dpi=170,
-                                watermark_text='Join Now: PENDING_ADMIN_INPUT',
+                                watermark_text='Join Now: @examindiano1',
                             )
                         else:
                             extracted_text = extract_html_text(dest_raw)
@@ -426,7 +426,7 @@ def main() -> int:
                                         pdf_f,
                                         tmp / f'{sid}_{sent}.png',
                                         dpi=170,
-                                        watermark_text='Join Now: PENDING_ADMIN_INPUT',
+                                        watermark_text='Join Now: @examindiano1',
                                     )
                                     target_url = emb_pdf
 
@@ -446,7 +446,7 @@ def main() -> int:
                     continue
 
                 cap = build_caption(org, title[:220], target_url, bool(png_path), summary=summary)
-                fname = f'{org}_PENDING_ADMIN_INPUT.png'
+                fname = f'{org}_@examindiano1.png'
                 ok = (
                     send_photo(token, chat_id, png_path, cap, fname)
                     if png_path

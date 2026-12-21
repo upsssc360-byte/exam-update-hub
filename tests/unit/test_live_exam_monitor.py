@@ -74,7 +74,7 @@ class TestLiveExamMonitorFormatting(unittest.TestCase):
         )
         self.assertIn('<b>UPESSC PGT परीक्षा सम्पन्न!</b>', cap)
         self.assertIn('■ दोनों पालियों में कुल 1,65,819 अभ्यर्थियों ने परीक्षा दी।', cap)
-        self.assertIn('-1005639528588', cap)
+        self.assertIn('https://t.me/examindiano1', cap)
         self.assertNotIn('⚠️', cap)
         self.assertLessEqual(len(cap), 1024)
 

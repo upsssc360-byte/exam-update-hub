@@ -103,7 +103,7 @@ const MIRROR_SUFFIX_RE =
 const GENERIC_LINK_RE =
   /^(?:click\s+here|view(?:\s+more|\s+notice|\s+pdf)?|download(?:\s+pdf)?|link\s*\d*|server\s*\d*|read\s+more|more|archive|login|home|notice)$/i;
 
-const SYSTEM_PROMPT = `आप भारत के प्रमुख सरकारी परीक्षा अपडेट टेलीग्राम चैनल (PENDING_ADMIN_INPUT) के अनुभवी हिंदी एडमिन हैं।
+const SYSTEM_PROMPT = `आप भारत के प्रमुख सरकारी परीक्षा अपडेट टेलीग्राम चैनल (@examindiano1) के अनुभवी हिंदी एडमिन हैं।
 आपको एक आधिकारिक सरकारी परीक्षा नोटिस/PDF या पोर्टल पेज की जानकारी दी जाएगी।
 
 सख्त नियम:
@@ -408,7 +408,7 @@ export function buildBrandedPdfFilename(org: string, title: string): string {
       .replace(/[^A-Za-z0-9]+/g, '_')
       .replace(/^_|_$/g, '')
       .slice(0, 40) || 'Notice';
-  return `${o}_${t}_PENDING_ADMIN_INPUT.pdf`;
+  return `${o}_${t}_@examindiano1.pdf`;
 }
 
 function pickNaturalEmojis(rawTitle: string, url: string): { head: string; bullet: string; link: string } {
@@ -453,7 +453,15 @@ export function buildTelegramCaption(
       lines.push(`${bullet} ${escapeHtml(b)}`);
     }
   }
-  lines.push('', `${link} <a href="${escapeHtml(url)}">${linkLabel}</a>`, `<blockquote>https://t.me/PENDING_ADMIN_INPUT</blockquote>`, `-1005639528588`);
+  const footerPool = [
+    '<blockquote>📢 Exam India — https://t.me/examindiano1</blockquote>',
+    '<blockquote>🎓 Join Exam India: https://t.me/examindiano1</blockquote>',
+    '<blockquote>📌 Exam India Updates • https://t.me/examindiano1</blockquote>',
+    '<blockquote>🔔 Exam India: https://t.me/examindiano1</blockquote>',
+  ];
+  let fSeed = 0;
+  for (let i = 0; i < url.length; i++) fSeed = (fSeed * 31 + url.charCodeAt(i)) >>> 0;
+  lines.push('', `${link} <a href="${escapeHtml(url)}">${linkLabel}</a>`, footerPool[fSeed % footerPool.length]);
   return lines.join('\n').slice(0, 1024);
 }
 
@@ -877,7 +885,7 @@ async function recordPortalHealth(
 }
 
 
-const BORDERLINE_REVIEW_PROMPT = `Tum Indian sarkari exam portal monitor (PENDING_ADMIN_INPUT) ke AI Quality Reviewer ho.
+const BORDERLINE_REVIEW_PROMPT = `Tum Indian sarkari exam portal monitor (@examindiano1) ke AI Quality Reviewer ho.
 Tumhe kuch filtered-out links ki list di jayegi jo regex filter se miss ho gayi thi.
 Check karo ki inme se KOI BHI link competitive exam students ke liye important hai kya (jaise: notification, vacancy, result, scorecard/marks, admit card/call letter, exam date/schedule, answer key, cutoff, interview, document verification, provisional allotment, corrigendum, revised result, application date).
 Strict rules:
@@ -1197,7 +1205,7 @@ export async function getLiveMonitorStatus(env: ModelAEnv): Promise<Response> {
     portals_checked_so_far: rows.length,
     portals_healthy_with_links: healthy,
     tracked_notices: Number(counts?.total ?? 0),
-    target_chat: (env.TELEGRAM_EXAM_CHAT_ID ?? '-1005681917446').trim(),
+    target_chat: (env.TELEGRAM_EXAM_CHAT_ID ?? '-1005639528588').trim(),
     webhook_last_event: webhookLastEvent,
     portals: rows,
     expansion: {
@@ -1239,11 +1247,19 @@ async function saveHash(
     .run();
 }
 
-const MIN_AUTOMATED_PUBLISH_GAP_MS = 65_000;
+const MIN_AUTOMATED_PUBLISH_GAP_MS = 480_000; // 8 min base + up to 6 min human jitter (8-14 min spacing)
+const MAX_DAILY_AUTOMATED_POSTS = 14; // Human-like daily ceiling to prevent Telegram spam triggers
 const LAST_PUBLISH_KEY = 'system:last_group_publish_at';
 
 async function isPublishCooldownActive(db: LiveD1Database, now: Date): Promise<boolean> {
   try {
+    const todayKey = `system:daily_post_count:${istDateIso(now, 0)}`;
+    const dailyRow = await db
+      .prepare('SELECT title FROM live_seen_notices WHERE hash = ? LIMIT 1')
+      .bind(todayKey)
+      .first<{ title?: string }>();
+    if (Number(dailyRow?.title ?? 0) >= MAX_DAILY_AUTOMATED_POSTS) return true;
+
     const row = await db
       .prepare('SELECT title FROM live_seen_notices WHERE hash = ? LIMIT 1')
       .bind(LAST_PUBLISH_KEY)
@@ -1251,7 +1267,9 @@ async function isPublishCooldownActive(db: LiveD1Database, now: Date): Promise<b
     if (!row?.title) return false;
     const lastMs = Date.parse(row.title);
     if (Number.isNaN(lastMs)) return false;
-    return now.getTime() - lastMs < MIN_AUTOMATED_PUBLISH_GAP_MS;
+    // Human-like jitter (0..360s) derived from last publish timestamp so intervals never look robotic
+    const jitterMs = (Math.floor(lastMs / 1000) % 7) * 60_000;
+    return now.getTime() - lastMs < MIN_AUTOMATED_PUBLISH_GAP_MS + jitterMs;
   } catch {
     return false;
   }
@@ -1264,6 +1282,18 @@ async function markGroupPublishTimestamp(db: LiveD1Database, now: Date): Promise
         'INSERT OR REPLACE INTO live_seen_notices (hash, portal_id, kind, title, url) VALUES (?, ?, ?, ?, ?)',
       )
       .bind(LAST_PUBLISH_KEY, 'system', 'rate_limit', now.toISOString(), '')
+      .run();
+    const todayKey = `system:daily_post_count:${istDateIso(now, 0)}`;
+    const cur = await db
+      .prepare('SELECT title FROM live_seen_notices WHERE hash = ? LIMIT 1')
+      .bind(todayKey)
+      .first<{ title?: string }>();
+    const nextCount = Number(cur?.title ?? 0) + 1;
+    await db
+      .prepare(
+        'INSERT OR REPLACE INTO live_seen_notices (hash, portal_id, kind, title, url) VALUES (?, ?, ?, ?, ?)',
+      )
+      .bind(todayKey, 'system', 'rate_limit', String(nextCount), '')
       .run();
   } catch {
     // Non-fatal
@@ -1304,7 +1334,7 @@ export async function runModelAScheduledTick(
     return { executed: false, reason: 'sleep_window_ist', checkedPortals: 0, seededPortals: 0, published: 0 };
   }
   const token = (env.TELEGRAM_EXAM_ALERT_BOT_TOKEN ?? '').trim();
-  const chatId = (env.TELEGRAM_EXAM_CHAT_ID ?? '-1005681917446').trim();
+  const chatId = (env.TELEGRAM_EXAM_CHAT_ID ?? '-1005639528588').trim();
   const db = env.DB as LiveD1Database | undefined;
   if (!token || !db || typeof db.prepare !== 'function') {
     return { executed: false, reason: 'missing_token_or_db', checkedPortals: 0, seededPortals: 0, published: 0 };
@@ -1628,7 +1658,7 @@ async function runDailyRemindersAndDigest(
         `👉 <b>${escapeHtml(row.title)}</b>\n` +
         `⏰ आवेदन की अंतिम तिथि: <b>आज (${row.last_date})</b>\n\n` +
         `🔗 <a href="${escapeHtml(row.url)}">आधिकारिक लिंक देखें</a>\n` +
-        `<blockquote>https://t.me/PENDING_ADMIN_INPUT</blockquote>`;
+        `<blockquote>https://t.me/examindiano1</blockquote>`;
       if (await sendTelegramMessage(token, chatId, msg)) {
         await db.prepare('UPDATE exam_deadlines SET reminded_0d = 1 WHERE id = ?').bind(row.id).run();
       }
@@ -1644,7 +1674,7 @@ async function runDailyRemindersAndDigest(
         `🔹 <b>${escapeHtml(row.title)}</b>\n` +
         `📅 अंतिम तिथि: <b>${row.last_date}</b> (देरी न करें)\n\n` +
         `🔗 <a href="${escapeHtml(row.url)}">आधिकारिक लिंक देखें</a>\n` +
-        `<blockquote>https://t.me/PENDING_ADMIN_INPUT</blockquote>`;
+        `<blockquote>https://t.me/examindiano1</blockquote>`;
       if (await sendTelegramMessage(token, chatId, msg)) {
         await db.prepare('UPDATE exam_deadlines SET reminded_3d = 1 WHERE id = ?').bind(row.id).run();
       }
@@ -1678,7 +1708,7 @@ async function runDailyRemindersAndDigest(
     const digestMsg =
       `📰 <b>आज के प्रमुख सरकारी परीक्षा अपडेट (${todayIso})</b>\n\n` +
       `${bullets.join('\n')}\n\n` +
-      `<blockquote>https://t.me/PENDING_ADMIN_INPUT</blockquote>`;
+      `<blockquote>https://t.me/examindiano1</blockquote>`;
     if (await sendTelegramMessage(token, chatId, digestMsg.slice(0, 3900))) {
       const exp = Math.floor(Date.now() / 1000) + 7 * 86400;
       await db

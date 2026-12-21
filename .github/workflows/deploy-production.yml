@@ -19,7 +19,7 @@ on:
         required: true
         default: true
       verify_telegram:
-        description: Verify production bot identity and PENDING_ADMIN_INPUT admin post permission (read-only)
+        description: Verify production bot identity and @examindiano1 admin post permission (read-only)
         type: boolean
         required: true
         default: true
@@ -218,7 +218,7 @@ jobs:
           WEBHOOK_SECRET="$(printf '%s' "${ADMIN_API_TOKEN}" | sha256sum | cut -c1-40)"
           printf '%s' "${WEBHOOK_SECRET}" | npx wrangler secret put TELEGRAM_WEBHOOK_SECRET --config apps/cloudflare/wrangler.prod.generated.jsonc
 
-      - name: Verify production Telegram bot and PENDING_ADMIN_INPUT permissions (read-only)
+      - name: Verify production Telegram bot and @examindiano1 permissions (read-only)
         if: inputs.verify_telegram
         env:
           ADMIN_API_TOKEN: ${{ secrets.ADMIN_API_TOKEN }}
