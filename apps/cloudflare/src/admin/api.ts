@@ -15,6 +15,8 @@ import { enqueueSourceIntelligenceJob, writeSanitizedAuditLog } from '../outbox/
 import type { DbStatement } from '../repositories/jobs';
 import { handleScheduledTick } from '../scheduler/orchestrator';
 import { ALL_SOURCE_SECTIONS, isOfficialDomainUrl, type SectionMapping, type SourceProfile, type SourceSectionKey } from '../sources/registry';
+import { decorateSourceInventoryRow } from '../live/expansion_monitor_policy';
+import { EXPANSION_REGISTRY_METADATA, EXPANSION_SOURCES } from '../live/expansion_portals';
 import { createHttpTelegramTransport, DEFAULT_EXAM_ALERT_CHANNEL, publishUpdateToTelegram } from '../telegram/publisher';
 
 export interface WorkerRuntimeEnv extends Record<string, unknown> {
@@ -189,8 +191,59 @@ export async function handleAdminRequest(
 
   // 2. Sources list & pause/resume/degrade
   if (request.method === 'GET' && path === '/api/admin/sources') {
-    const rows = await listQuery(db, 'SELECT id, organization, jurisdiction, official_domain, verification_status, degraded_reason, last_verified_at, enabled FROM source_profiles ORDER BY id LIMIT 100');
-    return Response.json({ sources: rows });
+    let inventoryMode: 'expanded' | 'legacy_fallback' | 'schema_unavailable' = 'expanded';
+    let rows: Array<Record<string, unknown>> = [];
+    try {
+      rows = await listQuery<Record<string, unknown>>(
+        db,
+        `SELECT s.id, s.organization, s.jurisdiction, s.official_domain, s.verification_status,
+                s.degraded_reason, s.last_verified_at, s.enabled,
+                p.url AS live_portal_url, p.tier AS live_portal_tier, p.enabled AS live_portal_enabled,
+                h.last_status AS health_last_status, h.links_found AS health_links_found,
+                h.last_error AS health_last_error, h.consecutive_failures AS health_consecutive_failures,
+                h.last_checked_at AS health_last_checked_at, h.last_ok_at AS health_last_ok_at
+         FROM source_profiles s
+         LEFT JOIN live_portals p ON p.id = s.id
+         LEFT JOIN live_portal_health h ON h.portal_id = s.id
+         ORDER BY s.id LIMIT 250`,
+      );
+    } catch {
+      inventoryMode = 'legacy_fallback';
+      try {
+        rows = await listQuery<Record<string, unknown>>(
+          db,
+          'SELECT id, organization, jurisdiction, official_domain, verification_status, degraded_reason, last_verified_at, enabled FROM source_profiles ORDER BY id LIMIT 100',
+        );
+      } catch {
+        rows = [];
+        inventoryMode = 'schema_unavailable';
+      }
+    }
+    const sourcesOut = rows.map((row) => decorateSourceInventoryRow(row));
+    const expansionRows = sourcesOut.filter((row) => row.is_expansion === true);
+    return Response.json({
+      sources: sourcesOut,
+      source_inventory: {
+        mode: inventoryMode,
+        total_returned: sourcesOut.length,
+        expansion_registry: {
+          id: EXPANSION_REGISTRY_METADATA.expansion_id,
+          status: EXPANSION_REGISTRY_METADATA.status,
+          verified_on: EXPANSION_REGISTRY_METADATA.verified_on,
+          registry_source_count: EXPANSION_SOURCES.length,
+          returned_in_db_inventory: expansionRows.length,
+          operational_status: 'DISABLED',
+          collection_status: 'BLOCKED_PENDING_RIGHTS_AND_EGRESS_REVIEW',
+          display_status: 'DISABLED_NOT_POLLED',
+          enabled_for_polling: 0,
+          healthy: 0,
+          approved: 0,
+          verified_canonical_not_approved_for_collection: expansionRows.filter(
+            (row) => row.canonical_verification_status === 'VERIFIED',
+          ).length,
+        },
+      },
+    });
   }
 
   const srcAction = path.match(/^\/api\/admin\/sources\/([a-z0-9_]+)\/(pause|resume|degrade)$/);

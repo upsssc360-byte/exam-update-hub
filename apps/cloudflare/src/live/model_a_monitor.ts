@@ -9,6 +9,13 @@
 
 import { ALL_EXAM_PORTALS, type ExamPortal } from './portals';
 import {
+  EXPANSION_LIVE_PORTALS,
+  EXPANSION_MONITORING_POLICY,
+  EXPANSION_REGISTRY_METADATA,
+  EXPANSION_SOURCES,
+  EXPANSION_SOURCE_BY_ID,
+} from './expansion_portals';
+import {
   ensureAgentTables,
   getActiveGeminiModels,
   getActiveGroqModels,
@@ -96,7 +103,7 @@ const MIRROR_SUFFIX_RE =
 const GENERIC_LINK_RE =
   /^(?:click\s+here|view(?:\s+more|\s+notice|\s+pdf)?|download(?:\s+pdf)?|link\s*\d*|server\s*\d*|read\s+more|more|archive|login|home|notice)$/i;
 
-const SYSTEM_PROMPT = `आप भारत के प्रमुख सरकारी परीक्षा अपडेट टेलीग्राम चैनल (@examhubindia1) के अनुभवी हिंदी एडमिन हैं।
+const SYSTEM_PROMPT = `आप भारत के प्रमुख सरकारी परीक्षा अपडेट टेलीग्राम चैनल (PENDING_ADMIN_INPUT) के अनुभवी हिंदी एडमिन हैं।
 आपको एक आधिकारिक सरकारी परीक्षा नोटिस/PDF या पोर्टल पेज की जानकारी दी जाएगी।
 
 सख्त नियम:
@@ -217,7 +224,34 @@ export function isSleepHoursIst(now: Date = new Date()): boolean {
  * - Tier 1 (14 portals): 7 portals per minute -> every Tier-1 portal scanned every 2 minutes!
  * - Tier 2 & 3 (45 portals): 2 portals per minute -> every remaining portal scanned every ~22 minutes!
  */
-async function loadDynamicPortals(db: LiveD1Database): Promise<ExamPortal[]> {
+function insertedChanges(result: unknown): number {
+  if (result && typeof result === 'object' && 'meta' in result) {
+    const meta = (result as { meta?: { changes?: unknown } }).meta;
+    if (meta && typeof meta.changes === 'number' && Number.isFinite(meta.changes)) {
+      return meta.changes;
+    }
+  }
+  return 0;
+}
+
+/**
+ * Seed the 29 non-blocked expansion portals as DISABLED rows (enabled=0).
+ * Used only when the live_portals table is empty; existing rows are preserved
+ * via INSERT OR IGNORE and are never enabled by registry presence.
+ */
+export async function seedDisabledExpansionPortals(db: LiveD1Database): Promise<number> {
+  let inserted = 0;
+  for (const portal of EXPANSION_LIVE_PORTALS) {
+    const result = await db
+      .prepare('INSERT OR IGNORE INTO live_portals (id, org, url, tier, enabled) VALUES (?, ?, ?, ?, 0)')
+      .bind(portal.id, portal.org, portal.url, portal.tier)
+      .run();
+    inserted += insertedChanges(result);
+  }
+  return inserted;
+}
+
+export async function loadDynamicPortals(db: LiveD1Database): Promise<ExamPortal[]> {
   await ensureAgentTables(db);
   const existing = await db.prepare('SELECT COUNT(*) AS cnt FROM live_portals').first<{ cnt?: number }>();
   if (!existing || Number(existing.cnt ?? 0) === 0) {
@@ -227,7 +261,23 @@ async function loadDynamicPortals(db: LiveD1Database): Promise<ExamPortal[]> {
         .bind(p.id, p.org, p.url, p.tier)
         .run();
     }
+    // Expansion rows are seeded only in this empty-table branch, always disabled.
+    await seedDisabledExpansionPortals(db);
     return [...ALL_EXAM_PORTALS];
+  }
+  // Migrations 0028/0030 insert a couple of protected portals on a fresh DB.
+  // Make sure every protected runtime portal exists without overwriting or
+  // re-enabling existing rows controlled by operators.
+  const presentRows = await db
+    .prepare('SELECT id FROM live_portals')
+    .all<{ id: string }>();
+  const presentIds = new Set((presentRows.results ?? []).map((r) => r.id));
+  for (const p of ALL_EXAM_PORTALS) {
+    if (presentIds.has(p.id)) continue;
+    await db
+      .prepare('INSERT OR IGNORE INTO live_portals (id, org, url, tier, enabled) VALUES (?, ?, ?, ?, 1)')
+      .bind(p.id, p.org, p.url, p.tier)
+      .run();
   }
   const rows = await db
     .prepare('SELECT id, org, url, tier FROM live_portals WHERE enabled = 1 ORDER BY tier ASC, id ASC')
@@ -358,7 +408,7 @@ export function buildBrandedPdfFilename(org: string, title: string): string {
       .replace(/[^A-Za-z0-9]+/g, '_')
       .replace(/^_|_$/g, '')
       .slice(0, 40) || 'Notice';
-  return `${o}_${t}_@examhubindia1.pdf`;
+  return `${o}_${t}_PENDING_ADMIN_INPUT.pdf`;
 }
 
 function pickNaturalEmojis(rawTitle: string, url: string): { head: string; bullet: string; link: string } {
@@ -403,7 +453,7 @@ export function buildTelegramCaption(
       lines.push(`${bullet} ${escapeHtml(b)}`);
     }
   }
-  lines.push('', `${link} <a href="${escapeHtml(url)}">${linkLabel}</a>`, '<blockquote>https://t.me/examhubindia1</blockquote>');
+  lines.push('', `${link} <a href="${escapeHtml(url)}">${linkLabel}</a>`, `<blockquote>https://t.me/PENDING_ADMIN_INPUT</blockquote>`, `-1005639528588`);
   return lines.join('\n').slice(0, 1024);
 }
 
@@ -827,7 +877,7 @@ async function recordPortalHealth(
 }
 
 
-const BORDERLINE_REVIEW_PROMPT = `Tum Indian sarkari exam portal monitor (@examhubindia1) ke AI Quality Reviewer ho.
+const BORDERLINE_REVIEW_PROMPT = `Tum Indian sarkari exam portal monitor (PENDING_ADMIN_INPUT) ke AI Quality Reviewer ho.
 Tumhe kuch filtered-out links ki list di jayegi jo regex filter se miss ho gayi thi.
 Check karo ki inme se KOI BHI link competitive exam students ke liye important hai kya (jaise: notification, vacancy, result, scorecard/marks, admit card/call letter, exam date/schedule, answer key, cutoff, interview, document verification, provisional allotment, corrigendum, revised result, application date).
 Strict rules:
@@ -1126,7 +1176,11 @@ export async function getLiveMonitorStatus(env: ModelAEnv): Promise<Response> {
       'SELECT portal_id, org, url, last_status, links_found, last_error, consecutive_failures, last_checked_at, last_ok_at FROM live_portal_health ORDER BY links_found DESC, portal_id ASC',
     )
     .all<Record<string, unknown>>();
-  const rows = health.results ?? [];
+  // Disabled expansion sources are not part of the protected live monitor and
+  // can never be reported as checked or healthy from this endpoint.
+  const rows = (health.results ?? []).filter(
+    (r) => !EXPANSION_SOURCE_BY_ID.has(String(r.portal_id ?? '')),
+  );
   const healthy = rows.filter((r) => Number(r.consecutive_failures ?? 0) === 0 && Number(r.links_found ?? 0) > 0).length;
   let webhookLastEvent: Record<string, unknown> | null = null;
   try {
@@ -1146,6 +1200,21 @@ export async function getLiveMonitorStatus(env: ModelAEnv): Promise<Response> {
     target_chat: (env.TELEGRAM_EXAM_CHAT_ID ?? '-1005681917446').trim(),
     webhook_last_event: webhookLastEvent,
     portals: rows,
+    expansion: {
+      registry_id: EXPANSION_REGISTRY_METADATA.expansion_id,
+      status: EXPANSION_REGISTRY_METADATA.status,
+      verified_on: EXPANSION_REGISTRY_METADATA.verified_on,
+      source_count: EXPANSION_SOURCES.length,
+      candidate_authority_count: EXPANSION_REGISTRY_METADATA.candidate_authority_count,
+      supplementary_endpoint_count: EXPANSION_REGISTRY_METADATA.supplementary_endpoint_count,
+      tier_counts: EXPANSION_REGISTRY_METADATA.tier_counts,
+      operational_status: 'DISABLED',
+      collection_status: 'BLOCKED_PENDING_RIGHTS_AND_EGRESS_REVIEW',
+      display_status: 'DISABLED_NOT_POLLED',
+      enabled_for_polling: 0,
+      healthy: 0,
+      policy: EXPANSION_MONITORING_POLICY,
+    },
   });
 }
 
@@ -1559,7 +1628,7 @@ async function runDailyRemindersAndDigest(
         `👉 <b>${escapeHtml(row.title)}</b>\n` +
         `⏰ आवेदन की अंतिम तिथि: <b>आज (${row.last_date})</b>\n\n` +
         `🔗 <a href="${escapeHtml(row.url)}">आधिकारिक लिंक देखें</a>\n` +
-        `<blockquote>https://t.me/examhubindia1</blockquote>`;
+        `<blockquote>https://t.me/PENDING_ADMIN_INPUT</blockquote>`;
       if (await sendTelegramMessage(token, chatId, msg)) {
         await db.prepare('UPDATE exam_deadlines SET reminded_0d = 1 WHERE id = ?').bind(row.id).run();
       }
@@ -1575,7 +1644,7 @@ async function runDailyRemindersAndDigest(
         `🔹 <b>${escapeHtml(row.title)}</b>\n` +
         `📅 अंतिम तिथि: <b>${row.last_date}</b> (देरी न करें)\n\n` +
         `🔗 <a href="${escapeHtml(row.url)}">आधिकारिक लिंक देखें</a>\n` +
-        `<blockquote>https://t.me/examhubindia1</blockquote>`;
+        `<blockquote>https://t.me/PENDING_ADMIN_INPUT</blockquote>`;
       if (await sendTelegramMessage(token, chatId, msg)) {
         await db.prepare('UPDATE exam_deadlines SET reminded_3d = 1 WHERE id = ?').bind(row.id).run();
       }
@@ -1609,7 +1678,7 @@ async function runDailyRemindersAndDigest(
     const digestMsg =
       `📰 <b>आज के प्रमुख सरकारी परीक्षा अपडेट (${todayIso})</b>\n\n` +
       `${bullets.join('\n')}\n\n` +
-      `<blockquote>https://t.me/examhubindia1</blockquote>`;
+      `<blockquote>https://t.me/PENDING_ADMIN_INPUT</blockquote>`;
     if (await sendTelegramMessage(token, chatId, digestMsg.slice(0, 3900))) {
       const exp = Math.floor(Date.now() / 1000) + 7 * 86400;
       await db

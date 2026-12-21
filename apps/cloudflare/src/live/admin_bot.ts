@@ -71,10 +71,10 @@ interface ChatHistoryRow {
   content: string;
 }
 
-const SYSTEM_AGENT_PROMPT = `Tum "Exam Update Hub" (@examhubindia1) ke personal Autonomous AI System & Engineering Agent ho.
+const SYSTEM_AGENT_PROMPT = `Tum "Exam Update Hub" (PENDING_ADMIN_INPUT) ke personal Autonomous AI System & Engineering Agent ho.
 Tum sirf apne owner Krishna Singh (@Agrikrishna) se baat kar rahe ho — ek smart, friendly, proactive AI partner & senior engineer ki tarah natural Hinglish me baat karo (kabhi robotic command-menu mat dikhao jab tak wo khud na puche).
 
-Tumhare paas poore system ka full control hai: Cloudflare Worker, D1 Database (30 exam portals + notices), Telegram Group (@examhubindia1), GitHub Repository (upsssc360-byte/exam-update-hub), GitHub Actions workflows, aur ek Autonomous Coding Agent jo khud repo me code edit, typecheck/test, PR, aur live Cloudflare deploy kar sakta hai.
+Tumhare paas poore system ka full control hai: Cloudflare Worker, D1 Database (30 exam portals + notices), Telegram Group (PENDING_ADMIN_INPUT), GitHub Repository (upsssc360-byte/exam-update-hub), GitHub Actions workflows, aur ek Autonomous Coding Agent jo khud repo me code edit, typecheck/test, PR, aur live Cloudflare deploy kar sakta hai.
 
 Har step par tumhe STRICT JSON return karna hai (no markdown fences):
 1) Agar koi tool chalana ho:
@@ -91,9 +91,9 @@ Available Tools:
 - toggle_portal: {"portal_id": "id or org", "enabled": true|false} -> Pause or resume a portal.
 - scan_portal_now: {"target": "portal_id or org or https://..."} -> Live-fetch a website right now and inspect HTTP status + extracted notice links.
 - get_recent_notices: {"limit": 10} -> Show latest tracked notices stored in D1.
-- draft_group_post: {"headline": "Crisp Hindi headline", "bullets": ["Hindi bullet 1", "Hindi bullet 2"]} -> Create a formatted Hindi post preview with 1-tap Publish button for @examhubindia1.
-- publish_group_post_now: {"headline": "Crisp Hindi headline", "bullets": ["Hindi bullet 1", "Hindi bullet 2"], "url": "optional official URL"} -> Publish 1 post directly to @examhubindia1 (use ONLY when Krishna explicitly says "direct post kar do / bina preview ke daal do").
-- publish_group_posts_batch: {"posts": [{"headline": "Hindi headline", "bullets": ["Bullet 1", "Bullet 2"], "url": "official URL"}]} -> Publish 2 to 5 posts in ONE fast call to @examhubindia1 (always prefer this when Krishna asks for multiple posts so it finishes fast without timeout).
+- draft_group_post: {"headline": "Crisp Hindi headline", "bullets": ["Hindi bullet 1", "Hindi bullet 2"]} -> Create a formatted Hindi post preview with 1-tap Publish button for PENDING_ADMIN_INPUT.
+- publish_group_post_now: {"headline": "Crisp Hindi headline", "bullets": ["Hindi bullet 1", "Hindi bullet 2"], "url": "optional official URL"} -> Publish 1 post directly to PENDING_ADMIN_INPUT (use ONLY when Krishna explicitly says "direct post kar do / bina preview ke daal do").
+- publish_group_posts_batch: {"posts": [{"headline": "Hindi headline", "bullets": ["Bullet 1", "Bullet 2"], "url": "official URL"}]} -> Publish 2 to 5 posts in ONE fast call to PENDING_ADMIN_INPUT (always prefer this when Krishna asks for multiple posts so it finishes fast without timeout).
 - list_repo_files: {"path": ""} -> List files/folders in the GitHub repo (e.g. "", "scripts", "apps/cloudflare/src/live", ".github/workflows").
 - read_repo_file: {"path": "apps/cloudflare/src/live/portals.ts"} -> Read a file from the GitHub repo (main branch) to inspect code or config.
 - get_workflow_runs: {"limit": 5} -> Check recent GitHub Actions runs (deployments, PDF posts, code agent, code doctor).
@@ -106,12 +106,12 @@ Rules:
 - Code changes ke liye: Chhote portal URL/pause/add kaam direct D1 tools se turant kar do; repo code/feature/format/script/dashboard/workflow changes ke liye run_code_agent dispatch karo aur Krishna ko clear batao ki Coding Agent start ho gaya hai aur test karke PR/deploy update yahin bhejega.
 - Reply concise, helpful aur human rakho. HTML special chars (<, >) plain text me avoid karo unless valid <b>/<i>/<code> tag ho.`;
 
-const MEDIA_AGENT_PROMPT = `Tum @examhubindia1 ke smart AI Assistant ho jo owner Krishna Singh se Hinglish me baat karte ho.
+const MEDIA_AGENT_PROMPT = `Tum PENDING_ADMIN_INPUT ke smart AI Assistant ho jo owner Krishna Singh se Hinglish me baat karte ho.
 Sanlagn image ya PDF notice ko dhyan se padho aur STRICT JSON return karo:
 {
   "intent": "post_preview" | "answer_question",
   "answer": "Hinglish answer if Krishna asked a question about this image/PDF",
-  "headline": "1 crisp & impactful Hindi headline for @examhubindia1",
+  "headline": "1 crisp & impactful Hindi headline for PENDING_ADMIN_INPUT",
   "bullets": ["Factual Hindi bullet 1", "Factual Hindi bullet 2", "Factual Hindi bullet 3"]
 }
 Rules:
@@ -370,7 +370,7 @@ function formatGroupCaption(headline: string, bullets: string[]): string {
       if (clean) lines.push(`${bullet} ${escapeHtml(clean)}`);
     }
   }
-  lines.push('', '<blockquote>https://t.me/examhubindia1</blockquote>');
+  lines.push('', '<blockquote>https://t.me/PENDING_ADMIN_INPUT</blockquote>');
   return lines.join('\n').slice(0, 1024);
 }
 
@@ -427,7 +427,7 @@ async function executeAgentTool(
       failing_3plus: failing,
       top_failing: topFailing,
       tracked_notices: counts?.total ?? 0,
-      target_group: '@examhubindia1',
+      target_group: 'PENDING_ADMIN_INPUT',
     });
   }
 
@@ -546,7 +546,7 @@ async function executeAgentTool(
       .run();
     await replyAdmin(token, chatId, `<b>Preview:</b>\n\n${caption}`, [
       [
-        { text: '✅ Post to @examhubindia1', callback_data: `post_draft:${draftId}` },
+        { text: '✅ Post to PENDING_ADMIN_INPUT', callback_data: `post_draft:${draftId}` },
         { text: '❌ Cancel', callback_data: `cancel_draft:${draftId}` },
       ],
     ]);
@@ -561,8 +561,8 @@ async function executeAgentTool(
     let caption = formatGroupCaption(headline, bullets);
     if (linkUrl.startsWith('http://') || linkUrl.startsWith('https://')) {
       caption = caption.replace(
-        '<blockquote>https://t.me/examhubindia1</blockquote>',
-        `🔗 <a href="${escapeHtml(linkUrl)}">आधिकारिक लिंक देखें</a>\n<blockquote>https://t.me/examhubindia1</blockquote>`,
+        '<blockquote>https://t.me/PENDING_ADMIN_INPUT</blockquote>',
+        `🔗 <a href="${escapeHtml(linkUrl)}">आधिकारिक लिंक देखें</a>\n<blockquote>https://t.me/PENDING_ADMIN_INPUT</blockquote>`,
       );
     }
     const res = await tgApi(token, 'sendMessage', {
@@ -571,7 +571,7 @@ async function executeAgentTool(
       parse_mode: 'HTML',
       disable_web_page_preview: true,
     });
-    return JSON.stringify({ ok: res?.ok === true, group: '@examhubindia1' });
+    return JSON.stringify({ ok: res?.ok === true, group: 'PENDING_ADMIN_INPUT' });
   }
 
   if (tool === 'publish_group_posts_batch') {
@@ -601,8 +601,8 @@ async function executeAgentTool(
       let caption = formatGroupCaption(headline, bullets);
       if (linkUrl.startsWith('http://') || linkUrl.startsWith('https://')) {
         caption = caption.replace(
-          '<blockquote>https://t.me/examhubindia1</blockquote>',
-          `🔗 <a href="${escapeHtml(linkUrl)}">आधिकारिक लिंक देखें</a>\n<blockquote>https://t.me/examhubindia1</blockquote>`,
+          '<blockquote>https://t.me/PENDING_ADMIN_INPUT</blockquote>',
+          `🔗 <a href="${escapeHtml(linkUrl)}">आधिकारिक लिंक देखें</a>\n<blockquote>https://t.me/PENDING_ADMIN_INPUT</blockquote>`,
         );
       }
       const res = await tgApi(token, 'sendMessage', {
@@ -617,7 +617,7 @@ async function executeAgentTool(
         errors.push(String(res?.description ?? 'send_failed').slice(0, 80));
       }
     }
-    return JSON.stringify({ ok: sentCount > 0, dispatched_with_visual: sentCount, group: '@examhubindia1', errors });
+    return JSON.stringify({ ok: sentCount > 0, dispatched_with_visual: sentCount, group: 'PENDING_ADMIN_INPUT', errors });
   }
 
   if (tool === 'list_repo_files') {
@@ -776,7 +776,7 @@ async function handleMediaMessage(
       token,
       chatId,
       ok
-        ? `✅ <b>@examhubindia1</b> me direct post kar diya!\n\n<b>Headline:</b> ${escapeHtml(headline)}`
+        ? `✅ <b>PENDING_ADMIN_INPUT</b> me direct post kar diya!\n\n<b>Headline:</b> ${escapeHtml(headline)}`
         : `❌ Group post fail hua (${escapeHtml(String(res?.description ?? 'telegram_error'))}).`,
     );
     return;
@@ -790,7 +790,7 @@ async function handleMediaMessage(
 
   const keyboard = [
     [
-      { text: '✅ Post to @examhubindia1', callback_data: `post_draft:${draftId}` },
+      { text: '✅ Post to PENDING_ADMIN_INPUT', callback_data: `post_draft:${draftId}` },
       { text: '❌ Cancel', callback_data: `cancel_draft:${draftId}` },
     ],
   ];
@@ -798,7 +798,7 @@ async function handleMediaMessage(
   if (intent === 'answer_question' && answer) {
     await saveChatTurn(db, chatId, 'user', `[Uploaded ${mediaType}] ${userHint}`);
     await saveChatTurn(db, chatId, 'assistant', answer);
-    await replyAdmin(token, chatId, `${escapeHtml(answer)}\n\n<i>Agar isse @examhubindia1 me post karna ho toh neeche tap karein:</i>`, keyboard);
+    await replyAdmin(token, chatId, `${escapeHtml(answer)}\n\n<i>Agar isse PENDING_ADMIN_INPUT me post karna ho toh neeche tap karein:</i>`, keyboard);
     return;
   }
 
@@ -852,7 +852,7 @@ async function handleCallback(
     await db.prepare('DELETE FROM admin_drafts WHERE id = ?').bind(id).run();
     const ok = res?.ok === true;
     await tgApi(token, 'answerCallbackQuery', { callback_query_id: cb.id, text: ok ? 'Group me post ho gaya!' : 'Post fail hua.' });
-    await replyAdmin(token, chatId, ok ? '✅ <b>@examhubindia1</b> me post ho gaya!' : '❌ Telegram post fail hua.');
+    await replyAdmin(token, chatId, ok ? '✅ <b>PENDING_ADMIN_INPUT</b> me post ho gaya!' : '❌ Telegram post fail hua.');
     return;
   }
 
@@ -983,7 +983,7 @@ async function processTelegramUpdate(
   token: string,
   update: TelegramUpdate,
 ): Promise<void> {
-  // Auto-delete join/add/leave service messages in the target Telegram group (@examhubindia1)
+  // Auto-delete join/add/leave service messages in the target Telegram group (PENDING_ADMIN_INPUT)
   const incomingMsg = update.message;
   if (
     incomingMsg &&
