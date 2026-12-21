@@ -175,6 +175,7 @@ export function isStalePreTodayNotice(
   now: Date = new Date(),
 ): boolean {
   const todayIso = istDateIso(now, 0);
+  const minFreshIso = istDateIso(now, -1); // Allow Today + Yesterday (IST) so late-night sleep-window notices aren't dropped at 5 AM
   const currentYear = Number(todayIso.slice(0, 4));
   const metaText = `${title} ${url}`;
   const dates = extractPastOrTodayDatesIso(metaText, todayIso);
@@ -188,7 +189,7 @@ export function isStalePreTodayNotice(
 
   if (dates.length > 0) {
     const latest = dates.sort().at(-1)!;
-    return latest < todayIso;
+    return latest < minFreshIso;
   }
 
   const years = [...metaText.matchAll(/\b(20\d{2})\b/g)].map((m) => Number(m[1]));

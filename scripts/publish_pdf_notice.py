@@ -94,7 +94,9 @@ def _extract_past_or_today_dates(text: str, today_iso: str) -> list[str]:
 
 def is_stale_pre_today(title: str, url: str, body_text: str = '') -> tuple[bool, str]:
     """Return (True, detected_date_or_year) if notice is explicitly dated before today (IST)."""
-    today_iso = (datetime.now(UTC) + timedelta(hours=5, minutes=30)).strftime('%Y-%m-%d')
+    now_ist = datetime.now(UTC) + timedelta(hours=5, minutes=30)
+    today_iso = now_ist.strftime('%Y-%m-%d')
+    min_fresh_iso = (now_ist - timedelta(days=1)).strftime('%Y-%m-%d')
     current_year = int(today_iso[:4])
     meta = f'{title} {url}'
     dates = _extract_past_or_today_dates(meta, today_iso)
@@ -108,7 +110,7 @@ def is_stale_pre_today(title: str, url: str, body_text: str = '') -> tuple[bool,
             dates.extend(_extract_past_or_today_dates(m.group(1), today_iso))
     if dates:
         latest = max(dates)
-        return (latest < today_iso, latest)
+        return (latest < min_fresh_iso, latest)
     years = [int(y) for y in re.findall(r'\b(20\d{2})\b', meta)]
     if years and max(years) < current_year:
         return (True, str(max(years)))
