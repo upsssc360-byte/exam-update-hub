@@ -25,11 +25,11 @@ import sys
 import tempfile
 import time
 import urllib.error
-from email.utils import parsedate_to_datetime
 import urllib.parse
 import urllib.request
 import uuid
 from datetime import UTC, datetime, timedelta
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 from scripts.collectors.pdf_renderer import render_pdf_first_page
@@ -389,8 +389,8 @@ def _is_pdf_metadata_stale(pdf_path: Path) -> tuple[bool, str]:
                         dates.append(iso)
             if dates and max(dates) < min_fresh_iso:
                 return True, max(dates)
-    except Exception:
-        pass
+    except (ImportError, OSError, RuntimeError, ValueError):
+        return False, ''
     return False, ''
 
 
