@@ -473,7 +473,7 @@ async function executeAgentTool(
       .prepare("UPDATE live_portals SET url = ?, enabled = 1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE lower(id) = ? OR lower(org) = ?")
       .bind(url, key, key)
       .run();
-    await db.prepare('UPDATE live_portal_health SET consecutive_failures = 0, last_error = '' WHERE lower(portal_id) = ?').bind(key).run();
+    await db.prepare("UPDATE live_portal_health SET consecutive_failures = 0, last_error = '' WHERE lower(portal_id) = ?").bind(key).run();
     return JSON.stringify({ ok: true, portal_id: key, url });
   }
 
@@ -881,7 +881,7 @@ async function handleCallback(
       .prepare("UPDATE live_portals SET url = ?, enabled = 1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?")
       .bind(newUrl, pid)
       .run();
-    await db.prepare('UPDATE live_portal_health SET consecutive_failures = 0, last_error = '' WHERE portal_id = ?').bind(pid).run();
+    await db.prepare("UPDATE live_portal_health SET consecutive_failures = 0, last_error = '' WHERE portal_id = ?").bind(pid).run();
     await tgApi(token, 'answerCallbackQuery', { callback_query_id: cb.id, text: 'URL update ho gaya!' });
     await replyAdmin(token, chatId, `✅ Portal <code>${escapeHtml(pid)}</code> ka URL update ho gaya:\n${escapeHtml(newUrl)}`);
     return;
