@@ -657,10 +657,9 @@ def main() -> int:
             return 0
 
         # If website listing row date wasn't available, fall back to Vision-read full date
-        if not website_date_verified and summary.notice_date:
-            if not is_listing_date_fresh(summary.notice_date):
-                print(f'SKIPPED_STALE_VISION_DATE org={args.org} date={summary.notice_date} headline={summary.headline[:70]}')
-                return 0
+        if not website_date_verified and summary.notice_date and not is_listing_date_fresh(summary.notice_date):
+            print(f'SKIPPED_STALE_VISION_DATE org={args.org} date={summary.notice_date} headline={summary.headline[:70]}')
+            return 0
 
         caption = build_frontpage_caption(args.org, args.title[:220], target_url, summary, is_pdf=is_pdf)
         fname = f'{args.org}_{"PDF" if is_pdf else "Notice"}_@examindiano1.png'
