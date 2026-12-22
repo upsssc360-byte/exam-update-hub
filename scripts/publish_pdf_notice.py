@@ -280,6 +280,30 @@ LAST_DATE_RE = re.compile(
 )
 
 
+def _is_pdf_metadata_stale(pdf_path: Path) -> tuple[bool, str]:
+    """Check PDF CreationDate/ModDate metadata (e.g. D:20160412...) to block old scanned archive PDFs."""
+    try:
+        import fitz
+        now_ist = datetime.now(UTC) + timedelta(hours=5, minutes=30)
+        min_fresh_iso = (now_ist - timedelta(days=1)).strftime('%Y-%m-%d')
+        today_iso = now_ist.strftime('%Y-%m-%d')
+        with fitz.open(str(pdf_path)) as doc:
+            meta = doc.metadata or {}
+            dates: list[str] = []
+            for k in ('modDate', 'creationDate'):
+                raw = str(meta.get(k) or '')
+                m = re.search(r'D:(20\d{2})(\d{2})(\d{2})', raw)
+                if m:
+                    iso = f'{m.group(1)}-{m.group(2)}-{m.group(3)}'
+                    if iso <= today_iso:
+                        dates.append(iso)
+            if dates and max(dates) < min_fresh_iso:
+                return True, max(dates)
+    except Exception:
+        pass
+    return False, ''
+
+
 def _extract_last_date_iso(text: str) -> str:
     m = LAST_DATE_RE.search(text or '')
     if not m:
@@ -431,6 +455,10 @@ def main() -> int:
                 dpi=180,
                 watermark_text='Join Now: @examindiano1',
             )
+            stale_pdf_meta, stale_pdf_date = _is_pdf_metadata_stale(pdf_path)
+            if stale_pdf_meta:
+                print(f'SKIPPED_STALE_PDF_METADATA org={args.org} date={stale_pdf_date} url={target_url[:80]}')
+                return 0
             extracted_text = extract_pdf_text(pdf_path)
         else:
             # 2. Open webpage in headless Chromium -> check embedded PDF or capture HD screenshot
@@ -454,7 +482,11 @@ def main() -> int:
                         dpi=180,
                         watermark_text='Join Now: @examindiano1',
                     )
-                    extracted_text = extract_pdf_text(pdf_path)
+                    stale_pdf_meta, stale_pdf_date = _is_pdf_metadata_stale(pdf_path)
+            if stale_pdf_meta:
+                print(f'SKIPPED_STALE_PDF_METADATA org={args.org} date={stale_pdf_date} url={target_url[:80]}')
+                return 0
+            extracted_text = extract_pdf_text(pdf_path)
             if png_path is None and ok_shot:
                 png_path = shot_path
                 target_url = final_url
@@ -480,6 +512,13 @@ def main() -> int:
         )
         if summary.skip:
             print(f'SKIPPED (AI filter): {args.org} -> {args.title[:80]}')
+            return 0
+
+        # Final Vision-Verified Freshness Gate: if Gemini Vision read an old date/year from a scanned PDF, block it!
+        vision_text = f"{summary.headline} {' '.join(summary.bullets)}"
+        stale_vision, stale_vision_ref = is_stale_pre_today(summary.headline, target_url, vision_text)
+        if stale_vision:
+            print(f'SKIPPED_STALE_VISION_DATE org={args.org} date={stale_vision_ref} headline={summary.headline[:70]}')
             return 0
 
         caption = build_frontpage_caption(args.org, args.title[:220], target_url, summary, is_pdf=is_pdf)

@@ -1451,7 +1451,7 @@ export async function runModelAScheduledTick(
     // AI Borderline Safety Gate: review filtered-out links with AI so NO student-important notice is missed!
     if (isSeeded && borderline.length > 0) {
       const unseenBorderline: Array<{ title: string; absUrl: string; isPdf: boolean; topicKey: string; uHash: string }> = [];
-      for (const b of borderline.slice(0, 20)) {
+      for (const b of borderline.slice(0, 12)) {
         const uHash = await sha256Hex(`${portal.org}|${b.absUrl}`);
         if (!(await hasHash(db, uHash))) {
           unseenBorderline.push({ ...b, uHash });
@@ -1473,7 +1473,7 @@ export async function runModelAScheduledTick(
     await recordPortalHealth(db, portal, status, candidates.length, '');
 
     if (!isSeeded || unseededPageUrls.size > 0) {
-      for (const c of candidates) {
+      for (const c of [...candidates, ...borderline]) {
         if (!isSeeded || seedOnlyUrls.has(c.absUrl)) {
           const uHash = await sha256Hex(`${portal.org}|${c.absUrl}`);
           const tHash = await sha256Hex(`topic|${c.topicKey}`);
@@ -1493,7 +1493,7 @@ export async function runModelAScheduledTick(
     }
 
     let cooldownActive = await isPublishCooldownActive(db, now);
-    for (const c of candidates) {
+    for (const c of candidates.slice(0, 25)) {
       if (published >= 1 || cooldownActive) break; // Human-paced anti-ban lock: max 1 post/tick & >=65s global gap
       if (seedOnlyUrls.has(c.absUrl)) continue;
       const uHash = await sha256Hex(`${portal.org}|${c.absUrl}`);
@@ -1512,6 +1512,15 @@ export async function runModelAScheduledTick(
       if (c.isPdf) {
         const resp = await fetchWithTimeout(c.absUrl, 10_000);
         if (resp) {
+          const lm = resp.headers.get('last-modified');
+          if (lm) {
+            const lmMs = Date.parse(lm);
+            if (!Number.isNaN(lmMs) && istDateIso(new Date(lmMs), 0) < istDateIso(now, -1)) {
+              await saveHash(db, uHash, portal.id, 'stale_old', c.title, c.absUrl);
+              await saveHash(db, tHash, portal.id, 'stale_old', c.title, c.absUrl);
+              continue;
+            }
+          }
           const buf = new Uint8Array(await resp.arrayBuffer());
           if (buf.byteLength <= MAX_PDF_BYTES && isPdfBytes(buf)) {
             pdfBytes = buf;
