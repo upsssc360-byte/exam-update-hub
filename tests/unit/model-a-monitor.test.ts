@@ -70,7 +70,8 @@ describe('Model A Cloudflare Real-Time Monitor', () => {
     const now = new Date('2026-12-18T15:00:00Z'); // 20:30 IST on 2026-12-18
     expect(isStalePreTodayNotice('Result dated 16-12-2026', 'https://ssc.gov.in/a.pdf', '', now)).toBe(true);
     expect(isStalePreTodayNotice('Result dated 17-12-2026', 'https://ssc.gov.in/a.pdf', '', now)).toBe(false);
-    expect(isStalePreTodayNotice('Old Notice 2024', 'https://sci.gov.in/notice_2024.pdf', '', now)).toBe(true);
+    // Delayed recruitments (2016/2020/2022/2024/2025) must NOT be rejected by bare advt year alone
+    expect(isStalePreTodayNotice('BSSC Advt 2016 Final Selection List', 'https://bssc.bihar.gov.in/list.pdf', '', now)).toBe(false);
     // 2025 recruitment advt notices published in 2026 must pass to PDF/Vision date checks
     expect(isStalePreTodayNotice('Advt 02-Exam/2025 Lekhpal Joining Letter', 'https://upsssc.gov.in/notice.pdf', '', now)).toBe(false);
     expect(isStalePreTodayNotice('Notice', 'https://uppsc.up.nic.in/a.pdf', 'Dated: 04.12.2026', now)).toBe(true);

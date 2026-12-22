@@ -198,10 +198,9 @@ export function isStalePreTodayNotice(
     return latest < minFreshIso;
   }
 
-  const years = [...metaText.matchAll(/\b(20\d{2})\b/g)].map((m) => Number(m[1]));
-  if (years.length > 0 && Math.max(...years) <= currentYear - 2) {
-    return true;
-  }
+  // Never reject based on bare recruitment/advt year (e.g. 2016/2020/2022/2025);
+  // only explicit full publication dates determine staleness!
+  void currentYear;
   return false;
 }
 
@@ -762,6 +761,7 @@ async function dispatchPdfFrontPageWorkflow(
   org: string,
   title: string,
   pdfUrl: string,
+  listedDate = '',
 ): Promise<boolean> {
   const token = ghToken.trim();
   if (!token) return false;
@@ -1469,10 +1469,10 @@ export async function runModelAScheduledTick(
 
     const seenInPage = new Set<string>();
     const seenTopicsInPage = new Set<string>();
-    const candidates: Array<{ title: string; absUrl: string; isPdf: boolean; topicKey: string }> = [];
-    const borderline: Array<{ title: string; absUrl: string; isPdf: boolean; topicKey: string }> = [];
+    const candidates: Array<{ title: string; absUrl: string; isPdf: boolean; topicKey: string; listedDate: string }> = [];
+    const borderline: Array<{ title: string; absUrl: string; isPdf: boolean; topicKey: string; listedDate: string }> = [];
 
-    const considerLink = (rawTitle: string, absUrl: string) => {
+    const considerLink = (rawTitle: string, absUrl: string, listedDate = '') => {
       const title = rawTitle.replace(/\s+/g, ' ').trim();
       if (isGenericAnchor(title) || NOISE_RE.test(title) || NAV_GARBAGE_RE.test(title)) return;
       if (!isOfficialUrl(absUrl) || seenInPage.has(absUrl)) return;
@@ -1481,7 +1481,7 @@ export async function runModelAScheduledTick(
       if (seenTopicsInPage.has(topicKey)) return;
       seenInPage.add(absUrl);
       seenTopicsInPage.add(topicKey);
-      const entry = { title: title.slice(0, 220), absUrl, isPdf, topicKey };
+      const entry = { title: title.slice(0, 220), absUrl, isPdf, topicKey, listedDate };
       if (isPdf || EXAM_RE.test(title)) {
         candidates.push(entry);
       } else if (title.length >= 18) {
@@ -1505,9 +1505,14 @@ export async function runModelAScheduledTick(
       while ((match = LINK_RE.exec(htmlText)) !== null) {
         const href = decodeBasicEntities(match[1] || match[2] || match[3] || '').trim();
         const title = decodeBasicEntities((match[4] || '').replace(/<[^>]+>/g, ' '));
+        const ctxStart = Math.max(0, match.index - 220);
+        const ctxEnd = Math.min(htmlText.length, match.index + match[0].length + 220);
+        const rowText = decodeBasicEntities(htmlText.slice(ctxStart, ctxEnd).replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ');
+        const rowDates = extractPastOrTodayDatesIso(rowText, istDateIso(now, 0));
+        const listedDate = rowDates.length > 0 ? rowDates.sort().at(-1)! : '';
         try {
           const abs = new URL(href, pageUrl).toString();
-          considerLink(title, abs);
+          considerLink(title, abs, listedDate);
           if (isPageUnseeded) seedOnlyUrls.add(abs);
         } catch {
           continue;
@@ -1528,7 +1533,7 @@ export async function runModelAScheduledTick(
 
     // AI Borderline Safety Gate: scan up to 40 borderline links to collect 12 UNSEEN ones (prevents index-0 starvation)
     if (isSeeded && borderline.length > 0) {
-      const unseenBorderline: Array<{ title: string; absUrl: string; isPdf: boolean; topicKey: string; uHash: string }> = [];
+      const unseenBorderline: Array<{ title: string; absUrl: string; isPdf: boolean; topicKey: string; listedDate: string; uHash: string }> = [];
       for (const b of borderline.slice(0, 40)) {
         if (unseenBorderline.length >= 12) break;
         const uHash = await sha256Hex(`${portal.org}|${b.absUrl}`);
@@ -1541,7 +1546,7 @@ export async function runModelAScheduledTick(
         for (let i = 0; i < unseenBorderline.length; i++) {
           const item = unseenBorderline[i];
           if (chosen.has(i)) {
-            candidates.unshift({ title: item.title, absUrl: item.absUrl, isPdf: item.isPdf, topicKey: item.topicKey });
+            candidates.unshift({ title: item.title, absUrl: item.absUrl, isPdf: item.isPdf, topicKey: item.topicKey, listedDate: item.listedDate });
           } else {
             await saveHash(db, item.uHash, portal.id, 'skipped_ai', item.title, item.absUrl);
           }
@@ -1578,13 +1583,26 @@ export async function runModelAScheduledTick(
     }
 
     let cooldownActive = await isPublishCooldownActive(db, now);
-    for (const c of candidates.slice(0, 25)) {
+    const minFreshIso = istDateIso(now, -1);
+    const todayIsoNow = istDateIso(now, 0);
+    const freshFirst = [...candidates].sort((a, b) => {
+      const aFresh = a.listedDate && a.listedDate >= minFreshIso && a.listedDate <= todayIsoNow ? 0 : 1;
+      const bFresh = b.listedDate && b.listedDate >= minFreshIso && b.listedDate <= todayIsoNow ? 0 : 1;
+      return aFresh - bFresh;
+    });
+    for (const c of freshFirst.slice(0, 25)) {
       if (published >= 1 || cooldownActive) break; // Human-paced anti-ban lock: max 1 post/tick & >=65s global gap
       if (seedOnlyUrls.has(c.absUrl)) continue;
       const uHash = await sha256Hex(`${portal.org}|${c.absUrl}`);
       const tHash = await sha256Hex(`topic|${c.topicKey}`);
       if ((await hasHash(db, uHash)) || (await hasHash(db, tHash))) continue;
-      if (isStalePreTodayNotice(c.title, c.absUrl, '', now)) {
+      const websiteDateVerified = Boolean(c.listedDate && c.listedDate >= minFreshIso && c.listedDate <= todayIsoNow);
+      if (c.listedDate && !websiteDateVerified) {
+        await saveHash(db, uHash, portal.id, 'stale_old', c.title, c.absUrl);
+        await saveHash(db, tHash, portal.id, 'stale_old', c.title, c.absUrl);
+        continue;
+      }
+      if (!websiteDateVerified && isStalePreTodayNotice(c.title, c.absUrl, '', now)) {
         await saveHash(db, uHash, portal.id, 'stale_old', c.title, c.absUrl);
         await saveHash(db, tHash, portal.id, 'stale_old', c.title, c.absUrl);
         continue;
@@ -1600,7 +1618,7 @@ export async function runModelAScheduledTick(
           const lm = resp.headers.get('last-modified');
           if (lm) {
             const lmMs = Date.parse(lm);
-            if (!Number.isNaN(lmMs) && istDateIso(new Date(lmMs), 0) < istDateIso(now, -1)) {
+            if (!websiteDateVerified && !Number.isNaN(lmMs) && istDateIso(new Date(lmMs), 0) < istDateIso(now, -1)) {
               await saveHash(db, uHash, portal.id, 'stale_old', c.title, c.absUrl);
               await saveHash(db, tHash, portal.id, 'stale_old', c.title, c.absUrl);
               continue;
@@ -1619,7 +1637,7 @@ export async function runModelAScheduledTick(
             const lmDyn = resp.headers.get('last-modified');
             if (lmDyn) {
               const lmMs = Date.parse(lmDyn);
-              if (!Number.isNaN(lmMs) && istDateIso(new Date(lmMs), 0) < istDateIso(now, -1)) {
+              if (!websiteDateVerified && !Number.isNaN(lmMs) && istDateIso(new Date(lmMs), 0) < istDateIso(now, -1)) {
                 await saveHash(db, uHash, portal.id, 'stale_old', c.title, c.absUrl);
                 await saveHash(db, tHash, portal.id, 'stale_old', c.title, c.absUrl);
                 continue;
@@ -1639,7 +1657,7 @@ export async function runModelAScheduledTick(
                 const lmEmb = pdfResp.headers.get('last-modified');
                 if (lmEmb) {
                   const lmMs = Date.parse(lmEmb);
-                  if (!Number.isNaN(lmMs) && istDateIso(new Date(lmMs), 0) < istDateIso(now, -1)) {
+                  if (!websiteDateVerified && !Number.isNaN(lmMs) && istDateIso(new Date(lmMs), 0) < istDateIso(now, -1)) {
                     await saveHash(db, uHash, portal.id, 'stale_old', c.title, embPdf);
                     await saveHash(db, tHash, portal.id, 'stale_old', c.title, embPdf);
                     continue;
@@ -1656,7 +1674,7 @@ export async function runModelAScheduledTick(
         }
       }
 
-      if (pageText && isStalePreTodayNotice(c.title, targetUrl, pageText, now)) {
+      if (!websiteDateVerified && pageText && isStalePreTodayNotice(c.title, targetUrl, pageText, now)) {
         await saveHash(db, uHash, portal.id, 'stale_old', c.title, targetUrl);
         await saveHash(db, tHash, portal.id, 'stale_old', c.title, targetUrl);
         continue;
@@ -1674,6 +1692,7 @@ export async function runModelAScheduledTick(
           portal.org,
           c.title,
           targetUrl,
+          websiteDateVerified ? c.listedDate : '',
         );
         if (dispatched) {
           await saveHash(db, uHash, portal.id, 'url', c.title, targetUrl);

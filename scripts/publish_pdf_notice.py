@@ -113,6 +113,25 @@ def _extract_past_or_today_dates(text: str, today_iso: str) -> list[str]:
     return found
 
 
+
+def extract_listing_date_iso(row_text: str) -> str:
+    """Extract the most recent valid publication date (YYYY-MM-DD, <= today IST) from a website listing row."""
+    now_ist = datetime.now(UTC) + timedelta(hours=5, minutes=30)
+    today_iso = now_ist.strftime('%Y-%m-%d')
+    dates = _extract_past_or_today_dates(row_text or '', today_iso)
+    return max(dates) if dates else ''
+
+
+def is_listing_date_fresh(listed_date_iso: str) -> bool:
+    """Return True iff listed_date_iso is Today or Yesterday (IST)."""
+    if not listed_date_iso or not re.match(r'^\d{4}-\d{2}-\d{2}$', listed_date_iso):
+        return False
+    now_ist = datetime.now(UTC) + timedelta(hours=5, minutes=30)
+    today_iso = now_ist.strftime('%Y-%m-%d')
+    min_fresh_iso = (now_ist - timedelta(days=1)).strftime('%Y-%m-%d')
+    return min_fresh_iso <= listed_date_iso <= today_iso
+
+
 def is_stale_pre_today(title: str, url: str, body_text: str = '') -> tuple[bool, str]:
     """Return (True, detected_date_or_year) if notice is explicitly dated before today (IST)."""
     now_ist = datetime.now(UTC) + timedelta(hours=5, minutes=30)
@@ -132,10 +151,9 @@ def is_stale_pre_today(title: str, url: str, body_text: str = '') -> tuple[bool,
     if dates:
         latest = max(dates)
         return (latest < min_fresh_iso, latest)
-    year_pool = f'{meta} {body_text[:600]}'.translate(_DEVANAGARI_DIGITS)
-    years = [int(y) for y in re.findall(r'\b(20\d{2})\b', year_pool)]
-    if years and max(years) <= current_year - 2:
-        return (True, str(max(years)))
+    # Do NOT reject based on bare recruitment/advt year (e.g. 2016/2020/2022/2025);
+    # only explicit full publication dates determine staleness!
+    _ = current_year
     return (False, '')
 
 
@@ -488,6 +506,7 @@ def main() -> int:
     ap.add_argument('--title', required=True)
     ap.add_argument('--pdf-url', '--url', dest='notice_url', required=True)
     ap.add_argument('--album-urls', default='', help='Optional JSON list of 2-10 official PDF URLs to bundle as one Telegram Album')
+    ap.add_argument('--listed-date', default='', help='Optional YYYY-MM-DD publish date read from the website listing row')
     args = ap.parse_args()
 
     token = os.environ.get('TELEGRAM_EXAM_ALERT_BOT_TOKEN', '').strip()
@@ -505,10 +524,15 @@ def main() -> int:
         print(f'SKIPPED_TEMPLATE_OR_UI_GARBAGE org={args.org} title={args.title[:70]} url={target_url[:80]}')
         return 0
 
-    stale_meta, stale_meta_ref = is_stale_pre_today(args.title, target_url)
-    if stale_meta:
-        print(f'SKIPPED_STALE_PRE_TODAY org={args.org} date={stale_meta_ref} title={args.title[:70]}')
+    website_date_verified = is_listing_date_fresh(args.listed_date.strip())
+    if args.listed_date.strip() and not website_date_verified:
+        print(f'SKIPPED_STALE_WEBSITE_DATE org={args.org} date={args.listed_date.strip()} title={args.title[:70]}')
         return 0
+    if not website_date_verified:
+        stale_meta, stale_meta_ref = is_stale_pre_today(args.title, target_url)
+        if stale_meta:
+            print(f'SKIPPED_STALE_PRE_TODAY org={args.org} date={stale_meta_ref} title={args.title[:70]}')
+            return 0
 
     # Multi-PDF Album mode (2-10 related PDFs bundled into ONE single compact Telegram message!)
     if args.album_urls.strip():
@@ -556,7 +580,7 @@ def main() -> int:
 
         # 1. Try direct official PDF download first
         pdf_bytes, lm_stale_date = _download_official_pdf(target_url, allowed_hosts)
-        if lm_stale_date:
+        if lm_stale_date and not website_date_verified:
             print(f'SKIPPED_STALE_LAST_MODIFIED org={args.org} date={lm_stale_date} url={target_url[:80]}')
             return 0
         if pdf_bytes:
@@ -564,7 +588,7 @@ def main() -> int:
             pdf_path = tmp / 'notice.pdf'
             pdf_path.write_bytes(pdf_bytes)
             stale_pdf_meta, stale_pdf_date = _is_pdf_metadata_stale(pdf_path)
-            if stale_pdf_meta:
+            if stale_pdf_meta and not website_date_verified:
                 print(f'SKIPPED_STALE_PDF_METADATA org={args.org} date={stale_pdf_date} url={target_url[:80]}')
                 return 0
             extracted_text = extract_pdf_text(pdf_path)
@@ -613,10 +637,11 @@ def main() -> int:
             print(f'SKIP: Could not render PDF or HD webpage screenshot for {target_url}')
             return 0
 
-        stale_body, stale_body_ref = is_stale_pre_today(args.title, target_url, extracted_text)
-        if stale_body:
-            print(f'SKIPPED_STALE_PRE_TODAY org={args.org} date={stale_body_ref} url={target_url[:80]}')
-            return 0
+        if not website_date_verified:
+            stale_body, stale_body_ref = is_stale_pre_today(args.title, target_url, extracted_text)
+            if stale_body:
+                print(f'SKIPPED_STALE_PRE_TODAY org={args.org} date={stale_body_ref} url={target_url[:80]}')
+                return 0
 
         _, label, _ = classify(args.title)
         summary = summarize_notice(
@@ -631,12 +656,11 @@ def main() -> int:
             print(f'SKIPPED (AI filter): {args.org} -> {args.title[:80]}')
             return 0
 
-        # Final Vision-Verified Freshness Gate: if Gemini Vision read an old date/year from a scanned PDF, block it!
-        vision_text = f"{summary.notice_date} {summary.headline} {' '.join(summary.bullets)}"
-        stale_vision, stale_vision_ref = is_stale_pre_today(f"{summary.notice_date} {summary.headline}".strip(), target_url, vision_text)
-        if stale_vision:
-            print(f'SKIPPED_STALE_VISION_DATE org={args.org} date={stale_vision_ref} headline={summary.headline[:70]}')
-            return 0
+        # If website listing row date wasn't available, fall back to Vision-read full date
+        if not website_date_verified and summary.notice_date:
+            if not is_listing_date_fresh(summary.notice_date):
+                print(f'SKIPPED_STALE_VISION_DATE org={args.org} date={summary.notice_date} headline={summary.headline[:70]}')
+                return 0
 
         caption = build_frontpage_caption(args.org, args.title[:220], target_url, summary, is_pdf=is_pdf)
         fname = f'{args.org}_{"PDF" if is_pdf else "Notice"}_@examindiano1.png'

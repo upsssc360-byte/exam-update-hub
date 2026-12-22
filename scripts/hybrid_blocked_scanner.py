@@ -31,7 +31,7 @@ import urllib.parse
 import urllib.request
 from datetime import UTC, datetime, timedelta
 
-from scripts.publish_pdf_notice import is_stale_pre_today
+from scripts.publish_pdf_notice import extract_listing_date_iso, is_listing_date_fresh, is_stale_pre_today
 
 UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
 WORKER_SYNC_URL = 'https://exam-update-hub-prod-worker.ahs864260.workers.dev/api/internal/hybrid-sync'
@@ -310,14 +310,18 @@ def fetch_http_links(url: str) -> tuple[int, list[tuple[str, str]]]:
         else:
             return 0, []
 
-    links: list[tuple[str, str]] = []
+    links: list[tuple[str, str, str]] = []
     for m in LINK_RE.finditer(body):
         href = html.unescape((m.group(1) or m.group(2) or m.group(3) or '').strip())
         title = re.sub(r'\s+', ' ', html.unescape(re.sub(r'<[^>]+>', ' ', m.group(4)))).strip()
         if not href or href.startswith(('#', 'javascript:', 'mailto:', 'tel:')):
             continue
+        ctx_start = max(0, m.start() - 260)
+        ctx_end = min(len(body), m.end() + 260)
+        row_text = re.sub(r'\s+', ' ', html.unescape(re.sub(r'<[^>]+>', ' ', body[ctx_start:ctx_end]))).strip()
+        listed_date = extract_listing_date_iso(row_text)
         abs_url = urllib.parse.urljoin(url, href)
-        links.append((title, abs_url))
+        links.append((title, abs_url, listed_date))
     return status, links
 
 
@@ -329,10 +333,10 @@ def fetch_playwright_links(browser, url: str) -> tuple[int, list[tuple[str, str]
         status = resp.status if resp else 200
         raw = page.eval_on_selector_all(
             'a[href]',
-            'els => els.map(e => ({ text: (e.innerText || e.getAttribute("title") || "").replace(/\\s+/g, " ").trim(), href: e.href || "" }))',
+            'els => els.map(e => { const row = e.closest("tr, li, article, .notice-item, .list-group-item") || e.parentElement; return { text: (e.innerText || e.getAttribute("title") || "").replace(/\\s+/g, " ").trim(), href: e.href || "", row: ((row && row.innerText) || "").replace(/\\s+/g, " ").trim().slice(0, 400) }; })',
         )
         links = [
-            (str(it.get('text', '')).strip(), str(it.get('href', '')).strip())
+            (str(it.get('text', '')).strip(), str(it.get('href', '')).strip(), extract_listing_date_iso(str(it.get('row', ''))))
             for it in raw
             if it.get('href') and not str(it.get('href')).startswith(('javascript:', 'mailto:', 'tel:'))
         ]
@@ -465,10 +469,13 @@ def publish_album_via_script(org: str, title: str, pdf_urls: list[str]) -> bool:
         print(f'Album publisher failed for {org}: {proc.stderr[-300:]}')
     return False
 
-def publish_visual_via_script(org: str, title: str, url: str) -> str:
+def publish_visual_via_script(org: str, title: str, url: str, listed_date: str = '') -> str:
     """Return 'published', 'skipped_stale', or 'failed'."""
+    cmd = [sys.executable, '-m', 'scripts.publish_pdf_notice', '--org', org, '--title', title, '--url', url]
+    if listed_date:
+        cmd.extend(['--listed-date', listed_date])
     proc = subprocess.run(
-        [sys.executable, '-m', 'scripts.publish_pdf_notice', '--org', org, '--title', title, '--url', url],
+        cmd,
         check=False,
         capture_output=True,
         text=True,
@@ -535,7 +542,8 @@ def main() -> int:
                 if raw_links and not portal.get('extra_urls'):
                     base_host = urllib.parse.urlsplit(portal['url']).netloc.lower().removeprefix('www.')
                     seen_sec = {portal['url']}
-                    for t, link_u in raw_links:
+                    for entry_sec in raw_links:
+                        t, link_u = entry_sec[0], entry_sec[1]
                         if len(auto_sections) >= 2:
                             break
                         if not t or len(t) > 60 or not SECTION_LINK_RE.search(t) or PDF_URL_RE.search(link_u):
@@ -581,7 +589,9 @@ def main() -> int:
                 candidates: list[dict] = []
                 borderline: list[dict] = []
 
-                for title, abs_url in raw_links:
+                for entry_raw in raw_links:
+                    title, abs_url = entry_raw[0], entry_raw[1]
+                    listed_date = entry_raw[2] if len(entry_raw) >= 3 else ""
                     clean = re.sub(r'\s+', ' ', title).strip()
                     if len(clean) < 8 or abs_url in seen_urls:
                         continue
@@ -589,7 +599,7 @@ def main() -> int:
                         continue
                     seen_urls.add(abs_url)
                     is_pdf = bool(PDF_URL_RE.search(abs_url))
-                    entry = {'title': clean[:220], 'url': abs_url, 'is_pdf': is_pdf}
+                    entry = {'title': clean[:220], 'url': abs_url, 'is_pdf': is_pdf, 'listed_date': listed_date}
                     if is_pdf or EXAM_RE.search(clean):
                         candidates.append(entry)
                     elif len(clean) >= 18:
@@ -652,13 +662,22 @@ def main() -> int:
 
                 published_records: list[dict] = []
                 fresh_unseen: list[dict] = []
+                date_by_url = {c['url']: c.get('listed_date', '') for c in candidates + borderline}
                 for it in unseen_candidates:
-                    stale, stale_ref = is_stale_pre_today(it['title'], it['url'])
-                    if stale:
-                        print(f'[{pid}] Skipping pre-today notice ({stale_ref}): {it["title"][:60]}')
-                        published_records.append({'title': it['title'], 'url': it['url'], 'kind': 'stale_old'})
+                    ld = date_by_url.get(it['url'], '')
+                    it['listed_date'] = ld
+                    if ld:
+                        if not is_listing_date_fresh(ld):
+                            print(f'[{pid}] Skipping old website date ({ld}): {it["title"][:60]}')
+                            published_records.append({'title': it['title'], 'url': it['url'], 'kind': 'stale_old'})
+                            continue
                     else:
-                        fresh_unseen.append(it)
+                        stale, stale_ref = is_stale_pre_today(it['title'], it['url'])
+                        if stale:
+                            print(f'[{pid}] Skipping pre-today notice ({stale_ref}): {it["title"][:60]}')
+                            published_records.append({'title': it['title'], 'url': it['url'], 'kind': 'stale_old'})
+                            continue
+                    fresh_unseen.append(it)
                 if cooldown_active and total_published == 0:
                     print(f'[{pid}] Global publish cooldown active; deferring {len(fresh_unseen)} fresh notices.')
                     fresh_unseen = []
@@ -686,7 +705,7 @@ def main() -> int:
                         if total_published >= 4:
                             break
                         _human_pace_sleep(total_published, pid)
-                        res_state = publish_visual_via_script(org, it['title'], it['url'])
+                        res_state = publish_visual_via_script(org, it['title'], it['url'], it.get('listed_date', ''))
                         if res_state == 'published':
                             published_records.append({'title': it['title'], 'url': it['url'], 'kind': 'url'})
                             total_published += 1
@@ -699,7 +718,7 @@ def main() -> int:
                     if total_published >= 4 or portal_published_this_run >= 1:
                         break
                     _human_pace_sleep(total_published, pid)
-                    res_state = publish_visual_via_script(org, item['title'], item['url'])
+                    res_state = publish_visual_via_script(org, item['title'], item['url'], item.get('listed_date', ''))
                     if res_state == 'published':
                         published_records.append({'title': item['title'], 'url': item['url'], 'kind': 'url'})
                         total_published += 1
