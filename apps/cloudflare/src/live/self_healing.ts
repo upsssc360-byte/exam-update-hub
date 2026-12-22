@@ -9,18 +9,25 @@ const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML,
 const DEFAULT_ADMIN_ID = '1138783169';
 
 export const DEFAULT_GEMINI_MODELS = [
-  'gemini-2.5-flash',
-  'gemini-2.5-flash-lite',
-  'gemini-2.0-flash',
+  'gemini-3.5-flash-lite',
   'gemini-3.6-flash',
+  'gemini-2.5-flash',
+  'gemini-3.8-flash',
 ] as const;
 
 export const DEFAULT_GROQ_MODELS = [
-  'llama-3.3-70b-versatile',
-  'llama-3.1-8b-instant',
-  'openai/gpt-oss-120b',
   'openai/gpt-oss-20b',
+  'openai/gpt-oss-120b',
+  'qwen/qwen3.8-27b',
 ] as const;
+
+function escapeHtml(raw: string): string {
+  return String(raw ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
 
 export async function ensureAgentTables(db: LiveD1Database): Promise<void> {
   await db
@@ -203,7 +210,7 @@ export async function getActiveGroqModels(db: LiveD1Database, apiKey: string): P
       const data = (await resp.json()) as { data?: Array<{ id?: string }> };
       const discovered = (data.data ?? [])
         .map((m) => String(m.id ?? ''))
-        .filter((id) => /(?:gpt-oss|qwen|llama-3\.3|llama-4)/i.test(id) && !/whisper|guard|tts/i.test(id));
+        .filter((id) => /(?:gpt-oss|qwen|llama-4)/i.test(id) && !/whisper|guard|tts/i.test(id));
       const merged = [
         ...DEFAULT_GROQ_MODELS.filter((m) => discovered.includes(m)),
         ...discovered.filter((m) => !(DEFAULT_GROQ_MODELS as readonly string[]).includes(m)),
@@ -249,7 +256,7 @@ async function discoverAlternativeNoticeUrl(portalUrl: string): Promise<string> 
       }
       try {
         const abs = new URL(href, origin).toString();
-        if (abs !== portalUrl && new URL(abs).hostname === new URL(portalUrl).hostname) {
+        if (abs !== portalUrl && new URL(abs).hostname.replace(/^www\./, '') === new URL(portalUrl).hostname.replace(/^www\./, '')) {
           return abs;
         }
       } catch {
@@ -303,19 +310,15 @@ export async function runWatchdogCheck(
     }
 
     const suggested = await discoverAlternativeNoticeUrl(row.url);
-    await db
-      .prepare('INSERT OR REPLACE INTO watchdog_alerts (portal_id, last_alert_at, suggested_url) VALUES (?, ?, ?)')
-      .bind(row.portal_id, nowSec, suggested)
-      .run();
 
     let msg =
-      `🛡️ <b>Watchdog Alert: ${row.org}</b>\n\n` +
-      `■ Portal <code>${row.portal_id}</code> lagataar <b>${row.consecutive_failures}</b> baar fail hua.\n` +
-      `■ Error: <code>${row.last_error || `http_${row.last_status}`}</code>\n` +
-      `■ Current URL: ${row.url}`;
+      `🛡️ <b>Watchdog Alert: ${escapeHtml(row.org)}</b>\n\n` +
+      `■ Portal <code>${escapeHtml(row.portal_id)}</code> lagataar <b>${row.consecutive_failures}</b> baar fail hua.\n` +
+      `■ Error: <code>${escapeHtml(row.last_error || `http_${row.last_status}`)}</code>\n` +
+      `■ Current URL: ${escapeHtml(row.url)}`;
     const buttons: Array<Array<{ text: string; callback_data: string }>> = [];
     if (suggested) {
-      msg += `\n\n💡 <b>Auto-Discovered Notice URL:</b>\n${suggested}`;
+      msg += `\n\n💡 <b>Auto-Discovered Notice URL:</b>\n${escapeHtml(suggested)}`;
       buttons.push([
         { text: '✅ Switch to New URL', callback_data: `apply_url:${row.portal_id}` },
         { text: '⏸️ Pause Portal', callback_data: `pause_portal:${row.portal_id}` },
@@ -324,7 +327,7 @@ export async function runWatchdogCheck(
       buttons.push([{ text: '⏸️ Pause Portal', callback_data: `pause_portal:${row.portal_id}` }]);
     }
 
-    await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+    const sendResp = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -333,8 +336,14 @@ export async function runWatchdogCheck(
         parse_mode: 'HTML',
         reply_markup: { inline_keyboard: buttons },
       }),
-    }).catch(() => undefined);
-    alerted += 1;
+    }).catch(() => null);
+    if (sendResp?.ok) {
+      await db
+        .prepare('INSERT OR REPLACE INTO watchdog_alerts (portal_id, last_alert_at, suggested_url) VALUES (?, ?, ?)')
+        .bind(row.portal_id, nowSec, suggested)
+        .run();
+      alerted += 1;
+    }
   }
   return { alerted };
 }

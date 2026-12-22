@@ -23,7 +23,9 @@ import re
 import ssl
 import sys
 import tempfile
+import time
 import urllib.error
+from email.utils import parsedate_to_datetime
 import urllib.parse
 import urllib.request
 import uuid
@@ -48,18 +50,33 @@ PDF_HREF_RE = re.compile(r'\.pdf(?:$|[?#])|open_pdf|viewpdf|downloadpdf|getpdf|n
 
 
 _MONTH_NUM = {
-    'jan': 1, 'january': 1, 'feb': 2, 'february': 2, 'mar': 3, 'march': 3,
-    'apr': 4, 'april': 4, 'may': 5, 'jun': 6, 'june': 6, 'jul': 7, 'july': 7,
-    'aug': 8, 'august': 8, 'sep': 9, 'sept': 9, 'september': 9,
-    'oct': 10, 'october': 10, 'nov': 11, 'november': 11, 'dec': 12, 'december': 12,
+    'jan': 1, 'january': 1, 'जनवरी': 1,
+    'feb': 2, 'february': 2, 'फरवरी': 2, 'फ़रवरी': 2,
+    'mar': 3, 'march': 3, 'मार्च': 3,
+    'apr': 4, 'april': 4, 'अप्रैल': 4,
+    'may': 5, 'मई': 5,
+    'jun': 6, 'june': 6, 'जून': 6,
+    'jul': 7, 'july': 7, 'जुलाई': 7,
+    'aug': 8, 'august': 8, 'अगस्त': 8,
+    'sep': 9, 'sept': 9, 'september': 9, 'सितंबर': 9, 'सितम्बर': 9,
+    'oct': 10, 'october': 10, 'अक्टूबर': 10, 'अक्तूबर': 10,
+    'nov': 11, 'november': 11, 'नवंबर': 11, 'नवम्बर': 11,
+    'dec': 12, 'december': 12, 'दिसंबर': 12, 'दिसम्बर': 12,
 }
+_DEVANAGARI_DIGITS = str.maketrans('०१२३४५६७८९', '0123456789')
+_HINDI_MONTH_PAT = 'जनवरी|फरवरी|फ़रवरी|मार्च|अप्रैल|मई|जून|जुलाई|अगस्त|सितंबर|सितम्बर|अक्टूबर|अक्तूबर|नवंबर|नवम्बर|दिसंबर|दिसम्बर'
 
 
 def _extract_past_or_today_dates(text: str, today_iso: str) -> list[str]:
+    text = (text or '').translate(_DEVANAGARI_DIGITS)
     found: list[str] = []
 
     def _add(y: int, m: int, d: int) -> None:
-        if 2015 <= y <= 2035 and 1 <= m <= 12 and 1 <= d <= 31:
+        if 2010 <= y <= 2035 and 1 <= m <= 12 and 1 <= d <= 31:
+            try:
+                datetime(y, m, d)
+            except ValueError:
+                return
             iso = f'{y:04d}-{m:02d}-{d:02d}'
             if iso <= today_iso:
                 found.append(iso)
@@ -89,6 +106,10 @@ def _extract_past_or_today_dates(text: str, today_iso: str) -> list[str]:
         _add(int(m.group(3)), int(m.group(2)), int(m.group(1)))
     for m in re.finditer(r'(?:^|[^\d])(20\d{2})(\d{2})(\d{2})(?:$|[^\d])', text):
         _add(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+    for m in re.finditer(rf'\b(\d{{1,2}})\s+({_HINDI_MONTH_PAT})[,.]?\s+(20\d{{2}})\b', text):
+        mon = _MONTH_NUM.get(m.group(2))
+        if mon:
+            _add(int(m.group(3)), mon, int(m.group(1)))
     return found
 
 
@@ -111,15 +132,39 @@ def is_stale_pre_today(title: str, url: str, body_text: str = '') -> tuple[bool,
     if dates:
         latest = max(dates)
         return (latest < min_fresh_iso, latest)
-    years = [int(y) for y in re.findall(r'\b(20\d{2})\b', meta)]
+    year_pool = f'{meta} {body_text[:600]}'.translate(_DEVANAGARI_DIGITS)
+    years = [int(y) for y in re.findall(r'\b(20\d{2})\b', year_pool)]
     if years and max(years) < current_year:
         return (True, str(max(years)))
     return (False, '')
 
 
-def _download_official_pdf(url: str, allowed_hosts: frozenset[str], timeout: int = 25) -> bytes | None:
+def _is_last_modified_stale(last_mod: str | None) -> tuple[bool, str]:
+    if not last_mod:
+        return False, ''
+    try:
+        dt = parsedate_to_datetime(last_mod)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=UTC)
+        lm_ist = dt.astimezone(UTC) + timedelta(hours=5, minutes=30)
+        now_ist = datetime.now(UTC) + timedelta(hours=5, minutes=30)
+        min_fresh_iso = (now_ist - timedelta(days=1)).strftime('%Y-%m-%d')
+        lm_iso = lm_ist.strftime('%Y-%m-%d')
+        if lm_iso < min_fresh_iso:
+            return True, lm_iso
+    except (TypeError, ValueError, OverflowError):
+        pass
+    return False, ''
+
+
+def _download_official_pdf(
+    url: str,
+    allowed_hosts: frozenset[str],
+    timeout: int = 25,
+) -> tuple[bytes | None, str]:
+    """Return (pdf_bytes, stale_lm_date). If stale_lm_date is non-empty, caller must skip as stale."""
     if not is_official(url, allowed_hosts):
-        return None
+        return None, ''
     req = urllib.request.Request(url, headers={'User-Agent': UA})
     ctx = ssl.create_default_context()
     ctx.check_hostname = False
@@ -127,9 +172,12 @@ def _download_official_pdf(url: str, allowed_hosts: frozenset[str], timeout: int
     try:
         with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
             if not is_official(resp.geturl(), allowed_hosts):
-                return None
+                return None, ''
+            stale_lm, lm_iso = _is_last_modified_stale(resp.headers.get('Last-Modified'))
+            if stale_lm:
+                return None, lm_iso
             data = resp.read(15 * 1024 * 1024)
-            return data if data.startswith(b'%PDF') else None
+            return (data if data.startswith(b'%PDF') else None), ''
     except (urllib.error.URLError, TimeoutError, OSError, ssl.SSLError):
         relay_base = (os.environ.get('INDIA_RELAY_URL') or 'https://test-8182.onvoroa.com').strip().rstrip('/')
         relay_tok = (os.environ.get('INDIA_RELAY_TOKEN') or os.environ.get('ADMIN_API_TOKEN') or '').strip()
@@ -140,13 +188,22 @@ def _download_official_pdf(url: str, allowed_hosts: frozenset[str], timeout: int
                     headers={'Authorization': f'Bearer {relay_tok}', 'Accept-Encoding': 'gzip', 'User-Agent': UA},
                 )
                 with urllib.request.urlopen(r_req, timeout=25) as r_resp:
+                    final_u = r_resp.headers.get('X-Final-URL') or url
+                    if not is_official(final_u, allowed_hosts):
+                        return None, ''
+                    stale_lm, lm_iso = _is_last_modified_stale(r_resp.headers.get('Last-Modified'))
+                    if stale_lm:
+                        return None, lm_iso
                     raw = r_resp.read(15 * 1024 * 1024)
                     if 'gzip' in (r_resp.headers.get('Content-Encoding') or '').lower():
-                        raw = gzip.decompress(raw)
-                    return raw if raw.startswith(b'%PDF') else None
+                        try:
+                            raw = gzip.decompress(raw)
+                        except (OSError, EOFError):
+                            return None, ''
+                    return (raw if raw.startswith(b'%PDF') else None), ''
             except (urllib.error.URLError, TimeoutError, OSError):
-                return None
-        return None
+                return None, ''
+        return None, ''
 
 
 def _capture_webpage_screenshot(
@@ -191,8 +248,10 @@ def _capture_webpage_screenshot(
                     embedded_pdf = abs_h
                     break
 
+            if re.search(r'just a moment|attention required!|access denied|403 forbidden|404 not found|cloudflare', visible_text[:400], re.IGNORECASE):
+                return False, final_url, '', None
             page.screenshot(path=str(out_png), type='png', full_page=False)
-            return out_png.exists() and out_png.stat().st_size > 5000, final_url, visible_text, embedded_pdf
+            return out_png.exists() and out_png.stat().st_size > 12000 and len(visible_text) >= 40, final_url, visible_text, embedded_pdf
         except Exception as e:  # noqa: BLE001
             print(f'Playwright screenshot failed for {url}: {e}', file=sys.stderr)
             return False, url, '', None
@@ -232,21 +291,32 @@ def build_frontpage_caption(
     summary: NoticeSummary,
     is_pdf: bool = True,
 ) -> str:
-    """Format caption with varied human-like emojis, factual bullets, direct link, and blockquote."""
+    """Format caption with varied human-like emojis, factual bullets, direct link, and blockquote (HTML-safe <= 1024)."""
     head_emoji, bullet_emoji, link_emoji = _pick_natural_emojis(raw_title, url)
-    headline = summary.headline or raw_title
+    headline = (summary.headline or raw_title).strip()[:180]
     link_label = f'आधिकारिक PDF देखें ({html.escape(org)})' if is_pdf else f'आधिकारिक नोटिस लिंक ({html.escape(org)})'
-    lines = [f'{head_emoji} <b>{html.escape(headline)}</b>']
-    if summary.bullets:
-        lines.append('')
-        for b in summary.bullets[:3]:
-            lines.append(f'{bullet_emoji} {html.escape(b)}')
-    lines.extend([
+    footer_lines = [
         '',
-        f'{link_emoji} <a href="{html.escape(url)}">{link_label}</a>',
+        f'{link_emoji} <a href="{html.escape(url, quote=True)}">{link_label}</a>',
         '<blockquote>https://t.me/examindiano1</blockquote>',
-    ])
-    return '\n'.join(lines)[:1024]
+    ]
+    bullets = [b.strip()[:210] for b in summary.bullets[:3] if b.strip()]
+    while True:
+        lines = [f'{head_emoji} <b>{html.escape(headline)}</b>']
+        if bullets:
+            lines.append('')
+            for b in bullets:
+                lines.append(f'{bullet_emoji} {html.escape(b)}')
+        lines.extend(footer_lines)
+        candidate = '\n'.join(lines)
+        if len(candidate) <= 1024:
+            return candidate
+        if bullets:
+            bullets.pop()
+        elif len(headline) > 60:
+            headline = headline[: len(headline) - 20].rstrip() + '…'
+        else:
+            return candidate[:1024]
 
 
 def send_photo(token: str, chat_id: str, png: Path, caption: str, fname: str) -> bool:
@@ -268,8 +338,23 @@ def send_photo(token: str, chat_id: str, png: Path, caption: str, fname: str) ->
         headers={'Content-Type': f'multipart/form-data; boundary={boundary}', 'User-Agent': UA},
         method='POST',
     )
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return bool(json.loads(r.read().decode()).get('ok'))
+    for attempt in range(2):
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                return bool(json.loads(r.read().decode()).get('ok'))
+        except urllib.error.HTTPError as e:
+            err_body = e.read().decode('utf-8', errors='replace')[:250]
+            if e.code == 429 and attempt == 0:
+                m_retry = re.search(r'"retry_after"\s*:\s*(\d+)', err_body)
+                wait_s = min(int(m_retry.group(1)) + 1, 20) if m_retry else 5
+                time.sleep(wait_s)
+                continue
+            print(f'Telegram sendPhoto HTTP {e.code}: {err_body}', file=sys.stderr)
+            return False
+        except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as e:
+            print(f'Telegram sendPhoto error: {e}', file=sys.stderr)
+            return False
+    return False
 
 
 
@@ -292,9 +377,14 @@ def _is_pdf_metadata_stale(pdf_path: Path) -> tuple[bool, str]:
             dates: list[str] = []
             for k in ('modDate', 'creationDate'):
                 raw = str(meta.get(k) or '')
-                m = re.search(r'D:(20\d{2})(\d{2})(\d{2})', raw)
+                m = re.search(r'D:(\d{4})(\d{2})(\d{2})', raw)
                 if m:
-                    iso = f'{m.group(1)}-{m.group(2)}-{m.group(3)}'
+                    yr, mo, dy = int(m.group(1)), int(m.group(2)), int(m.group(3))
+                    try:
+                        datetime(yr, mo, dy)
+                    except ValueError:
+                        continue
+                    iso = f'{yr:04d}-{mo:02d}-{dy:02d}'
                     if iso <= today_iso:
                         dates.append(iso)
             if dates and max(dates) < min_fresh_iso:
@@ -352,7 +442,7 @@ def send_pdf_album(token: str, chat_id: str, pdf_items: list[tuple[str, bytes]],
         attach_key = f'doc{idx}'
         entry: dict[str, str] = {'type': 'document', 'media': f'attach://{attach_key}'}
         if idx == len(pdf_items[:10]) - 1:
-            entry['caption'] = caption[:1024]
+            entry['caption'] = caption
             entry['parse_mode'] = 'HTML'
         media_meta.append(entry)
         parts.append(
@@ -414,7 +504,10 @@ def main() -> int:
         if len(album_urls) >= 2:
             downloaded: list[tuple[str, bytes]] = []
             for idx, u in enumerate(album_urls):
-                b = _download_official_pdf(u, allowed_hosts)
+                b, lm_stale = _download_official_pdf(u, allowed_hosts)
+                if lm_stale:
+                    print(f'SKIPPED_STALE_LAST_MODIFIED album={args.org} date={lm_stale} url={u[:80]}')
+                    continue
                 if b:
                     base = Path(urllib.parse.urlsplit(u).path).name or f'{args.org}_List_{idx + 1}.pdf'
                     if not base.lower().endswith('.pdf'):
@@ -444,22 +537,25 @@ def main() -> int:
         is_pdf = False
 
         # 1. Try direct official PDF download first
-        pdf_bytes = _download_official_pdf(target_url, allowed_hosts)
+        pdf_bytes, lm_stale_date = _download_official_pdf(target_url, allowed_hosts)
+        if lm_stale_date:
+            print(f'SKIPPED_STALE_LAST_MODIFIED org={args.org} date={lm_stale_date} url={target_url[:80]}')
+            return 0
         if pdf_bytes:
             is_pdf = True
             pdf_path = tmp / 'notice.pdf'
             pdf_path.write_bytes(pdf_bytes)
+            stale_pdf_meta, stale_pdf_date = _is_pdf_metadata_stale(pdf_path)
+            if stale_pdf_meta:
+                print(f'SKIPPED_STALE_PDF_METADATA org={args.org} date={stale_pdf_date} url={target_url[:80]}')
+                return 0
+            extracted_text = extract_pdf_text(pdf_path)
             png_path = render_pdf_first_page(
                 pdf_path,
                 tmp / 'front_page.png',
                 dpi=180,
                 watermark_text='Join Now: @examindiano1',
             )
-            stale_pdf_meta, stale_pdf_date = _is_pdf_metadata_stale(pdf_path)
-            if stale_pdf_meta:
-                print(f'SKIPPED_STALE_PDF_METADATA org={args.org} date={stale_pdf_date} url={target_url[:80]}')
-                return 0
-            extracted_text = extract_pdf_text(pdf_path)
         else:
             # 2. Open webpage in headless Chromium -> check embedded PDF or capture HD screenshot
             shot_path = tmp / 'webpage_shot.png'
@@ -470,23 +566,26 @@ def main() -> int:
             )
             emb_stale, _ = is_stale_pre_today('', embedded_pdf) if embedded_pdf else (False, '')
             if embedded_pdf and not emb_stale:
-                emb_bytes = _download_official_pdf(embedded_pdf, allowed_hosts)
+                emb_bytes, emb_lm_stale = _download_official_pdf(embedded_pdf, allowed_hosts)
+                if emb_lm_stale:
+                    print(f'SKIPPED_STALE_LAST_MODIFIED org={args.org} date={emb_lm_stale} url={embedded_pdf[:80]}')
+                    return 0
                 if emb_bytes:
                     is_pdf = True
                     target_url = embedded_pdf
                     pdf_path = tmp / 'embedded.pdf'
                     pdf_path.write_bytes(emb_bytes)
+                    stale_pdf_meta, stale_pdf_date = _is_pdf_metadata_stale(pdf_path)
+                    if stale_pdf_meta:
+                        print(f'SKIPPED_STALE_PDF_METADATA org={args.org} date={stale_pdf_date} url={target_url[:80]}')
+                        return 0
+                    extracted_text = extract_pdf_text(pdf_path)
                     png_path = render_pdf_first_page(
                         pdf_path,
                         tmp / 'front_page.png',
                         dpi=180,
                         watermark_text='Join Now: @examindiano1',
                     )
-                    stale_pdf_meta, stale_pdf_date = _is_pdf_metadata_stale(pdf_path)
-            if stale_pdf_meta:
-                print(f'SKIPPED_STALE_PDF_METADATA org={args.org} date={stale_pdf_date} url={target_url[:80]}')
-                return 0
-            extracted_text = extract_pdf_text(pdf_path)
             if png_path is None and ok_shot:
                 png_path = shot_path
                 target_url = final_url
@@ -515,8 +614,8 @@ def main() -> int:
             return 0
 
         # Final Vision-Verified Freshness Gate: if Gemini Vision read an old date/year from a scanned PDF, block it!
-        vision_text = f"{summary.headline} {' '.join(summary.bullets)}"
-        stale_vision, stale_vision_ref = is_stale_pre_today(summary.headline, target_url, vision_text)
+        vision_text = f"{summary.notice_date} {summary.headline} {' '.join(summary.bullets)}"
+        stale_vision, stale_vision_ref = is_stale_pre_today(f"{summary.notice_date} {summary.headline}".strip(), target_url, vision_text)
         if stale_vision:
             print(f'SKIPPED_STALE_VISION_DATE org={args.org} date={stale_vision_ref} headline={summary.headline[:70]}')
             return 0

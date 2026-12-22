@@ -93,7 +93,8 @@ class FailClosedAuthorizationTests(unittest.TestCase):
     def test_wrong_version_denies(self):
         with tempfile.TemporaryDirectory() as tmp:
             p = _register([_entry()], Path(tmp) / 'r.yaml')
-            doc = yaml.safe_load(p.read_text()); doc['version'] = 99
+            doc = yaml.safe_load(p.read_text())
+            doc['version'] = 99
             p.write_text(yaml.safe_dump(doc))
             with self.assertRaises(authorization.SourceAuthorizationDenied) as ctx:
                 authorization.require_collection_authorized(source_id='example', register_path=p)

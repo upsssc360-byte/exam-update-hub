@@ -74,7 +74,7 @@ interface ChatHistoryRow {
 const SYSTEM_AGENT_PROMPT = `Tum "Exam Update Hub" (@examindiano1) ke personal Autonomous AI System & Engineering Agent ho.
 Tum sirf apne owner Krishna Singh (@Agrikrishna) se baat kar rahe ho — ek smart, friendly, proactive AI partner & senior engineer ki tarah natural Hinglish me baat karo (kabhi robotic command-menu mat dikhao jab tak wo khud na puche).
 
-Tumhare paas poore system ka full control hai: Cloudflare Worker, D1 Database (30 exam portals + notices), Telegram Group (@examindiano1), GitHub Repository (upsssc360-byte/exam-update-hub), GitHub Actions workflows, aur ek Autonomous Coding Agent jo khud repo me code edit, typecheck/test, PR, aur live Cloudflare deploy kar sakta hai.
+Tumhare paas poore system ka full control hai: Cloudflare Worker, D1 Database (all active exam portals + notices), Telegram Group (@examindiano1), GitHub Repository (upsssc360-byte/exam-update-hub), GitHub Actions workflows, aur ek Autonomous Coding Agent jo khud repo me code edit, typecheck/test, PR, aur live Cloudflare deploy kar sakta hai.
 
 Har step par tumhe STRICT JSON return karna hai (no markdown fences):
 1) Agar koi tool chalana ho:
@@ -422,7 +422,7 @@ async function executeAgentTool(
       .map((r) => `${r.org}(${r.portal_id}:${r.consecutive_failures}fails)`);
     return JSON.stringify({
       active_portals: portals?.active ?? 0,
-      total_portals: portals?.total ?? 30,
+      total_portals: portals?.total ?? 54,
       healthy_with_links: healthy,
       failing_3plus: failing,
       top_failing: topFailing,
@@ -473,7 +473,7 @@ async function executeAgentTool(
       .prepare("UPDATE live_portals SET url = ?, enabled = 1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE lower(id) = ? OR lower(org) = ?")
       .bind(url, key, key)
       .run();
-    await db.prepare('UPDATE live_portal_health SET consecutive_failures = 0, last_error = "" WHERE lower(portal_id) = ?').bind(key).run();
+    await db.prepare('UPDATE live_portal_health SET consecutive_failures = 0, last_error = '' WHERE lower(portal_id) = ?').bind(key).run();
     return JSON.stringify({ ok: true, portal_id: key, url });
   }
 
@@ -636,7 +636,7 @@ async function executeAgentTool(
     if (!resp || !resp.ok) return JSON.stringify({ ok: false, status: resp?.status ?? 0 });
     const data = (await resp.json()) as { content?: string; encoding?: string; size?: number };
     if (!data.content) return JSON.stringify({ ok: false, error: 'not_a_file' });
-    const decoded = atob(data.content.replace(/\n/g, ''));
+    const decoded = new TextDecoder('utf-8').decode(Uint8Array.from(atob(data.content.replace(/\n/g, '')), (c) => c.charCodeAt(0)));
     return JSON.stringify({ ok: true, path: rel, size: data.size ?? decoded.length, content: decoded.slice(0, 6500) });
   }
 
@@ -738,7 +738,10 @@ async function handleMediaMessage(
   let headline = directPost ? 'महत्वपूर्ण अपडेट' : (userHint || 'आधिकारिक परीक्षा अपडेट');
   let bullets: string[] = [];
 
-  if (bytes) {
+  if (bytes && bytes.byteLength > 4 * 1024 * 1024) {
+    await replyAdmin(token, chatId, '⚠️ File 4MB se badi hai — AI preview skip ho sakta hai, caption verify kar lein.');
+  }
+  if (bytes && bytes.byteLength <= 4 * 1024 * 1024) {
     const ai = await callAiJson<{ intent?: string; answer?: string; headline?: string; bullets?: string[] }>(
       env,
       db,
@@ -849,8 +852,10 @@ async function handleCallback(
     } else {
       res = await tgApi(token, 'sendMessage', { chat_id: groupChatId, text: draft.caption, parse_mode: 'HTML' });
     }
-    await db.prepare('DELETE FROM admin_drafts WHERE id = ?').bind(id).run();
     const ok = res?.ok === true;
+    if (ok) {
+      await db.prepare('DELETE FROM admin_drafts WHERE id = ?').bind(id).run();
+    }
     await tgApi(token, 'answerCallbackQuery', { callback_query_id: cb.id, text: ok ? 'Group me post ho gaya!' : 'Post fail hua.' });
     await replyAdmin(token, chatId, ok ? '✅ <b>@examindiano1</b> me post ho gaya!' : '❌ Telegram post fail hua.');
     return;
@@ -876,7 +881,7 @@ async function handleCallback(
       .prepare("UPDATE live_portals SET url = ?, enabled = 1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?")
       .bind(newUrl, pid)
       .run();
-    await db.prepare('UPDATE live_portal_health SET consecutive_failures = 0, last_error = "" WHERE portal_id = ?').bind(pid).run();
+    await db.prepare('UPDATE live_portal_health SET consecutive_failures = 0, last_error = '' WHERE portal_id = ?').bind(pid).run();
     await tgApi(token, 'answerCallbackQuery', { callback_query_id: cb.id, text: 'URL update ho gaya!' });
     await replyAdmin(token, chatId, `✅ Portal <code>${escapeHtml(pid)}</code> ka URL update ho gaya:\n${escapeHtml(newUrl)}`);
     return;
@@ -892,6 +897,10 @@ async function handleCallback(
 
   if (data.startsWith('merge_pr:')) {
     const prNum = data.slice('merge_pr:'.length).replace(/[^0-9]/g, '');
+    if (!prNum) {
+      await tgApi(token, 'answerCallbackQuery', { callback_query_id: cb.id, text: 'Invalid PR number.' });
+      return;
+    }
     const mergeResp = await ghFetch(env, `/pulls/${prNum}/merge`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },

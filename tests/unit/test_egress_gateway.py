@@ -107,7 +107,7 @@ class FetchAndAuditTests(unittest.TestCase):
                 gateway.fetch('https://denied.example/x', policy=POLICY_OK, audit_path=audit,
                               opener=opener)
             opener.assert_not_called()
-            records = [json.loads(l) for l in audit.read_text().splitlines()]
+            records = [json.loads(line) for line in audit.read_text().splitlines()]
             self.assertEqual(records[-1]['decision'], 'deny')
             self.assertEqual(records[-1]['host'], 'denied.example')
 
@@ -293,7 +293,9 @@ class HttpEndpointTests(unittest.TestCase):
                 urllib.request.urlopen(req, timeout=5)
             self.assertEqual(ctx.exception.code, 400)
         finally:
-            httpd.shutdown(); httpd.server_close(); tmp.cleanup()
+            httpd.shutdown()
+            httpd.server_close()
+            tmp.cleanup()
 
     def test_token_required_when_configured(self):
         import urllib.request
@@ -308,7 +310,9 @@ class HttpEndpointTests(unittest.TestCase):
             self.assertEqual(ctx.exception.code, 401)
             self.assertNotIn('sekret-token-value', audit.read_text() if audit.exists() else '')
         finally:
-            httpd.shutdown(); httpd.server_close(); tmp.cleanup()
+            httpd.shutdown()
+            httpd.server_close()
+            tmp.cleanup()
 
     def test_construction_fails_closed_on_bad_policy(self):
         with tempfile.TemporaryDirectory() as tmp:

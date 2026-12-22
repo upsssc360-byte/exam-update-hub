@@ -41,7 +41,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 CENTRAL_PORTALS: tuple[tuple[str, str, str], ...] = (
     ('upsc', 'UPSC', 'https://www.upsc.gov.in/whats-new'),
     ('ssc', 'SSC', 'https://ssc.gov.in/home/notice-board'),
-    ('nta', 'NTA', 'https://nta.ac.in/NoticeBoardArchive'),
+    ('nta', 'NTA', 'https://nta.ac.in/'),
     ('rrb', 'RRB', 'https://www.rrbcdg.gov.in/'),
     ('ibps', 'IBPS', 'https://www.ibps.in/'),
     ('sbi', 'SBI', 'https://sbi.co.in/web/careers/current-openings'),
@@ -248,17 +248,27 @@ def build_caption(
     headline = summary.headline if (summary and summary.headline) else title
     bullets = summary.bullets if summary else ()
 
-    lines = [f'{emoji} <b>{html.escape(headline)}</b>']
-    if bullets:
-        lines.append('')
-        for b in bullets[:3]:
-            lines.append(f'■ {html.escape(b)}')
-    lines.extend([
+    safe_head = headline[:180]
+    safe_bullets = [b[:210] for b in bullets[:3]]
+    footer = [
         '',
-        f'🔗 <a href="{html.escape(url)}">{link_label}</a>',
+        f'🔗 <a href="{html.escape(url, quote=True)}">{link_label}</a>',
         '<blockquote>https://t.me/examindiano1</blockquote>',
-    ])
-    return '\n'.join(lines)[:1024]
+    ]
+    while True:
+        lines = [f'{emoji} <b>{html.escape(safe_head)}</b>']
+        if safe_bullets:
+            lines.append('')
+            for b in safe_bullets:
+                lines.append(f'■ {html.escape(b)}')
+        lines.extend(footer)
+        candidate = '\n'.join(lines)
+        if len(candidate) <= 1024:
+            return candidate
+        if safe_bullets:
+            safe_bullets.pop()
+        else:
+            return candidate[:1024]
 
 
 def send_photo(token: str, chat_id: str, png: Path, caption: str, fname: str) -> bool:
@@ -341,7 +351,8 @@ def main() -> int:
     with concurrent.futures.ThreadPoolExecutor(max_workers=10) as pool:
         fetched = list(pool.map(_fetch_one, due_portals))
 
-    with tempfile.TemporaryDirectory() as td:
+    try:
+      with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
         for sid, org, base_url, raw in fetched:
             if not raw:
@@ -459,8 +470,9 @@ def main() -> int:
                     print(f'PUBLISHED (ai={summary.used_ai}): {org} -> {summary.headline[:80]}')
                     time.sleep(random.uniform(65.0, 95.0))
 
-    state_path.parent.mkdir(parents=True, exist_ok=True)
-    state_path.write_text(json.dumps({'hashes': sorted(known)[-10000:]}))
+    finally:
+        state_path.parent.mkdir(parents=True, exist_ok=True)
+        state_path.write_text(json.dumps({'hashes': sorted(known)[-10000:]}))
     print(f'DONE: sent={sent}, tracked={len(known)}')
     return 0
 

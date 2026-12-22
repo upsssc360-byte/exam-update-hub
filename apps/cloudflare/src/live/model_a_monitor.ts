@@ -77,19 +77,7 @@ const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML,
 const OFFICIAL_SUFFIXES = ['.gov.in', '.nic.in', '.ac.in', '.org.in'];
 const MAX_PDF_BYTES = 7 * 1024 * 1024;
 
-const GEMINI_MODELS = [
-  'gemini-3.8-flash',
-  'gemini-4-hydrogen',
-  'gemini-3.6-flash',
-  'gemini-2.5-flash',
-] as const;
 
-const GROQ_MODELS = [
-  'openai/gpt-oss-120b',
-  'openai/gpt-oss-20b',
-  'qwen/qwen3.8-27b',
-  'llama-3.3-70b-versatile',
-] as const;
 
 const NOISE_RE =
   /\b(?:tender|niq|nit\s+no|quotation|rfp|transfer\s+order|posting\s+order|pension|about\s+department|previous\s+exam\s+details|national\s+informatics\s+centre)\b|निविदा|टेंडर|राष्ट्रीय\s+सूचना\s+विज्ञान\s+केंद्र|प्रचलित\s+भर्ती|शीर्ष\s+सूचनाएं/i;
@@ -123,8 +111,8 @@ const PORTAL_SECTIONS_MAP: ReadonlyMap<string, readonly string[]> = new Map(
   ALL_EXAM_PORTALS.filter((p) => p.sections && p.sections.length > 0).map((p) => [p.id, p.sections!]),
 );
 
-const ALLOWED_HOSTS: ReadonlySet<string> = new Set(
-  ALL_EXAM_PORTALS.flatMap((p) => {
+const ALLOWED_HOSTS: ReadonlySet<string> = new Set([
+  ...ALL_EXAM_PORTALS.flatMap((p) => {
     const urls = [p.url, ...(p.sections ?? [])];
     return urls.flatMap((u) => {
       try {
@@ -135,7 +123,18 @@ const ALLOWED_HOSTS: ReadonlySet<string> = new Set(
       }
     });
   }),
-);
+  ...EXPANSION_SOURCES.flatMap((s) => {
+    const rawDomains = [s.official_domain, ...(s.allowed_subdomains ?? [])];
+    return rawDomains.flatMap((d) => {
+      const host = String(d || '').toLowerCase().replace(/^https?:\/\//, '').split('/')[0].replace(/\.$/, '');
+      if (!host) return [];
+      return host.startsWith('www.') ? [host, host.slice(4)] : [host];
+    });
+  }),
+  'westbengalssc.com',
+  'licindia.in',
+  'aai.aero',
+]);
 
 const MONTH_MAP: Readonly<Record<string, number>> = {
   jan: 1, january: 1, feb: 2, february: 2, mar: 3, march: 3, apr: 4, april: 4,
@@ -300,8 +299,18 @@ export function selectPortalsForMinute(
   const tier1 = sourcePortals.filter((p) => p.tier === 1);
   const rest = sourcePortals.filter((p) => p.tier !== 1);
 
-  const half = Math.ceil(tier1.length / 2);
-  const t1Slice = totalMinutes % 2 === 0 ? tier1.slice(0, half) : tier1.slice(half);
+  let t1Slice: ExamPortal[];
+  if (tier1.length > 14) {
+    const batchSize = 6;
+    const t1Start = (totalMinutes * batchSize) % tier1.length;
+    t1Slice = [];
+    for (let i = 0; i < batchSize; i++) {
+      t1Slice.push(tier1[(t1Start + i) % tier1.length]);
+    }
+  } else {
+    const half = Math.ceil(tier1.length / 2);
+    t1Slice = totalMinutes % 2 === 0 ? tier1.slice(0, half) : tier1.slice(half);
+  }
 
   const restBatch: ExamPortal[] = [];
   if (rest.length > 0) {
@@ -354,6 +363,14 @@ export function isGenericAnchor(title: string): boolean {
 
 function decodeBasicEntities(s: string): string {
   return s
+    .replace(/&#(\d+);/g, (orig, dec) => {
+      const code = Number(dec);
+      return code >= 0 && code <= 0x10ffff ? String.fromCodePoint(code) : orig;
+    })
+    .replace(/&#x([0-9a-f]+);/gi, (orig, hex) => {
+      const code = parseInt(hex, 16);
+      return code >= 0 && code <= 0x10ffff ? String.fromCodePoint(code) : orig;
+    })
     .replace(/&amp;/gi, '&')
     .replace(/&lt;/gi, '<')
     .replace(/&gt;/gi, '>')
@@ -719,7 +736,7 @@ async function summarizeNotice(
       const res = await callGemini(key, model, prompt, pdfBytes);
       if (res) return res;
     }
-    await markKeyCooldown(db, 'gemini', key, 20);
+    await markKeyCooldown(db, 'gemini', key, 10);
   }
 
   if (!pdfBytes) {
@@ -733,7 +750,7 @@ async function summarizeNotice(
         const res = await callGroq(key, model, prompt);
         if (res) return res;
       }
-      await markKeyCooldown(db, 'groq', key, 20);
+      await markKeyCooldown(db, 'groq', key, 10);
     }
   }
 
@@ -1109,7 +1126,8 @@ export async function handleHybridSyncRequest(request: Request, env: ModelAEnv &
         unseen.push({ title: it.title, url: it.url, uHash, tHash });
       }
     }
-    return Response.json({ ok: true, is_seeded: isSeeded, unseen });
+    const cooldownActive = await isPublishCooldownActive(db, new Date());
+    return Response.json({ ok: true, is_seeded: isSeeded, cooldown_active: cooldownActive, unseen });
   }
 
   if (action === 'mark_seen') {
@@ -1125,7 +1143,9 @@ export async function handleHybridSyncRequest(request: Request, env: ModelAEnv &
       : [];
 
     if (portalId && org && portalUrl) {
-      await recordPortalHealth(db, { id: portalId, org, url: portalUrl, tier: 1 }, status, linksFound, errorMsg);
+      const pRow = await db.prepare('SELECT tier FROM live_portals WHERE id = ? LIMIT 1').bind(portalId).first<{ tier?: number }>();
+      const realTier = pRow?.tier === 1 || pRow?.tier === 3 ? pRow.tier : 2;
+      await recordPortalHealth(db, { id: portalId, org, url: portalUrl, tier: realTier }, status, linksFound, errorMsg);
     }
     if (!setBaseline && records.some((r) => (r.kind || 'url') === 'url')) {
       await markGroupPublishTimestamp(db, new Date());
@@ -1184,12 +1204,31 @@ export async function getLiveMonitorStatus(env: ModelAEnv): Promise<Response> {
       'SELECT portal_id, org, url, last_status, links_found, last_error, consecutive_failures, last_checked_at, last_ok_at FROM live_portal_health ORDER BY links_found DESC, portal_id ASC',
     )
     .all<Record<string, unknown>>();
-  // Disabled expansion sources are not part of the protected live monitor and
-  // can never be reported as checked or healthy from this endpoint.
-  const rows = (health.results ?? []).filter(
-    (r) => !EXPANSION_SOURCE_BY_ID.has(String(r.portal_id ?? '')),
-  );
+  const enabledPortalRows = await db
+    .prepare('SELECT id FROM live_portals WHERE enabled = 1')
+    .all<{ id: string }>()
+    .catch(() => ({ results: [] as Array<{ id: string }> }));
+  const enabledIds = new Set((enabledPortalRows.results ?? []).map((r) => r.id));
+  const enabledExpansionCount = Array.from(enabledIds).filter((id) => EXPANSION_SOURCE_BY_ID.has(id)).length;
+  const expansionActive = enabledExpansionCount > 0;
+
+  // Include enabled expansion sources when activated (migration 0032), while excluding disabled ones.
+  const rows = (health.results ?? []).filter((r) => {
+    const pid = String(r.portal_id ?? '');
+    if (!EXPANSION_SOURCE_BY_ID.has(pid)) return true;
+    return enabledIds.has(pid);
+  });
   const healthy = rows.filter((r) => Number(r.consecutive_failures ?? 0) === 0 && Number(r.links_found ?? 0) > 0).length;
+  const healthyExpansion = rows.filter(
+    (r) =>
+      EXPANSION_SOURCE_BY_ID.has(String(r.portal_id ?? '')) &&
+      Number(r.consecutive_failures ?? 0) === 0 &&
+      Number(r.links_found ?? 0) > 0,
+  ).length;
+  const totalConfigured = expansionActive
+    ? Math.max(ALL_EXAM_PORTALS.length + enabledExpansionCount, enabledIds.size)
+    : ALL_EXAM_PORTALS.length;
+
   let webhookLastEvent: Record<string, unknown> | null = null;
   try {
     const whRow = await db
@@ -1201,7 +1240,7 @@ export async function getLiveMonitorStatus(env: ModelAEnv): Promise<Response> {
   }
   return Response.json({
     ok: true,
-    total_portals_configured: ALL_EXAM_PORTALS.length,
+    total_portals_configured: totalConfigured,
     portals_checked_so_far: rows.length,
     portals_healthy_with_links: healthy,
     tracked_notices: Number(counts?.total ?? 0),
@@ -1210,17 +1249,17 @@ export async function getLiveMonitorStatus(env: ModelAEnv): Promise<Response> {
     portals: rows,
     expansion: {
       registry_id: EXPANSION_REGISTRY_METADATA.expansion_id,
-      status: EXPANSION_REGISTRY_METADATA.status,
+      status: expansionActive ? 'ACTIVE_VERIFIED_SUBSET' : EXPANSION_REGISTRY_METADATA.status,
       verified_on: EXPANSION_REGISTRY_METADATA.verified_on,
       source_count: EXPANSION_SOURCES.length,
       candidate_authority_count: EXPANSION_REGISTRY_METADATA.candidate_authority_count,
       supplementary_endpoint_count: EXPANSION_REGISTRY_METADATA.supplementary_endpoint_count,
       tier_counts: EXPANSION_REGISTRY_METADATA.tier_counts,
-      operational_status: 'DISABLED',
-      collection_status: 'BLOCKED_PENDING_RIGHTS_AND_EGRESS_REVIEW',
-      display_status: 'DISABLED_NOT_POLLED',
-      enabled_for_polling: 0,
-      healthy: 0,
+      operational_status: expansionActive ? 'ACTIVE' : 'DISABLED',
+      collection_status: expansionActive ? 'ACTIVE_VERIFIED_NOTICE_BOARDS' : 'BLOCKED_PENDING_RIGHTS_AND_EGRESS_REVIEW',
+      display_status: expansionActive ? 'ACTIVE_POLLED' : 'DISABLED_NOT_POLLED',
+      enabled_for_polling: enabledExpansionCount,
+      healthy: healthyExpansion,
       policy: EXPANSION_MONITORING_POLICY,
     },
   });
@@ -1337,7 +1376,7 @@ export async function runModelAScheduledTick(
     const seen = new Set<string>([baseUrl]);
     const re = new RegExp(LINK_RE.source, 'gi');
     let m: RegExpExecArray | null;
-    while ((m = re.exec(htmlText)) !== null && out.length < 2) {
+    while ((m = re.exec(htmlText)) !== null && out.length < 1) {
       const href = decodeBasicEntities(m[1] || m[2] || m[3] || '').trim();
       const title = decodeBasicEntities((m[4] || '').replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
       if (!href || !title || title.length > 60 || !SECTION_LINK_RE.test(title)) continue;
@@ -1356,7 +1395,7 @@ export async function runModelAScheduledTick(
 
   const fetched = await Promise.all(
     portals.map(async (portal) => {
-      const resp = await fetchWithTimeout(portal.url, 12000);
+      const resp = await fetchWithTimeout(portal.url, 7500);
       const primaryStatus = resp ? resp.status : 0;
       const primaryHtml = resp ? await resp.text().catch(() => '') : '';
       const pages: Array<{ pageUrl: string; htmlText: string }> = [];
@@ -1364,7 +1403,7 @@ export async function runModelAScheduledTick(
 
       const sectionUrls =
         portal.sections && portal.sections.length > 0
-          ? portal.sections.slice(0, 3)
+          ? portal.sections.slice(0, 2)
           : primaryHtml
             ? extractAutoSectionUrls(portal.url, primaryHtml)
             : [];
@@ -1372,7 +1411,7 @@ export async function runModelAScheduledTick(
       if (sectionUrls.length > 0) {
         const secRes = await Promise.all(
           sectionUrls.map(async (secUrl) => {
-            const r = await fetchWithTimeout(secUrl, 9000);
+            const r = await fetchWithTimeout(secUrl, 7000);
             const h = r ? await r.text().catch(() => '') : '';
             return { pageUrl: secUrl, status: r ? r.status : 0, htmlText: h };
           }),
@@ -1442,16 +1481,22 @@ export async function runModelAScheduledTick(
       }
     }
 
-    // Native API/feed links for JS-heavy portals (IBPS WP API, SSC JSON API)
+    // Native API/feed links for JS-heavy portals (IBPS WP API, SSC JSON API) — prepend so never truncated by slice(0, 25)
     if (portal.id === 'ibps' || portal.id === 'ssc') {
+      const beforeLen = candidates.length;
       const extra = await fetchExtraApiLinks(portal);
       for (const ex of extra) considerLink(ex.title, ex.absUrl);
+      if (candidates.length > beforeLen) {
+        const apiAdded = candidates.splice(beforeLen);
+        candidates.unshift(...apiAdded);
+      }
     }
 
-    // AI Borderline Safety Gate: review filtered-out links with AI so NO student-important notice is missed!
+    // AI Borderline Safety Gate: scan up to 40 borderline links to collect 12 UNSEEN ones (prevents index-0 starvation)
     if (isSeeded && borderline.length > 0) {
       const unseenBorderline: Array<{ title: string; absUrl: string; isPdf: boolean; topicKey: string; uHash: string }> = [];
-      for (const b of borderline.slice(0, 12)) {
+      for (const b of borderline.slice(0, 40)) {
+        if (unseenBorderline.length >= 12) break;
         const uHash = await sha256Hex(`${portal.org}|${b.absUrl}`);
         if (!(await hasHash(db, uHash))) {
           unseenBorderline.push({ ...b, uHash });
@@ -1462,7 +1507,7 @@ export async function runModelAScheduledTick(
         for (let i = 0; i < unseenBorderline.length; i++) {
           const item = unseenBorderline[i];
           if (chosen.has(i)) {
-            candidates.push({ title: item.title, absUrl: item.absUrl, isPdf: item.isPdf, topicKey: item.topicKey });
+            candidates.unshift({ title: item.title, absUrl: item.absUrl, isPdf: item.isPdf, topicKey: item.topicKey });
           } else {
             await saveHash(db, item.uHash, portal.id, 'skipped_ai', item.title, item.absUrl);
           }
@@ -1473,12 +1518,18 @@ export async function runModelAScheduledTick(
     await recordPortalHealth(db, portal, status, candidates.length, '');
 
     if (!isSeeded || unseededPageUrls.size > 0) {
-      for (const c of [...candidates, ...borderline]) {
+      for (const c of candidates) {
         if (!isSeeded || seedOnlyUrls.has(c.absUrl)) {
           const uHash = await sha256Hex(`${portal.org}|${c.absUrl}`);
           const tHash = await sha256Hex(`topic|${c.topicKey}`);
           await saveHash(db, uHash, portal.id, 'url', c.title, c.absUrl);
           await saveHash(db, tHash, portal.id, 'topic', c.title, c.absUrl);
+        }
+      }
+      for (const b of borderline.slice(0, 50)) {
+        if (!isSeeded || seedOnlyUrls.has(b.absUrl)) {
+          const uHash = await sha256Hex(`${portal.org}|${b.absUrl}`);
+          await saveHash(db, uHash, portal.id, 'seeded_borderline', b.title, b.absUrl);
         }
       }
       for (const pageUrl of unseededPageUrls) {
@@ -1531,6 +1582,15 @@ export async function runModelAScheduledTick(
         if (resp) {
           const ctype = (resp.headers.get('content-type') ?? '').toLowerCase();
           if (ctype.includes('application/pdf')) {
+            const lmDyn = resp.headers.get('last-modified');
+            if (lmDyn) {
+              const lmMs = Date.parse(lmDyn);
+              if (!Number.isNaN(lmMs) && istDateIso(new Date(lmMs), 0) < istDateIso(now, -1)) {
+                await saveHash(db, uHash, portal.id, 'stale_old', c.title, c.absUrl);
+                await saveHash(db, tHash, portal.id, 'stale_old', c.title, c.absUrl);
+                continue;
+              }
+            }
             const buf = new Uint8Array(await resp.arrayBuffer());
             if (buf.byteLength <= MAX_PDF_BYTES && isPdfBytes(buf)) {
               pdfBytes = buf;
@@ -1540,8 +1600,17 @@ export async function runModelAScheduledTick(
             pageText = extractVisibleHtmlText(destHtml);
             const embPdf = findEmbeddedPdfUrl(destHtml, c.absUrl);
             if (embPdf && !isStalePreTodayNotice('', embPdf, '', now)) {
-              const pdfResp = await fetchWithTimeout(embPdf, 10_000);
+              const pdfResp = await fetchWithTimeout(embPdf, 8000);
               if (pdfResp) {
+                const lmEmb = pdfResp.headers.get('last-modified');
+                if (lmEmb) {
+                  const lmMs = Date.parse(lmEmb);
+                  if (!Number.isNaN(lmMs) && istDateIso(new Date(lmMs), 0) < istDateIso(now, -1)) {
+                    await saveHash(db, uHash, portal.id, 'stale_old', c.title, embPdf);
+                    await saveHash(db, tHash, portal.id, 'stale_old', c.title, embPdf);
+                    continue;
+                  }
+                }
                 const buf = new Uint8Array(await pdfResp.arrayBuffer());
                 if (buf.byteLength <= MAX_PDF_BYTES && isPdfBytes(buf)) {
                   pdfBytes = buf;
@@ -1559,6 +1628,12 @@ export async function runModelAScheduledTick(
         continue;
       }
 
+      const targetUrlHash = targetUrl !== c.absUrl ? await sha256Hex(`${portal.org}|${targetUrl}`) : '';
+      if (targetUrlHash && (await hasHash(db, targetUrlHash))) {
+        await saveHash(db, uHash, portal.id, 'url', c.title, targetUrl);
+        continue;
+      }
+
       if (env.GH_PERSONAL_ACCESS_TOKEN) {
         const dispatched = await dispatchPdfFrontPageWorkflow(
           env.GH_PERSONAL_ACCESS_TOKEN,
@@ -1569,6 +1644,7 @@ export async function runModelAScheduledTick(
         if (dispatched) {
           await saveHash(db, uHash, portal.id, 'url', c.title, targetUrl);
           await saveHash(db, tHash, portal.id, 'topic', c.title, targetUrl);
+          if (targetUrlHash) await saveHash(db, targetUrlHash, portal.id, 'url', c.title, targetUrl);
           await markGroupPublishTimestamp(db, now);
           cooldownActive = true;
           published += 1;

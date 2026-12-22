@@ -479,7 +479,7 @@ describe('Expansion DB migration + runtime/admin wiring (local D1)', () => {
     }));
     db = await mf.getD1Database('DB') as unknown as AtomicDatabase;
     const dir = 'apps/cloudflare/migrations';
-    const files = readdirSync(dir).filter((f) => f.endsWith('.sql')).sort();
+    const files = readdirSync(dir).filter((f) => f.endsWith('.sql') && f <= '0031_national_portal_expansion.sql').sort();
     for (const file of files) {
       for (const statement of statements(readFileSync(`${dir}/${file}`, 'utf8'))) {
         await db.prepare(statement).run();

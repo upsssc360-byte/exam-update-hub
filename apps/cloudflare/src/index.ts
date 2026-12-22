@@ -28,7 +28,12 @@ export default {
       return Response.json({ project: 'EXAM UPDATE HUB', version: '0.1.0', phase: 'foundation' });
     }
 
-    if (pathname === '/api/live/status') return getLiveMonitorStatus(env);
+    if (pathname === '/api/live/status') {
+      if (request.method !== 'GET') {
+        return new Response('Method not allowed', { status: 405, headers: { Allow: 'GET' } });
+      }
+      return getLiveMonitorStatus(env);
+    }
 
     if (pathname === '/api/internal/hybrid-sync') return handleHybridSyncRequest(request, env);
 
@@ -54,9 +59,13 @@ export default {
     ctx?: { waitUntil(promise: Promise<unknown>): void }
   ): Promise<void> {
     if (env.LIVE_MODEL_A_ENABLED === 'true') {
-      const liveRun = runModelAScheduledTick(env, new Date()).then((res) => {
-        console.log('MODEL_A_TICK', JSON.stringify(res));
-      });
+      const liveRun = runModelAScheduledTick(env, new Date())
+        .then((res) => {
+          console.log('MODEL_A_TICK', JSON.stringify(res));
+        })
+        .catch((err) => {
+          console.error('MODEL_A_TICK_ERROR', err instanceof Error ? err.message : String(err));
+        });
       if (ctx) ctx.waitUntil(liveRun);
       else await liveRun;
       return;

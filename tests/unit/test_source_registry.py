@@ -6,8 +6,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'scripts'))
-from validate_environments import parse_example
-from validate_source_registry import (
+from validate_environments import parse_example  # noqa: E402
+from validate_source_registry import (  # noqa: E402
     GROUPS,
     INTELLIGENCE_GROUPS,
     validate_registry,

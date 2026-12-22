@@ -27,6 +27,13 @@ const ALLOWED_SUFFIXES = [
   'delhihighcourt.nic.in',
   'patnahighcourt.gov.in',
   'sci.gov.in',
+  'westbengalssc.com',
+  'licindia.in',
+  'aai.aero',
+  'nbe.edu.in',
+  'icai.org',
+  'icsi.edu',
+  'sbi.co.in',
 ];
 
 function isAllowedExamUrl(rawUrl) {
@@ -89,20 +96,34 @@ function fetchUpstream(targetUrl, redirects = 0) {
         const loc = up.headers.location;
         if (loc && code >= 300 && code < 400) {
           up.resume();
-          const nextUrl = new URL(loc, targetUrl).toString();
+          let nextUrl = '';
+          try {
+            nextUrl = new URL(loc, targetUrl).toString();
+          } catch {
+            return reject(new Error('invalid_redirect_url'));
+          }
           if (!isAllowedExamUrl(nextUrl)) return reject(new Error('redirect_domain_not_allowed'));
           return resolve(fetchUpstream(nextUrl, redirects + 1));
         }
         const ctype = String(up.headers['content-type'] || 'application/octet-stream');
+        const lastModified = String(up.headers['last-modified'] || '');
         const isHtml = ctype.toLowerCase().includes('text/html');
         const cap = isHtml ? MAX_HTML_BYTES : MAX_PDF_BYTES;
         const chunks = [];
         let total = 0;
+        let overflowed = false;
         up.on('data', (c) => {
           total += c.length;
-          if (total <= cap) chunks.push(c);
+          if (total <= cap) {
+            chunks.push(c);
+          } else {
+            overflowed = true;
+          }
         });
         up.on('end', () => {
+          if (overflowed) {
+            return resolve({ status: 413, contentType: 'application/json', finalUrl: targetUrl, lastModified: '', body: Buffer.from('{"ok":false,"error":"payload_too_large"}') });
+          }
           let buf = Buffer.concat(chunks);
           const enc = String(up.headers['content-encoding'] || '').toLowerCase();
           try {
@@ -111,7 +132,7 @@ function fetchUpstream(targetUrl, redirects = 0) {
           } catch {
             // keep raw buffer if server sent malformed encoding
           }
-          resolve({ status: code, contentType: ctype, finalUrl: targetUrl, body: buf });
+          resolve({ status: code, contentType: ctype, finalUrl: targetUrl, lastModified, body: buf });
         });
         up.on('error', reject);
       },
@@ -169,6 +190,7 @@ const server = http.createServer(async (req, res) => {
       ETag: etag,
       'Content-Length': String(finalBody.length),
     };
+    if (out.lastModified) headers['Last-Modified'] = out.lastModified;
     if (acceptGzip) headers['Content-Encoding'] = 'gzip';
     res.writeHead(out.status, headers);
     res.end(finalBody);

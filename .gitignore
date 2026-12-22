@@ -25,3 +25,6 @@ __pycache__/
 # Local Cloudflare configuration may contain account-specific values
 apps/cloudflare/wrangler.jsonc
 data/
+output.txt
+*_output.txt
+tmp_*.py

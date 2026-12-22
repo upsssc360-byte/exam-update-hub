@@ -7,12 +7,14 @@ headline plus 2-3 factual ``■`` bullet points.
 from __future__ import annotations
 
 import base64
+import html
 import json
 import os
 import re
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pymupdf
@@ -20,21 +22,19 @@ import pymupdf
 UA = 'Mozilla/5.0 (compatible; ExamUpdateHub/1.0; +https://t.me/examindiano1)'
 
 GEMINI_PREFERRED_MODELS: tuple[str, ...] = (
+    'gemini-3.5-flash-lite',
+    'gemini-3.6-flash',
+    'gemini-2.5-flash',
     'gemini-3.8-flash',
     'gemini-4-hydrogen',
-    'gemini-3.6-flash',
-    'gemini-3.5-flash-lite',
-    'gemini-3.1-flash-lite',
-    'gemini-2.5-flash',
-    'gemini-2.0-flash',
 )
 
 GROQ_PREFERRED_MODELS: tuple[str, ...] = (
-    'openai/gpt-oss-120b',
     'openai/gpt-oss-20b',
+    'openai/gpt-oss-120b',
     'qwen/qwen3.8-27b',
-    'llama-3.3-70b-versatile',
 )
+GROQ_VISION_MODEL = 'qwen/qwen3.8-27b'
 
 MIRROR_SUFFIX_RE = re.compile(
     r'\s*(?:[\(\[\{]\s*(?:link|server|mirror|part)\s*[-_#:]?\s*\d*\s*[\)\]\}]'
@@ -55,7 +55,7 @@ SYSTEM_PROMPT = """\
 
 सख्त नियम:
 1. केवल JSON लौटाएं — कोई markdown code fence या अतिरिक्त टेक्स्ट नहीं:
-   {"headline": "...", "bullets": ["...", "..."], "skip": false}
+   {"headline": "...", "bullets": ["...", "..."], "notice_date": "YYYY-MM-DD ya khali", "skip": false}
 2. headline: 1 छोटा, स्पष्ट और दमदार हिंदी शीर्षक लिखें जिससे छात्र को तुरंत पता चले कि किस बोर्ड/परीक्षा का क्या अपडेट आया है।
    उदाहरण: "UPSSSC लेखा परीक्षक एवं सहायक लेखाकार मुख्य परीक्षा 2026: एडमिट कार्ड जारी!"
    उदाहरण: "CTET दिसंबर 2026: एडमिट कार्ड डाउनलोड लिंक एक्टिव!"
@@ -66,7 +66,8 @@ SYSTEM_PROMPT = """\
    - सख्त मनाही (NEVER write generic filler): "आधिकारिक अपडेट जारी", "विस्तृत विवरण आधिकारिक वेबसाइट/PDF पर देखें", "अभ्यर्थी नवीनतम जानकारी लिंक से प्राप्त कर सकते हैं" जैसी खाली लाइनें कभी न लिखें।
    - कोई भी तारीख, संख्या या तथ्य अपनी तरफ से न गढ़ें—केवल नोटिस/PDF में दिए असली तथ्य लिखें।
    - चेतावनी (⚠️), "कृपया आधिकारिक वेबसाइट पर सत्यापित करें", "(सत्यापित)", या रोबोटिक समय न लिखें।
-4. skip: true करें अगर सामग्री टेंडर, कोटेशन, ट्रांसफर, 404/Error, या सिर्फ एक सामान्य वेबसाइट होमपेज/कैटेगरी लिंक हो जिसमें कोई नया ठोस परीक्षा नोटिस नहीं है।
+4. ताज़गी जाँच (FRESHNESS RULE — VERY IMPORTANT): नोटिस/PDF या स्कैन की गई इमेज के ऊपर/नीचे लिखी जारी होने की तारीख (Date / दिनांक / Memo Date) ध्यान से पढ़ें और "notice_date" में YYYY-MM-DD लिखें। अगर नोटिस आज या कल (IST) से पुराना है (या पिछले किसी वर्ष 2015–2025 का पुराना archive नोटिस है), तो हर हाल में "skip": true लौटाएं!
+5. skip: true करें अगर सामग्री टेंडर, कोटेशन, ट्रांसफर, 404/Error, या सिर्फ एक सामान्य वेबसाइट होमपेज/कैटेगरी लिंक हो जिसमें कोई नया ठोस परीक्षा नोटिस नहीं है।
 """
 
 
@@ -76,6 +77,7 @@ class NoticeSummary:
     bullets: tuple[str, ...]
     skip: bool = False
     used_ai: bool = False
+    notice_date: str = ''
 
 
 def clean_raw_title(title: str) -> str:
@@ -120,7 +122,7 @@ def extract_html_text(raw_html: bytes, max_chars: int = 3200) -> str:
     text = raw_html.decode('utf-8', errors='replace')
     text = re.sub(r'<(script|style|noscript|svg|nav|footer)[^>]*>.*?</\1>', ' ', text, flags=re.IGNORECASE | re.DOTALL)
     text = re.sub(r'<[^>]+>', ' ', text)
-    text = re.sub(r'&nbsp;|&#160;', ' ', text, flags=re.IGNORECASE)
+    text = html.unescape(re.sub(r'&nbsp;|&#160;', ' ', text, flags=re.IGNORECASE))
     text = re.sub(r'\s+', ' ', text).strip()
     return text[:max_chars]
 
@@ -163,6 +165,9 @@ def _parse_json_summary(raw_text: str) -> NoticeSummary | None:
             b = re.sub(r'\s+', ' ', b).strip()
             if b and 'आधिकारिक वेबसाइट पर सत्यापित' not in b and '⚠️' not in b:
                 bullets.append(b[:220])
+    raw_date = str(data.get('notice_date', '') or '').strip()
+    m_date = re.search(r'(20\d{2}-\d{2}-\d{2})', raw_date)
+    notice_date = m_date.group(1) if m_date else ''
     if not headline:
         return None
     return NoticeSummary(
@@ -170,6 +175,7 @@ def _parse_json_summary(raw_text: str) -> NoticeSummary | None:
         bullets=tuple(bullets),
         skip=False,
         used_ai=True,
+        notice_date=notice_date,
     )
 
 
@@ -178,7 +184,7 @@ def _call_gemini(
     model: str,
     user_prompt: str,
     image_path: Path | None = None,
-    timeout: int = 25,
+    timeout: int = 15,
 ) -> NoticeSummary | None:
     parts: list[dict[str, object]] = [{'text': user_prompt}]
     if image_path and image_path.exists():
@@ -226,8 +232,18 @@ def _call_groq(
     api_key: str,
     model: str,
     user_prompt: str,
-    timeout: int = 25,
+    image_path: Path | None = None,
+    timeout: int = 15,
 ) -> NoticeSummary | None:
+    user_content: object = user_prompt
+    if image_path and image_path.exists():
+        img_bytes = image_path.read_bytes()
+        if len(img_bytes) <= 4 * 1024 * 1024:
+            b64 = base64.b64encode(img_bytes).decode('ascii')
+            user_content = [
+                {'type': 'text', 'text': user_prompt},
+                {'type': 'image_url', 'image_url': {'url': f'data:image/png;base64,{b64}'}},
+            ]
     payload = {
         'model': model,
         'temperature': 0.2,
@@ -235,7 +251,7 @@ def _call_groq(
         'response_format': {'type': 'json_object'},
         'messages': [
             {'role': 'system', 'content': SYSTEM_PROMPT},
-            {'role': 'user', 'content': user_prompt},
+            {'role': 'user', 'content': user_content},
         ],
     }
     req = urllib.request.Request(
@@ -308,7 +324,12 @@ def summarize_notice(
     has_meaningful_text = len(extracted_text.strip()) >= 60
     use_vision = (not has_meaningful_text) and (image_path is not None) and image_path.exists()
 
+    now_ist = datetime.now(UTC) + timedelta(hours=5, minutes=30)
+    today_iso = now_ist.strftime('%Y-%m-%d')
+    yesterday_iso = (now_ist - timedelta(days=1)).strftime('%Y-%m-%d')
     user_prompt = (
+        f'आज की तारीख (IST): {today_iso} | कल की तारीख (IST): {yesterday_iso}\n'
+        f'नोट: अगर यह नोटिस {yesterday_iso} से पहले का है तो skip=true अवश्य लौटाएं।\n'
         f'बोर्ड/संस्थान: {org}\n'
         f'श्रेणी: {category_label}\n'
         f'लिंक शीर्षक: {cleaned_title}\n'
@@ -333,12 +354,19 @@ def summarize_notice(
             if res is not None:
                 return res
 
-    if not use_vision:
-        groq_keys = _collect_keys(('GROQ_API_KEY', 'GROQ_API_KEY_2'))
+    groq_keys = _collect_keys(('GROQ_API_KEY', 'GROQ_API_KEY_2'))
+    if use_vision:
         for key in groq_keys:
-            for model in GROQ_PREFERRED_MODELS[:3]:
-                res = _call_groq(key, model, user_prompt)
-                if res is not None:
-                    return res
+            res = _call_groq(key, GROQ_VISION_MODEL, user_prompt, image_path=image_path)
+            if res is not None:
+                return res
+        # Scanned PDF/image with zero selectable text AND Vision AI unavailable: skip rather than risking stale archive leak
+        return NoticeSummary(headline='', bullets=(), skip=True, used_ai=False)
+
+    for key in groq_keys:
+        for model in GROQ_PREFERRED_MODELS[:3]:
+            res = _call_groq(key, model, user_prompt)
+            if res is not None:
+                return res
 
     return build_fallback_summary(org, cleaned_title, category_label)

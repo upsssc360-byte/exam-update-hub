@@ -42,8 +42,8 @@ UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like 
 WORKER_SYNC_URL = 'https://exam-update-hub-prod-worker.ahs864260.workers.dev/api/internal/hybrid-sync'
 DEFAULT_GROUP_CHAT = '-1005639528588'
 
-GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash', 'gemini-3.6-flash']
-GROQ_MODELS = ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'openai/gpt-oss-120b']
+GEMINI_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-2.5-flash', 'gemini-3.8-flash']
+GROQ_MODELS = ['openai/gpt-oss-20b', 'openai/gpt-oss-120b', 'qwen/qwen3.8-27b']
 
 NOISE_RE = re.compile(
     r'\b(?:tender|niq|nit\s+no|quotation|rfp|transfer\s+order|posting\s+order|pension|'
@@ -470,7 +470,8 @@ def publish_album_via_script(org: str, title: str, pdf_urls: list[str]) -> bool:
         print(f'Album publisher failed for {org}: {proc.stderr[-300:]}')
     return False
 
-def publish_visual_via_script(org: str, title: str, url: str) -> bool:
+def publish_visual_via_script(org: str, title: str, url: str) -> str:
+    """Return 'published', 'skipped_stale', or 'failed'."""
     proc = subprocess.run(
         [sys.executable, '-m', 'scripts.publish_pdf_notice', '--org', org, '--title', title, '--url', url],
         check=False,
@@ -478,11 +479,17 @@ def publish_visual_via_script(org: str, title: str, url: str) -> bool:
         text=True,
         timeout=90,
     )
-    if proc.returncode == 0 and 'PUBLISHED_VISUAL ok=True' in proc.stdout:
-        return True
+    out = proc.stdout or ''
+    if proc.returncode == 0 and 'PUBLISHED_VISUAL ok=True' in out:
+        return 'published'
+    if proc.returncode == 0 and any(
+        tag in out
+        for tag in ('SKIPPED_STALE_', 'SKIPPED (AI filter)', 'SKIPPED_TEMPLATE_OR_UI_GARBAGE')
+    ):
+        return 'skipped_stale'
     if proc.returncode != 0:
         print(f'Visual publisher failed for {url}: {proc.stderr[-300:]}')
-    return False
+    return 'failed'
 
 
 def main() -> int:
@@ -603,7 +610,8 @@ def main() -> int:
                     continue
 
                 is_seeded = bool(check.get('is_seeded'))
-                unseen_candidates = check.get('unseen', [])
+                cooldown_active = bool(check.get('cooldown_active'))
+                unseen_candidates = check.get('unseen', [])[:25]
 
                 # AI Borderline Safety Gate for seeded portals
                 ai_skipped_records: list[dict] = []
@@ -612,9 +620,9 @@ def main() -> int:
                         'action': 'check_unseen',
                         'portal_id': pid,
                         'org': org,
-                        'items': [{'title': b['title'], 'url': b['url']} for b in borderline[:20]],
+                        'items': [{'title': b['title'], 'url': b['url']} for b in borderline[:15]],
                     })
-                    unseen_borderline = (b_check or {}).get('unseen', [])
+                    unseen_borderline = (b_check or {}).get('unseen', [])[:15]
                     if unseen_borderline:
                         chosen = ai_review_borderline(org, unseen_borderline)
                         for idx, item in enumerate(unseen_borderline):
@@ -624,7 +632,11 @@ def main() -> int:
                                 ai_skipped_records.append({'title': item['title'], 'url': item['url'], 'kind': 'skipped_ai'})
 
                 if not is_seeded:
-                    seed_records = [{'title': c['title'], 'url': c['url'], 'kind': 'url'} for c in candidates]
+                    seed_records = [
+                        {'title': c['title'], 'url': c['url'], 'kind': 'url'} for c in candidates
+                    ] + [
+                        {'title': b['title'], 'url': b['url'], 'kind': 'seeded_borderline'} for b in borderline[:40]
+                    ]
                     sync_api(admin_token, {
                         'action': 'mark_seen',
                         'portal_id': pid,
@@ -650,6 +662,9 @@ def main() -> int:
                         published_records.append({'title': it['title'], 'url': it['url'], 'kind': 'stale_old'})
                     else:
                         fresh_unseen.append(it)
+                if cooldown_active and total_published == 0:
+                    print(f'[{pid}] Global publish cooldown active; deferring {len(fresh_unseen)} fresh notices.')
+                    fresh_unseen = []
                 if total_published >= 4:
                     print(f'[{pid}] Anti-spam cap reached (4 posts/run); deferring remaining {len(fresh_unseen)} notices to next run.')
                     break
@@ -657,14 +672,14 @@ def main() -> int:
                 pdf_batch = [it for it in batch if PDF_URL_RE.search(it['url'])]
                 non_pdf_batch = [it for it in batch if not PDF_URL_RE.search(it['url'])]
 
-                def _human_pace_sleep(total_published=total_published, pid=pid) -> None:
-                    if total_published > 0:
+                def _human_pace_sleep(published_so_far: int, portal_label: str) -> None:
+                    if published_so_far > 0:
                         delay = random.uniform(65.0, 95.0)
-                        print(f'[{pid}] Anti-ban human pacing: sleeping {delay:.1f}s before next post...')
+                        print(f'[{portal_label}] Anti-ban human pacing: sleeping {delay:.1f}s before next post...')
                         time.sleep(delay)
 
                 if len(pdf_batch) >= 2:
-                    _human_pace_sleep()
+                    _human_pace_sleep(total_published, pid)
                     if publish_album_via_script(org, pdf_batch[0]['title'], [it['url'] for it in pdf_batch]):
                         for it in pdf_batch:
                             published_records.append({'title': it['title'], 'url': it['url'], 'kind': 'url'})
@@ -673,18 +688,24 @@ def main() -> int:
                     for it in pdf_batch:
                         if total_published >= 4:
                             break
-                        _human_pace_sleep()
-                        if publish_visual_via_script(org, it['title'], it['url']):
+                        _human_pace_sleep(total_published, pid)
+                        res_state = publish_visual_via_script(org, it['title'], it['url'])
+                        if res_state == 'published':
                             published_records.append({'title': it['title'], 'url': it['url'], 'kind': 'url'})
                             total_published += 1
+                        elif res_state == 'skipped_stale':
+                            published_records.append({'title': it['title'], 'url': it['url'], 'kind': 'stale_old'})
 
                 for item in non_pdf_batch[:4]:
                     if total_published >= 4:
                         break
-                    _human_pace_sleep()
-                    if publish_visual_via_script(org, item['title'], item['url']):
+                    _human_pace_sleep(total_published, pid)
+                    res_state = publish_visual_via_script(org, item['title'], item['url'])
+                    if res_state == 'published':
                         published_records.append({'title': item['title'], 'url': item['url'], 'kind': 'url'})
                         total_published += 1
+                    elif res_state == 'skipped_stale':
+                        published_records.append({'title': item['title'], 'url': item['url'], 'kind': 'stale_old'})
 
                 sync_api(admin_token, {
                     'action': 'mark_seen',

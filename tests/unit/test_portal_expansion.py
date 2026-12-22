@@ -364,7 +364,7 @@ class ExpansionMigrationTests(unittest.TestCase):
             self.assertTrue(path.exists() and path.read_text(encoding='utf-8').strip())
 
     def test_fresh_database_applies_expansion_disabled_and_idempotently(self):
-        db = _connection()
+        db = _connection(up_to='0031_national_portal_expansion.sql')
         try:
             self.assertEqual(db.execute('PRAGMA foreign_keys').fetchone()[0], 1)
             self.assertEqual(db.execute('PRAGMA foreign_key_check').fetchall(), [])
@@ -406,6 +406,24 @@ class ExpansionMigrationTests(unittest.TestCase):
             self.assertEqual(before, after)
             self.assertEqual(db.execute('SELECT COUNT(*) FROM live_portals').fetchone()[0], 31)
             self.assertEqual(db.execute('PRAGMA foreign_key_check').fetchall(), [])
+        finally:
+            db.close()
+
+
+    def test_0032_activates_verified_expansion_portals(self):
+        db = _connection()
+        try:
+            enabled = {
+                row[0]
+                for row in db.execute('SELECT id FROM live_portals WHERE enabled = 1').fetchall()
+            }
+            disabled = {
+                row[0]
+                for row in db.execute('SELECT id FROM live_portals WHERE enabled = 0').fetchall()
+            }
+            # 2 from 0028/0030 (up_essc, hr_sssc) + 24 activated by 0032 = 26 enabled
+            self.assertEqual(len(enabled), 26)
+            self.assertEqual(disabled, {'upsc_online', 'ibps_reg', 'rrb_apply', 'nta_home', 'ctet_home'})
         finally:
             db.close()
 
