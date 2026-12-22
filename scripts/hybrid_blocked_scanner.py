@@ -685,6 +685,9 @@ def main() -> int:
                 })
                 if not check or not check.get('ok'):
                     continue
+                if not check.get('authorized', False):
+                    print(f'[{pid}] HELD_UNAUTHORIZED ({check.get("authorization_status", "unverified")}); skipping publish.')
+                    continue
 
                 is_seeded = bool(check.get('is_seeded'))
                 cooldown_active = bool(check.get('cooldown_active'))

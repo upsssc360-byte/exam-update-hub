@@ -66,8 +66,7 @@ jobs:
 
       - name: Preflight typecheck and repository validation
         run: |
-          npm run typecheck:cloudflare
-          npm run typecheck:dashboard
+          npm run typecheck
           python3 scripts/validate.py
 
       - name: Validate required production secrets and variables (names only)

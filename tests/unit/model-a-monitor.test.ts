@@ -87,7 +87,7 @@ describe('Model A Cloudflare Real-Time Monitor', () => {
     expect(isStalePreTodayNotice('Exam Schedule 25-12-2026', 'https://ssc.gov.in/exam.pdf', '', now)).toBe(false);
   });
 
-  it('F-03: classifies inflected student exam terms and rejects non-student noise', () => {
+  it('F-02 & F-07: classifies inflected student exam terms and rejects non-student noise', () => {
     const positives = [
       'UPSSSC Lekhpal Recruitment 2026 Notification',
       'BPSC 70th Vacancies Increased Corrigendum',
@@ -117,7 +117,7 @@ describe('Model A Cloudflare Real-Time Monitor', () => {
     }
   });
 
-  it('F-07: parses English, Hindi month names, Devanagari digits, and rejects impossible dates', () => {
+  it('F-09: parses English, Hindi month names, Devanagari digits, and rejects impossible dates', () => {
     expect(normalizeDevanagariDigits('२२ दिसंबर २०२६')).toBe('22 दिसंबर 2026');
     expect(parseFlexibleNoticeDate('दिनांक: २२ दिसंबर २०२६')).toBe('2026-12-22');
     expect(parseFlexibleNoticeDate('18 दिसम्बर 2026')).toBe('2026-12-18');
@@ -157,7 +157,7 @@ describe('Model A Cloudflare Real-Time Monitor', () => {
     );
   });
 
-  it('F-09: discovers bounded same-domain pagination links up to maxPages', () => {
+  it('F-12: discovers bounded same-domain pagination links up to maxPages', () => {
     const html = `
       <a href="/notices?page=2">2</a>
       <a href="/notices?page=3">Next</a>
@@ -172,10 +172,11 @@ describe('Model A Cloudflare Real-Time Monitor', () => {
     ]);
   });
 
-  it('F-05 & F-11: enforces 2-4 minute pacing bounds and fail-closed portal governance', async () => {
+  it('F-05 & F-20: enforces 2-4 minute pacing bounds, 8-min workflow lease, and fail-closed portal governance', async () => {
     expect(PACING_CONFIG.DEFAULT_BASE_GAP_MS).toBeGreaterThanOrEqual(120_000);
     expect((PACING_CONFIG.DEFAULT_BASE_GAP_MS + PACING_CONFIG.DEFAULT_JITTER_MAX_MS)).toBeLessThanOrEqual(240_000);
     expect(PACING_CONFIG.DISPATCH_LEASE_TTL_MS).toBeGreaterThanOrEqual(60_000);
+    expect(PACING_CONFIG.GITHUB_WORKFLOW_LEASE_TTL_MS).toBeGreaterThanOrEqual(480_000);
 
     const unverified = await evaluatePortalAuthorization(undefined, 'unverified_expansion_portal');
     expect(unverified.authorized).toBe(false);

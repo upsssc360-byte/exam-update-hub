@@ -5,8 +5,11 @@
  * - Gzip-compresses egress responses (~80-85% bandwidth reduction!).
  * - Supports ETag / If-None-Match 304 Not Modified so unchanged govt pages cost ~0 bytes!
  * - Strips heavy <script>/<style>/<svg> bloat from HTML responses unless ?raw=1 is requested.
+ * - Enforces allowlist, URL credential rejection, public IPv4/IPv6 DNS validation before every hop,
+ *   and constant-time Bearer token comparison.
  */
 import crypto from 'node:crypto';
+import dns from 'node:dns/promises';
 import http from 'node:http';
 import https from 'node:https';
 import fs from 'node:fs';
@@ -29,10 +32,52 @@ const INSECURE_TLS_ALLOWLIST = new Set(
     .filter(Boolean),
 );
 
+function isPublicIpv4(ip) {
+  const parts = ip.split('.').map(Number);
+  if (parts.length !== 4 || parts.some((p) => Number.isNaN(p) || p < 0 || p > 255)) return false;
+  const [a, b] = parts;
+  if (a === 0 || a === 10 || a === 127) return false;
+  if (a === 100 && b >= 64 && b <= 127) return false; // CGNAT 100.64.0.0/10
+  if (a === 169 && b === 254) return false; // link-local / cloud metadata
+  if (a === 172 && b >= 16 && b <= 31) return false;
+  if (a === 192 && b === 168) return false;
+  if (a === 198 && (b === 18 || b === 19)) return false;
+  if (a >= 224) return false; // multicast / reserved
+  return true;
+}
+
+function isPublicIp(rawIp) {
+  const ip = String(rawIp || '').split('%')[0].toLowerCase();
+  const ver = net.isIP(ip);
+  if (ver === 4) return isPublicIpv4(ip);
+  if (ver === 6) {
+    if (ip === '::' || ip === '::1') return false;
+    if (ip.startsWith('fc') || ip.startsWith('fd') || ip.startsWith('fe80:') || ip.startsWith('ff')) return false;
+    if (ip.startsWith('::ffff:')) {
+      const mapped = ip.slice('::ffff:'.length);
+      if (net.isIP(mapped) === 4) return isPublicIpv4(mapped);
+      return false;
+    }
+    return true;
+  }
+  return false;
+}
+
+async function assertPublicDns(hostname) {
+  const records = await dns.lookup(hostname, { all: true });
+  if (!records || records.length === 0) throw new Error('private_ip_blocked');
+  for (const rec of records) {
+    if (!isPublicIp(rec.address)) {
+      throw new Error('private_ip_blocked');
+    }
+  }
+}
+
 function isAllowedExamUrl(rawUrl) {
   try {
     const u = new URL(rawUrl);
     if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+    if (u.username || u.password || u.pathname.includes('..')) return false;
     const host = u.hostname.toLowerCase().replace(/\.$/, '');
     if (!host || host === 'localhost' || net.isIP(host) !== 0 || host.includes('..')) return false;
     return ALLOWED_SUFFIXES.some((s) => {
@@ -46,6 +91,14 @@ function isAllowedExamUrl(rawUrl) {
 
 function getExpectedToken() {
   return (process.env.INDIA_RELAY_TOKEN || process.env.ADMIN_API_TOKEN || '').trim();
+}
+
+function verifyBearerToken(authHeader, expected) {
+  if (!expected) return false;
+  const a = Buffer.from(authHeader, 'utf8');
+  const b = Buffer.from(`Bearer ${expected}`, 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
 }
 
 function sendJson(res, status, obj) {
@@ -66,10 +119,14 @@ function stripHeavyHtmlBloat(htmlStr) {
     .replace(/\s{2,}/g, ' ');
 }
 
-function fetchUpstream(targetUrl, redirects = 0) {
+async function fetchUpstream(targetUrl, redirects = 0) {
+  if (redirects > 5) throw new Error('too_many_redirects');
+  if (!isAllowedExamUrl(targetUrl)) {
+    throw new Error(redirects === 0 ? 'domain_not_allowed' : 'redirect_domain_not_allowed');
+  }
+  const u = new URL(targetUrl);
+  await assertPublicDns(u.hostname);
   return new Promise((resolve, reject) => {
-    if (redirects > 5) return reject(new Error('too_many_redirects'));
-    const u = new URL(targetUrl);
     const mod = u.protocol === 'https:' ? https : http;
     const req = mod.request(
       u,
@@ -155,7 +212,7 @@ const server = http.createServer(async (req, res) => {
     }
     const expected = getExpectedToken();
     const auth = String(req.headers.authorization || '').trim();
-    if (!expected || auth !== `Bearer ${expected}`) {
+    if (!verifyBearerToken(auth, expected)) {
       return sendJson(res, 401, { ok: false, error: 'unauthorized' });
     }
     const targetUrl = (reqUrl.searchParams.get('url') || '').trim();
@@ -189,7 +246,8 @@ const server = http.createServer(async (req, res) => {
     res.end(finalBody);
   } catch (err) {
     const msg = err instanceof Error ? err.message.slice(0, 120) : 'upstream_error';
-    sendJson(res, 504, { ok: false, error: msg });
+    const status = msg === 'domain_not_allowed' || msg === 'redirect_domain_not_allowed' || msg === 'private_ip_blocked' ? 403 : 504;
+    sendJson(res, status, { ok: false, error: msg });
   }
 });
 

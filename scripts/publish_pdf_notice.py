@@ -408,7 +408,17 @@ def send_photo(
                 continue
             print(f'Telegram sendPhoto HTTP {e.code}: {err_body}', file=sys.stderr)
             return False
-        except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as e:
+        except TimeoutError as e:
+            if out_meta is not None:
+                out_meta['outcome'] = 'ambiguous_timeout'
+            print(f'TELEGRAM_AMBIGUOUS_TIMEOUT sendPhoto attempt={attempt + 1}: {e}', file=sys.stderr)
+            return False
+        except (urllib.error.URLError, OSError, json.JSONDecodeError) as e:
+            if isinstance(getattr(e, 'reason', None), TimeoutError):
+                if out_meta is not None:
+                    out_meta['outcome'] = 'ambiguous_timeout'
+                print(f'TELEGRAM_AMBIGUOUS_TIMEOUT sendPhoto attempt={attempt + 1}: {e}', file=sys.stderr)
+                return False
             print(f'Telegram sendPhoto error attempt={attempt + 1}: {e}', file=sys.stderr)
             return False
     return False
@@ -521,45 +531,64 @@ def _save_deadline_to_d1(org: str, title: str, url: str, last_date: str) -> None
         pass
 
 
-def send_pdf_album(token: str, chat_id: str, pdf_items: list[tuple[str, bytes]], caption: str) -> bool:
+def send_pdf_album(
+    token: str,
+    chat_id: str,
+    pdf_items: list[tuple[str, bytes]],
+    caption: str,
+    out_meta: dict[str, str] | None = None,
+) -> bool:
     """Bundle 2-10 official PDFs into ONE compact Telegram Album (sendMediaGroup)."""
     if not pdf_items:
         return False
-    boundary = f'----HubAlbum{uuid.uuid4().hex}'
-    media_meta = []
-    parts: list[bytes] = [
-        f'--{boundary}\r\nContent-Disposition: form-data; name="chat_id"\r\n\r\n{chat_id}\r\n'.encode(),
-    ]
-    for idx, (fname, data) in enumerate(pdf_items[:10]):
-        attach_key = f'doc{idx}'
-        entry: dict[str, str] = {'type': 'document', 'media': f'attach://{attach_key}'}
-        if idx == len(pdf_items[:10]) - 1:
-            entry['caption'] = caption
-            entry['parse_mode'] = 'HTML'
-        media_meta.append(entry)
-        parts.append(
-            f'--{boundary}\r\nContent-Disposition: form-data; name="{attach_key}"; filename="{fname}"\r\n'
-            f'Content-Type: application/pdf\r\n\r\n'.encode()
-            + data
-            + b'\r\n',
-        )
-    parts.insert(
-        1,
-        f'--{boundary}\r\nContent-Disposition: form-data; name="media"\r\n\r\n{json.dumps(media_meta)}\r\n'.encode(),
-    )
-    parts.append(f'--{boundary}--\r\n'.encode())
-    req = urllib.request.Request(
-        f'https://api.telegram.org/bot{token}/sendMediaGroup',
-        data=b''.join(parts),
-        headers={'Content-Type': f'multipart/form-data; boundary={boundary}', 'User-Agent': UA},
-        method='POST',
-    )
+    use_html = True
     for attempt in range(3):
+        boundary = f'----HubAlbum{uuid.uuid4().hex}'
+        media_meta = []
+        parts: list[bytes] = [
+            f'--{boundary}\r\nContent-Disposition: form-data; name="chat_id"\r\n\r\n{chat_id}\r\n'.encode(),
+        ]
+        for idx, (fname, data) in enumerate(pdf_items[:10]):
+            attach_key = f'doc{idx}'
+            entry: dict[str, str] = {'type': 'document', 'media': f'attach://{attach_key}'}
+            if idx == len(pdf_items[:10]) - 1:
+                entry['caption'] = caption if use_html else _strip_html_tags(caption)[:1024]
+                if use_html:
+                    entry['parse_mode'] = 'HTML'
+            media_meta.append(entry)
+            parts.append(
+                f'--{boundary}\r\nContent-Disposition: form-data; name="{attach_key}"; filename="{fname}"\r\n'
+                f'Content-Type: application/pdf\r\n\r\n'.encode()
+                + data
+                + b'\r\n',
+            )
+        parts.insert(
+            1,
+            f'--{boundary}\r\nContent-Disposition: form-data; name="media"\r\n\r\n{json.dumps(media_meta)}\r\n'.encode(),
+        )
+        parts.append(f'--{boundary}--\r\n'.encode())
+        req = urllib.request.Request(
+            f'https://api.telegram.org/bot{token}/sendMediaGroup',
+            data=b''.join(parts),
+            headers={'Content-Type': f'multipart/form-data; boundary={boundary}', 'User-Agent': UA},
+            method='POST',
+        )
         try:
             with urllib.request.urlopen(req, timeout=45) as r:
-                return bool(json.loads(r.read().decode()).get('ok'))
+                payload = json.loads(r.read().decode())
+                if payload.get('ok'):
+                    res_list = payload.get('result') or []
+                    if out_meta is not None and isinstance(res_list, list) and res_list:
+                        msg_id = str((res_list[0] or {}).get('message_id') or '')
+                        if msg_id:
+                            out_meta['message_id'] = msg_id
+                    return True
+                return False
         except urllib.error.HTTPError as e:
             err_body = e.read().decode('utf-8', errors='replace')[:250]
+            if e.code == 400 and use_html and "can't parse entities" in err_body.lower():
+                use_html = False
+                continue
             if e.code == 429 and attempt < 2:
                 m_retry = re.search(r'"retry_after"\s*:\s*(\d+)', err_body)
                 time.sleep(min(int(m_retry.group(1)) + 1, 25) if m_retry else 5)
@@ -569,7 +598,17 @@ def send_pdf_album(token: str, chat_id: str, pdf_items: list[tuple[str, bytes]],
                 continue
             print(f'Telegram sendMediaGroup HTTP {e.code}: {err_body}', file=sys.stderr)
             return False
-        except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as e:
+        except TimeoutError as e:
+            if out_meta is not None:
+                out_meta['outcome'] = 'ambiguous_timeout'
+            print(f'TELEGRAM_AMBIGUOUS_TIMEOUT sendMediaGroup attempt={attempt + 1}: {e}', file=sys.stderr)
+            return False
+        except (urllib.error.URLError, OSError, json.JSONDecodeError) as e:
+            if isinstance(getattr(e, 'reason', None), TimeoutError):
+                if out_meta is not None:
+                    out_meta['outcome'] = 'ambiguous_timeout'
+                print(f'TELEGRAM_AMBIGUOUS_TIMEOUT sendMediaGroup attempt={attempt + 1}: {e}', file=sys.stderr)
+                return False
             print(f'Telegram sendMediaGroup error attempt={attempt + 1}: {e}', file=sys.stderr)
             return False
     return False
@@ -641,9 +680,10 @@ def main() -> int:
                     _, label, _ = classify(args.title)
                     summary = summarize_notice(args.org, args.title[:220], album_urls[0], label, extracted_text=pdf_text)
                     caption = build_frontpage_caption(args.org, args.title[:220], album_urls[0], summary, is_pdf=True)
-                    ok = send_pdf_album(token, chat_id, downloaded, caption)
+                    album_meta: dict[str, str] = {}
+                    ok = send_pdf_album(token, chat_id, downloaded, caption, out_meta=album_meta)
                     if ok:
-                        _notify_worker_published(args.org)
+                        _notify_worker_published(args.org, notice_id=args.notice_id, telegram_message_id=album_meta.get('message_id', ''))
                     _save_deadline_to_d1(args.org, summary.headline or args.title, album_urls[0], _extract_last_date_iso(pdf_text))
                     print(f'PUBLISHED_VISUAL ok={ok} album_count={len(downloaded)} headline={summary.headline[:80]}')
                     return 0 if ok else 1

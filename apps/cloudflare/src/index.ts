@@ -39,7 +39,7 @@ export default {
       if (request.method !== 'GET') {
         return new Response('Method not allowed', { status: 405, headers: { Allow: 'GET' } });
       }
-      return getLiveObservabilityResponse(env);
+      return getLiveObservabilityResponse(request, env);
     }
 
     if (pathname === '/api/internal/hybrid-sync') return handleHybridSyncRequest(request, env);

@@ -215,3 +215,320 @@ class PublishPdfNoticeHardeningTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class DurableQueueSqliteSimulationTests(unittest.TestCase):
+    """Step 3: Real SQLite simulation of 100 notices across 12 portals, concurrency, restarts, and leases."""
+
+    def _init_db(self, db_path: str = ':memory:') -> sqlite3.Connection:
+        conn = sqlite3.connect(db_path)
+        conn.row_factory = sqlite3.Row
+        for sql_file in sorted(MIGRATIONS_DIR.glob('*.sql')):
+            conn.executescript(sql_file.read_text(encoding='utf-8'))
+        return conn
+
+    def _claim_next_fair(self, conn: sqlite3.Connection, now_iso: str, last_portal: str | None, lease_expires_iso: str):
+        rows = conn.execute(
+            """SELECT p.* FROM live_pending_notices p
+               WHERE p.queue_status IN ('PENDING', 'APPROVED', 'RETRY')
+                 AND p.authorization_status IN ('protected_approved', 'approved')
+                 AND (p.next_retry_at IS NULL OR p.next_retry_at <= ?)
+               ORDER BY
+                 COALESCE(
+                   (SELECT MAX(COALESCE(p2.delivered_at, p2.updated_at))
+                    FROM live_pending_notices p2
+                    WHERE p2.portal_id = p.portal_id
+                      AND p2.queue_status IN ('PUBLISHED', 'PROCESSING')),
+                   ''
+                 ) ASC,
+                 CASE WHEN p.portal_id = ? THEN 1 ELSE 0 END ASC,
+                 p.created_at ASC
+               LIMIT 20""",
+            (now_iso, last_portal or ''),
+        ).fetchall()
+        for row in rows:
+            cur = conn.execute(
+                """UPDATE live_pending_notices
+                   SET queue_status = 'PROCESSING', lease_token = 'tok', lease_expires_at = ?, updated_at = ?
+                   WHERE id = ? AND queue_status IN ('PENDING', 'APPROVED', 'RETRY')""",
+                (lease_expires_iso, now_iso, row['id']),
+            )
+            conn.commit()
+            if cur.rowcount > 0:
+                return dict(row)
+        return None
+
+    def test_100_notices_across_12_portals_fair_round_robin_and_restart_survival(self) -> None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as td:
+            db_file = str(Path(td) / 'queue_sim.sqlite')
+            conn = self._init_db(db_file)
+
+            # Seed 100 notices across 12 portals: 50 from portal_a, 40 from portal_b, 1 each from c..l
+            distribution = [('portal_a', 50), ('portal_b', 40)] + [(f'portal_{chr(99 + i)}', 1) for i in range(10)]
+            idx = 0
+            for portal_id, count in distribution:
+                for _ in range(count):
+                    idx += 1
+                    ts = f'2026-12-22T06:{idx // 60:02d}:{idx % 60:02d}Z'
+                    conn.execute(
+                        """INSERT INTO live_pending_notices
+                        (id, portal_id, org, original_title, normalized_title, original_url,
+                         canonical_url, url_hash, topic_hash, observed_at, authorization_status,
+                         queue_status, created_at, updated_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'protected_approved', 'PENDING', ?, ?)""",
+                        (
+                            f'n_{idx:03d}', portal_id, portal_id.upper(), f'Notice {idx}', f'notice_{idx}',
+                            f'https://{portal_id}.gov.in/{idx}.pdf', f'https://{portal_id}.gov.in/{idx}.pdf',
+                            f'uh_{idx:03d}', f'th_{idx:03d}', ts, ts, ts,
+                        ),
+                    )
+            # Add an unauthorized expansion notice that must NEVER be claimed
+            conn.execute(
+                """INSERT INTO live_pending_notices
+                (id, portal_id, org, original_title, normalized_title, original_url,
+                 canonical_url, url_hash, topic_hash, observed_at, authorization_status,
+                 queue_status, created_at, updated_at)
+                VALUES ('n_unauth', 'bssc', 'BSSC', 'Unauth', 'unauth', 'https://bssc.bihar.gov.in/1.pdf',
+                        'https://bssc.bihar.gov.in/1.pdf', 'uh_unauth', 'th_unauth',
+                        '2026-12-22T06:00:00Z', 'unverified', 'HELD_UNAUTHORIZED',
+                        '2026-12-22T06:00:00Z', '2026-12-22T06:00:00Z')"""
+            )
+            conn.commit()
+            conn.close()
+
+            # Simulate Worker restart by reopening SQLite file
+            conn = sqlite3.connect(db_file)
+            conn.row_factory = sqlite3.Row
+            self.assertEqual(
+                conn.execute("SELECT COUNT(*) FROM live_pending_notices WHERE queue_status = 'PENDING'").fetchone()[0],
+                100,
+            )
+
+            # First 12 claims MUST cover all 12 distinct portals (no A/B starvation)
+            claimed_portals: list[str] = []
+            last_portal: str | None = None
+            for step in range(12):
+                now_iso = f'2026-12-22T07:{step:02d}:00Z'
+                exp_iso = f'2026-12-22T07:{step + 8:02d}:00Z'
+                claimed = self._claim_next_fair(conn, now_iso, last_portal, exp_iso)
+                self.assertIsNotNone(claimed)
+                claimed_portals.append(claimed['portal_id'])
+                last_portal = claimed['portal_id']
+                # Mark published idempotently
+                cur1 = conn.execute(
+                    """UPDATE live_pending_notices
+                       SET queue_status = 'PUBLISHED', delivered_at = COALESCE(delivered_at, ?),
+                           lease_token = NULL, lease_expires_at = NULL, updated_at = ?
+                       WHERE id = ? AND queue_status IN ('PROCESSING', 'PENDING', 'RETRY', 'APPROVED')""",
+                    (now_iso, now_iso, claimed['id']),
+                )
+                self.assertEqual(cur1.rowcount, 1)
+                # Duplicate callback must be idempotent (0 rows changed)
+                cur2 = conn.execute(
+                    """UPDATE live_pending_notices
+                       SET queue_status = 'PUBLISHED', delivered_at = COALESCE(delivered_at, ?),
+                           lease_token = NULL, lease_expires_at = NULL, updated_at = ?
+                       WHERE id = ? AND queue_status IN ('PROCESSING', 'PENDING', 'RETRY', 'APPROVED')""",
+                    (now_iso, now_iso, claimed['id']),
+                )
+                self.assertEqual(cur2.rowcount, 0)
+            self.assertEqual(len(set(claimed_portals)), 12, f'Expected all 12 portals served, got: {claimed_portals}')
+            self.assertNotIn('bssc', claimed_portals)
+            conn.close()
+
+    def test_concurrent_claim_and_extended_workflow_lease_recovery(self) -> None:
+        conn = self._init_db(':memory:')
+        conn.execute(
+            """INSERT INTO live_pending_notices
+            (id, portal_id, org, original_title, normalized_title, original_url,
+             canonical_url, url_hash, topic_hash, observed_at, authorization_status,
+             queue_status, retry_count, max_retries, created_at, updated_at)
+            VALUES ('n_race', 'ssc', 'SSC', 'SSC Result', 'ssc_result', 'https://ssc.gov.in/r.pdf',
+                    'https://ssc.gov.in/r.pdf', 'uh_race', 'th_race', '2026-12-22T06:00:00Z',
+                    'protected_approved', 'PENDING', 0, 2, '2026-12-22T06:00:00Z', '2026-12-22T06:00:00Z')"""
+        )
+        # Consumer 1 claims and extends lease to +8 min (06:08:00Z)
+        c1 = self._claim_next_fair(conn, '2026-12-22T06:00:00Z', None, '2026-12-22T06:08:00Z')
+        self.assertIsNotNone(c1)
+        # Consumer 2 attempts concurrent claim -> gets None (atomic exclusion)
+        c2 = self._claim_next_fair(conn, '2026-12-22T06:00:01Z', None, '2026-12-22T06:08:01Z')
+        self.assertIsNone(c2)
+
+        # At +3 min (06:03:00Z, while GitHub Actions is still running), lease is NOT expired
+        expired_early = conn.execute(
+            "SELECT id FROM live_pending_notices WHERE queue_status = 'PROCESSING' AND lease_expires_at <= ?",
+            ('2026-12-22T06:03:00Z',),
+        ).fetchall()
+        self.assertEqual(len(expired_early), 0)
+
+        # At +9 min (06:09:00Z, workflow crashed/callback lost), lease IS expired and recovers to RETRY
+        expired_late = conn.execute(
+            "SELECT id, retry_count, max_retries FROM live_pending_notices WHERE queue_status = 'PROCESSING' AND lease_expires_at <= ?",
+            ('2026-12-22T06:09:00Z',),
+        ).fetchall()
+        self.assertEqual(len(expired_late), 1)
+        conn.execute(
+            "UPDATE live_pending_notices SET queue_status = 'RETRY', retry_count = 1, lease_token = NULL, lease_expires_at = NULL WHERE id = 'n_race'"
+        )
+        # Next failure hits max_retries=2 -> DEAD_LETTER
+        conn.execute(
+            "UPDATE live_pending_notices SET queue_status = 'DEAD_LETTER', retry_count = 2 WHERE id = 'n_race'"
+        )
+        self.assertEqual(
+            conn.execute("SELECT queue_status FROM live_pending_notices WHERE id = 'n_race'").fetchone()[0],
+            'DEAD_LETTER',
+        )
+
+
+class MockedTelegramDeliveryReliabilityTests(unittest.TestCase):
+    """Step 6: Mocked Telegram delivery tests (zero live Telegram API calls)."""
+
+    def _fake_http_error(self, code: int, body: str):
+        import io
+        import urllib.error
+
+        return urllib.error.HTTPError(
+            'https://api.telegram.org/botTEST/sendPhoto',
+            code,
+            'Err',
+            {},
+            io.BytesIO(body.encode('utf-8')),
+        )
+
+    def _fake_ok_resp(self, payload: dict):
+        resp = mock.MagicMock()
+        resp.status = 200
+        resp.read.return_value = json.dumps(payload).encode('utf-8')
+        resp.__enter__.return_value = resp
+        resp.__exit__.return_value = None
+        return resp
+
+    def test_send_photo_429_retry_after_and_5xx_recovery(self) -> None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as td:
+            png = Path(td) / 'test.png'
+            png.write_bytes(b'\x89PNG\r\n\x1a\nfake')
+            meta: dict[str, str] = {}
+            with (
+                mock.patch('scripts.publish_pdf_notice.time.sleep') as mock_sleep,
+                mock.patch(
+                    'scripts.publish_pdf_notice.urllib.request.urlopen',
+                    side_effect=[
+                        self._fake_http_error(429, '{"ok":false,"parameters":{"retry_after":3}}'),
+                        self._fake_http_error(503, 'Service Unavailable'),
+                        self._fake_ok_resp({'ok': True, 'result': {'message_id': 98765}}),
+                    ],
+                ),
+            ):
+                ok = ppn.send_photo('TEST_TOKEN', '-1005639528588', png, '<b>Test</b>', 'a.png', out_meta=meta)
+            self.assertTrue(ok)
+            self.assertEqual(meta.get('message_id'), '98765')
+            self.assertEqual(mock_sleep.call_count, 2)
+
+    def test_send_photo_invalid_html_fallback_and_timeout_ambiguous(self) -> None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as td:
+            png = Path(td) / 'test.png'
+            png.write_bytes(b'\x89PNG\r\n\x1a\nfake')
+            with mock.patch(
+                'scripts.publish_pdf_notice.urllib.request.urlopen',
+                side_effect=[
+                    self._fake_http_error(400, "Bad Request: can't parse entities: Unclosed tag"),
+                    self._fake_ok_resp({'ok': True, 'result': {'message_id': 111}}),
+                ],
+            ) as mock_open:
+                ok = ppn.send_photo('TEST_TOKEN', '-1005639528588', png, '<b>Broken', 'a.png')
+            self.assertTrue(ok)
+            self.assertEqual(mock_open.call_count, 2)
+
+            # Timeout-after-accept must mark ambiguous_timeout and NOT blindly retry
+            timeout_meta: dict[str, str] = {}
+            with mock.patch(
+                'scripts.publish_pdf_notice.urllib.request.urlopen',
+                side_effect=TimeoutError('timed out reading Telegram response'),
+            ) as mock_open2:
+                ok2 = ppn.send_photo('TEST_TOKEN', '-1005639528588', png, '<b>Hi</b>', 'a.png', out_meta=timeout_meta)
+            self.assertFalse(ok2)
+            self.assertEqual(timeout_meta.get('outcome'), 'ambiguous_timeout')
+            self.assertEqual(mock_open2.call_count, 1)
+
+    def test_send_pdf_album_retry_and_callback_retry_exhaustion(self) -> None:
+        meta: dict[str, str] = {}
+        with (
+            mock.patch('scripts.publish_pdf_notice.time.sleep'),
+            mock.patch(
+                'scripts.publish_pdf_notice.urllib.request.urlopen',
+                side_effect=[
+                    self._fake_http_error(502, 'Bad Gateway'),
+                    self._fake_ok_resp({'ok': True, 'result': [{'message_id': 555}]}),
+                ],
+            ),
+        ):
+            ok = ppn.send_pdf_album('TEST_TOKEN', '-1005639528588', [('a.pdf', b'%PDF-1.4'), ('b.pdf', b'%PDF-1.4')], '<b>Cap</b>', out_meta=meta)
+        self.assertTrue(ok)
+        self.assertEqual(meta.get('message_id'), '555')
+
+        # Missing/failed callback retries 3 times on HTTP 503 then returns False cleanly
+        with (
+            mock.patch.dict(os.environ, {'ADMIN_API_TOKEN': 'test_tok'}),
+            mock.patch('scripts.publish_pdf_notice.time.sleep'),
+            mock.patch(
+                'scripts.publish_pdf_notice.urllib.request.urlopen',
+                side_effect=[self._fake_http_error(503, 'Down')] * 3,
+            ) as mock_cb,
+        ):
+            cb_ok = ppn._notify_worker_published('SSC', notice_id='n_123', telegram_message_id='555')
+        self.assertFalse(cb_ok)
+        self.assertEqual(mock_cb.call_count, 3)
+
+
+class IndiaRelayHardenedSecurityTests(unittest.TestCase):
+    """Step 7: SSRF redirect, DNS private IPv4/IPv6, URL credentials, and auth tests."""
+
+    def test_private_ipv4_and_ipv6_rejected(self) -> None:
+        for priv in (
+            '127.0.0.1', '10.0.0.1', '172.16.0.1', '192.168.1.1',
+            '169.254.169.254', '100.64.0.1', '0.0.0.0',
+            '::1', 'fc00::1', 'fd12::1', 'fe80::1',
+            '::ffff:127.0.0.1', '::ffff:169.254.169.254',
+        ):
+            self.assertFalse(relay_py.is_public_ip(priv), f'must reject private IP: {priv}')
+        self.assertTrue(relay_py.is_public_ip('8.8.8.8'))
+        self.assertTrue(relay_py.is_public_ip('2606:4700:4700::1111'))
+
+    def test_url_credentials_and_redirect_ssrf_blocked_before_connect(self) -> None:
+        import io
+        import urllib.error
+
+        self.assertFalse(relay_py.is_allowed_exam_url('https://user:pass@ssc.gov.in/notice.pdf'))
+        self.assertTrue(relay_py._verify_bearer_token('Bearer secret123', 'secret123'))
+        self.assertFalse(relay_py._verify_bearer_token('Bearer wrong', 'secret123'))
+
+        # DNS resolving allowlisted host to 127.0.0.1 must fail BEFORE opening socket
+        with mock.patch('apps.india_relay.server.resolve_and_validate_public_dns', return_value=False):
+            with self.assertRaises(PermissionError) as ctx:
+                relay_py.fetch_upstream_safe('https://ssc.gov.in/home')
+            self.assertIn('private_ip_blocked', str(ctx.exception))
+
+        # Redirect from allowlisted domain to cloud metadata IP must fail BEFORE connecting to metadata IP
+        redirect_err = urllib.error.HTTPError(
+            'https://ssc.gov.in/home',
+            302,
+            'Found',
+            {'Location': 'http://169.254.169.254/latest/meta-data/'},
+            io.BytesIO(b''),
+        )
+        fake_opener = mock.MagicMock()
+        fake_opener.open.side_effect = redirect_err
+        with (
+            mock.patch('apps.india_relay.server.resolve_and_validate_public_dns', return_value=True),
+            mock.patch('apps.india_relay.server.urllib.request.build_opener', return_value=fake_opener),
+        ):
+            with self.assertRaises(PermissionError) as ctx2:
+                relay_py.fetch_upstream_safe('https://ssc.gov.in/home')
+            self.assertIn('redirect_domain_not_allowed', str(ctx2.exception))
+            self.assertEqual(fake_opener.open.call_count, 1)

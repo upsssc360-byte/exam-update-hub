@@ -46,8 +46,10 @@ export const PACING_CONFIG = {
   /** Safe default 2-4 minute randomized gap (120s base + 0..120s jitter). */
   DEFAULT_BASE_GAP_MS: 120_000,
   DEFAULT_JITTER_MAX_MS: 120_000,
-  /** Atomic in-flight dispatch lease TTL (120s) to prevent concurrent cron races (F-04). */
+  /** Atomic in-flight dispatch lease TTL (120s) for fast direct send (F-04). */
   DISPATCH_LEASE_TTL_MS: 120_000,
+  /** Extended workflow lease TTL (8 min) so active GitHub Actions runs never expire mid-flight. */
+  GITHUB_WORKFLOW_LEASE_TTL_MS: 480_000,
   /** Maximum bounded retry attempts before DEAD_LETTER (F-01). */
   MAX_RETRIES: 5,
   /** Base exponential backoff delay in ms (30s * 2^attempt, capped at 30m). */
@@ -591,16 +593,44 @@ export async function enqueuePendingNotice(db: D1Database, input: PendingNoticeI
   return (res.meta?.changes ?? 0) > 0;
 }
 
+export function constantTimeEquals(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+export async function extendPendingNoticeLease(
+  db: D1Database,
+  noticeId: string,
+  now: Date,
+  leaseTtlMs = PACING_CONFIG.GITHUB_WORKFLOW_LEASE_TTL_MS
+): Promise<boolean> {
+  const nowIso = now.toISOString();
+  const nextExpiry = new Date(now.getTime() + leaseTtlMs).toISOString();
+  const res = await db
+    .prepare(
+      `UPDATE live_pending_notices
+       SET lease_expires_at = ?, updated_at = ?
+       WHERE id = ? AND queue_status = 'PROCESSING'`
+    )
+    .bind(nextExpiry, nowIso, noticeId)
+    .run();
+  return (res.meta?.changes ?? 0) > 0;
+}
+
 export async function recoverExpiredLeases(db: D1Database, now: Date): Promise<number> {
   const nowIso = now.toISOString();
   const stuck = await db
     .prepare(
-      `SELECT id, retry_count, max_retries FROM live_pending_notices
+      `SELECT id, portal_id, retry_count, max_retries FROM live_pending_notices
        WHERE queue_status = 'PROCESSING' AND lease_expires_at IS NOT NULL AND lease_expires_at <= ?
        LIMIT 25`
     )
     .bind(nowIso)
-    .all<{ id: string; retry_count: number; max_retries: number }>();
+    .all<{ id: string; portal_id: string; retry_count: number; max_retries: number }>();
 
   let recovered = 0;
   for (const row of stuck.results ?? []) {
@@ -621,7 +651,18 @@ export async function recoverExpiredLeases(db: D1Database, now: Date): Promise<n
       )
       .bind(isDead ? 'DEAD_LETTER' : 'RETRY', nextRetryCount, nextRetryAt, nowIso, row.id)
       .run();
-    if ((res.meta?.changes ?? 0) > 0) recovered += 1;
+    if ((res.meta?.changes ?? 0) > 0) {
+      recovered += 1;
+      await recordDeliveryMetric(
+        db,
+        isDead ? 'lease_expired_dead_letter' : 'lease_expired_recovered',
+        row.portal_id,
+        row.id,
+        null,
+        `retry_count=${nextRetryCount}`,
+        nowIso,
+      );
+    }
   }
   return recovered;
 }
@@ -633,16 +674,25 @@ export async function claimNextFairPendingNotice(
   leaseTtlMs = PACING_CONFIG.DISPATCH_LEASE_TTL_MS
 ): Promise<{ notice: PendingNoticeRow; leaseToken: string } | null> {
   const nowIso = now.toISOString();
+  // True multi-portal fair round-robin: order portals by least-recently-published/dispatched first
+  // so 100 notices across 10+ portals rotate across ALL portals without A/B ping-pong starvation.
   const candidates = await db
     .prepare(
-      `SELECT * FROM live_pending_notices
-       WHERE queue_status IN ('PENDING', 'APPROVED', 'RETRY')
-         AND authorization_status IN ('protected_approved', 'approved')
-         AND (next_retry_at IS NULL OR next_retry_at <= ?)
+      `SELECT p.* FROM live_pending_notices p
+       WHERE p.queue_status IN ('PENDING', 'APPROVED', 'RETRY')
+         AND p.authorization_status IN ('protected_approved', 'approved')
+         AND (p.next_retry_at IS NULL OR p.next_retry_at <= ?)
        ORDER BY
-         CASE WHEN portal_id = ? THEN 1 ELSE 0 END ASC,
-         created_at ASC
-       LIMIT 10`
+         COALESCE(
+           (SELECT MAX(COALESCE(p2.delivered_at, p2.updated_at))
+            FROM live_pending_notices p2
+            WHERE p2.portal_id = p.portal_id
+              AND p2.queue_status IN ('PUBLISHED', 'PROCESSING')),
+           ''
+         ) ASC,
+         CASE WHEN p.portal_id = ? THEN 1 ELSE 0 END ASC,
+         p.created_at ASC
+       LIMIT 20`
     )
     .bind(nowIso, lastPublishedPortalId ?? '')
     .all<PendingNoticeRow>();
@@ -723,6 +773,54 @@ export async function markPendingNoticeRetryOrDeadLetter(
     .run();
 
   return dead ? 'DEAD_LETTER' : 'RETRY';
+}
+
+export interface SchedulerRunSummary {
+  runId: string;
+  startedAt: string;
+  completedAt: string;
+  status: string;
+  portalsSelected: number;
+  portalsSucceeded: number;
+  portalsFailed: number;
+  noticesDiscovered: number;
+  noticesEnqueued: number;
+  noticesDispatched: number;
+  noticesPublished: number;
+  noticesHeldUnauthorized: number;
+  lastError?: string | null;
+}
+
+export async function recordSchedulerRun(db: D1Database, run: SchedulerRunSummary): Promise<void> {
+  try {
+    await db
+      .prepare(
+        `INSERT OR REPLACE INTO live_scheduler_runs (
+          run_id, started_at, completed_at, status,
+          portals_selected, portals_succeeded, portals_failed,
+          notices_discovered, notices_enqueued, notices_dispatched,
+          notices_published, notices_held_unauthorized, last_error
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .bind(
+        run.runId,
+        run.startedAt,
+        run.completedAt,
+        run.status,
+        run.portalsSelected,
+        run.portalsSucceeded,
+        run.portalsFailed,
+        run.noticesDiscovered,
+        run.noticesEnqueued,
+        run.noticesDispatched,
+        run.noticesPublished,
+        run.noticesHeldUnauthorized,
+        run.lastError ?? null,
+      )
+      .run();
+  } catch {
+    // Non-fatal if migration 0034 has not been applied yet
+  }
 }
 
 export async function recordDeliveryMetric(

@@ -6,33 +6,67 @@ Allows Cloudflare Worker & GitHub Actions to fetch India-geo-blocked .gov.in exa
 cleanly through a Mumbai Indian IP.
 
 Security:
-- Requires `Authorization: Bearer <INDIA_RELAY_TOKEN>` (falls back to ADMIN_API_TOKEN).
+- Requires `Authorization: Bearer <INDIA_RELAY_TOKEN>` (falls back to ADMIN_API_TOKEN) with constant-time compare.
 - Strictly restricted to Indian government / competitive exam domains (never an open proxy).
+- Validates URL scheme, credentials, path traversal, allowlisted domain, and resolved public IPv4/IPv6 DNS
+  BEFORE every connection and BEFORE following every redirect hop.
 """
 from __future__ import annotations
 
 import gzip
+import hmac
 import ipaddress
-from pathlib import Path
 import json
 import os
+import socket
 import ssl
 import urllib.error
 import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 UA = (
     'Mozilla/5.0 (Windows NT 10.0; Win64; x64) '
     'AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
 )
 MAX_BYTES = 12 * 1024 * 1024  # 12 MB ceiling (HTML + official PDFs)
+MAX_REDIRECTS = 5
 
 _ALLOWLIST_PATH = Path(__file__).resolve().with_name('allowlist.json')
 ALLOWED_SUFFIXES = tuple(json.loads(_ALLOWLIST_PATH.read_text(encoding='utf-8'))['allowed_suffixes'])
 INSECURE_TLS_ALLOWLIST = frozenset(
     h.strip().lower() for h in os.environ.get('ALLOW_INSECURE_GOV_HOSTS', '').split(',') if h.strip()
 )
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001, ARG002
+        return None
+
+
+def is_public_ip(ip_str: str) -> bool:
+    try:
+        addr = ipaddress.ip_address(ip_str)
+    except ValueError:
+        return False
+    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+        addr = addr.ipv4_mapped
+    return bool(addr.is_global)
+
+
+def resolve_and_validate_public_dns(host: str) -> bool:
+    try:
+        infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+    except OSError:
+        return False
+    if not infos:
+        return False
+    for info in infos:
+        ip_str = str(info[4][0]).split('%')[0]
+        if not is_public_ip(ip_str):
+            return False
+    return True
 
 
 def is_allowed_exam_url(url: str) -> bool:
@@ -50,13 +84,79 @@ def is_allowed_exam_url(url: str) -> bool:
         return False
     except ValueError:
         pass
-    if not host:
-        return False
     return any(host == s.lstrip('.') or host.endswith(s if s.startswith('.') else f'.{s}') for s in ALLOWED_SUFFIXES)
 
 
 def get_expected_token() -> str:
     return (os.environ.get('INDIA_RELAY_TOKEN') or os.environ.get('ADMIN_API_TOKEN') or '').strip()
+
+
+def _verify_bearer_token(auth_header: str, expected: str) -> bool:
+    if not expected:
+        return False
+    return hmac.compare_digest(auth_header.encode('utf-8'), f'Bearer {expected}'.encode('utf-8'))
+
+
+def _build_ssl_context_for_host(host: str) -> ssl.SSLContext:
+    ctx = ssl.create_default_context()
+    if host in INSECURE_TLS_ALLOWLIST:
+        print(f'TLS_EXCEPTION host={host}', flush=True)
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+    return ctx
+
+
+def fetch_upstream_safe(
+    target_url: str,
+    *,
+    timeout: int = 20,
+    max_redirects: int = MAX_REDIRECTS,
+) -> tuple[int, str, str, bytes]:
+    """Fetch target_url with pre-hop allowlist + public-DNS validation on every redirect."""
+    current_url = target_url
+    for hop in range(max_redirects + 1):
+        if not is_allowed_exam_url(current_url):
+            raise PermissionError('domain_not_allowed' if hop == 0 else 'redirect_domain_not_allowed')
+        host = (urllib.parse.urlsplit(current_url).hostname or '').lower().strip('.')
+        if not resolve_and_validate_public_dns(host):
+            raise PermissionError('private_ip_blocked')
+
+        ctx = _build_ssl_context_for_host(host)
+        opener = urllib.request.build_opener(
+            _NoRedirectHandler(),
+            urllib.request.HTTPSHandler(context=ctx),
+        )
+        req = urllib.request.Request(
+            current_url,
+            headers={
+                'User-Agent': UA,
+                'Accept': 'text/html,application/xhtml+xml,application/pdf,*/*;q=0.8',
+                'Accept-Language': 'en-IN,en;q=0.9,hi;q=0.8',
+                'Accept-Encoding': 'gzip',
+            },
+        )
+        try:
+            with opener.open(req, timeout=timeout) as resp:
+                status = resp.status
+                ctype = resp.headers.get('Content-Type') or 'application/octet-stream'
+                enc = (resp.headers.get('Content-Encoding') or '').lower()
+                data = resp.read(MAX_BYTES)
+                if 'gzip' in enc:
+                    try:
+                        data = gzip.decompress(data)
+                    except OSError:
+                        pass
+                return status, ctype, current_url, data
+        except urllib.error.HTTPError as e:
+            loc = e.headers.get('Location') if e.headers else None
+            if loc and 300 <= e.code < 400:
+                next_url = urllib.parse.urljoin(current_url, loc.strip())
+                if not is_allowed_exam_url(next_url):
+                    raise PermissionError('redirect_domain_not_allowed') from e
+                current_url = next_url
+                continue
+            raise
+    raise urllib.error.URLError('too_many_redirects')
 
 
 class RelayHandler(BaseHTTPRequestHandler):
@@ -85,7 +185,7 @@ class RelayHandler(BaseHTTPRequestHandler):
 
         expected = get_expected_token()
         auth = (self.headers.get('Authorization') or '').strip()
-        if not expected or auth != f'Bearer {expected}':
+        if not _verify_bearer_token(auth, expected):
             self._send_json(401, {'ok': False, 'error': 'unauthorized'})
             return
 
@@ -95,43 +195,16 @@ class RelayHandler(BaseHTTPRequestHandler):
             self._send_json(403, {'ok': False, 'error': 'domain_not_allowed'})
             return
 
-        ctx = ssl.create_default_context()
-        target_host = (urllib.parse.urlsplit(target_url).hostname or '').lower()
-        if target_host in INSECURE_TLS_ALLOWLIST:
-            print(f'TLS_EXCEPTION host={target_host}')
-            ctx.check_hostname = False
-            ctx.verify_mode = ssl.CERT_NONE
-
-        req = urllib.request.Request(
-            target_url,
-            headers={
-                'User-Agent': UA,
-                'Accept': 'text/html,application/xhtml+xml,application/pdf,*/*;q=0.8',
-                'Accept-Language': 'en-IN,en;q=0.9,hi;q=0.8',
-                'Accept-Encoding': 'gzip',
-            },
-        )
         try:
-            with urllib.request.urlopen(req, timeout=20, context=ctx) as resp:
-                final_url = resp.geturl()
-                if not is_allowed_exam_url(final_url):
-                    self._send_json(403, {'ok': False, 'error': 'redirect_domain_not_allowed'})
-                    return
-                status = resp.status
-                ctype = resp.headers.get('Content-Type') or 'application/octet-stream'
-                enc = (resp.headers.get('Content-Encoding') or '').lower()
-                data = resp.read(MAX_BYTES)
-                if 'gzip' in enc:
-                    try:
-                        data = gzip.decompress(data)
-                    except OSError:
-                        pass
-                self.send_response(status)
-                self.send_header('Content-Type', ctype)
-                self.send_header('X-Final-URL', resp.geturl())
-                self.send_header('Content-Length', str(len(data)))
-                self.end_headers()
-                self.wfile.write(data)
+            status, ctype, final_url, data = fetch_upstream_safe(target_url, timeout=20)
+            self.send_response(status)
+            self.send_header('Content-Type', ctype)
+            self.send_header('X-Final-URL', final_url)
+            self.send_header('Content-Length', str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+        except PermissionError as e:
+            self._send_json(403, {'ok': False, 'error': str(e) or 'domain_not_allowed'})
         except urllib.error.HTTPError as e:
             self._send_json(502, {'ok': False, 'upstream_status': e.code, 'error': f'http_{e.code}'})
         except (urllib.error.URLError, TimeoutError, OSError, ssl.SSLError) as e:

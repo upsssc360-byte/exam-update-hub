@@ -37,11 +37,14 @@ import {
   recordSectionScanState,
   evaluatePortalAuthorization,
   ensureDurableQueueTables,
+  constantTimeEquals,
   enqueuePendingNotice,
+  extendPendingNoticeLease,
   recoverExpiredLeases,
   claimNextFairPendingNotice,
   markPendingNoticePublished,
   markPendingNoticeRetryOrDeadLetter,
+  recordSchedulerRun,
   recordDeliveryMetric,
   getLiveObservabilityMetrics,
 } from './durable_queue';
@@ -1130,7 +1133,7 @@ export async function handleHybridSyncRequest(request: Request, env: ModelAEnv &
   if (request.method !== 'POST') return new Response('Method not allowed', { status: 405 });
   const expected = (env.ADMIN_API_TOKEN ?? '').trim();
   const auth = (request.headers.get('Authorization') ?? '').trim();
-  if (!expected || auth !== `Bearer ${expected}`) {
+  if (!expected || !constantTimeEquals(auth, `Bearer ${expected}`)) {
     return new Response('Unauthorized', { status: 401 });
   }
   const db = env.DB as LiveD1Database | undefined;
@@ -1168,8 +1171,16 @@ export async function handleHybridSyncRequest(request: Request, env: ModelAEnv &
         unseen.push({ title: it.title, url: it.url, uHash, tHash });
       }
     }
+    const gov = await evaluatePortalAuthorization(db as unknown as D1Database, portalId);
     const cooldownActive = await isPublishCooldownActive(db, new Date());
-    return Response.json({ ok: true, is_seeded: isSeeded, cooldown_active: cooldownActive, unseen });
+    return Response.json({
+      ok: true,
+      authorized: gov.authorized,
+      authorization_status: gov.authorizationStatus,
+      is_seeded: isSeeded,
+      cooldown_active: cooldownActive,
+      unseen: gov.authorized ? unseen : [],
+    });
   }
 
   if (action === 'mark_seen') {
@@ -1259,7 +1270,12 @@ export async function handleHybridSyncRequest(request: Request, env: ModelAEnv &
   return Response.json({ ok: false, error: 'UNKNOWN_ACTION' }, { status: 400 });
 }
 
-export async function getLiveObservabilityResponse(env: ModelAEnv): Promise<Response> {
+export async function getLiveObservabilityResponse(request: Request, env: ModelAEnv): Promise<Response> {
+  const expected = (env.ADMIN_API_TOKEN ?? '').trim();
+  const auth = (request.headers.get('Authorization') ?? '').trim();
+  if (!expected || !constantTimeEquals(auth, `Bearer ${expected}`)) {
+    return new Response('Unauthorized', { status: 401 });
+  }
   const db = env.DB as D1Database | undefined;
   if (!db || typeof db.prepare !== 'function') {
     return Response.json({ ok: false, error: 'DB_UNAVAILABLE' }, { status: 503 });
@@ -1439,9 +1455,15 @@ export async function runModelAScheduledTick(
 
   await ensureTable(db);
   await ensureDurableQueueTables(db as unknown as D1Database).catch(() => undefined);
+  const runId = `run_${now.getTime()}_${Math.random().toString(36).slice(2, 8)}`;
+  const startedAtIso = now.toISOString();
   const recoveredLeases = await recoverExpiredLeases(db as unknown as D1Database, now).catch(() => 0);
   let enqueued = 0;
   let heldUnauthorized = 0;
+  let portalsSucceeded = 0;
+  let portalsFailed = 0;
+  let noticesDiscovered = 0;
+  let noticesDispatched = 0;
   const dynamicPortals = await loadDynamicPortals(db);
   const portals = selectPortalsForMinute(now, dynamicPortals);
   let seededPortals = 0;
@@ -1555,9 +1577,11 @@ export async function runModelAScheduledTick(
 
   for (const { portal, status, pages } of orderedFetched) {
     if (pages.length === 0) {
+      portalsFailed += 1;
       await recordPortalHealth(db, portal, status, 0, status === 0 ? 'timeout_or_blocked' : `http_${status}`);
       continue;
     }
+    portalsSucceeded += 1;
     const baselineKey = `baseline:${portal.id}`;
     const isSeeded = await hasHash(db, baselineKey);
 
@@ -1648,6 +1672,7 @@ export async function runModelAScheduledTick(
       }
     }
 
+    noticesDiscovered += candidates.length;
     await recordPortalHealth(db, portal, status, candidates.length, '');
 
     if (!isSeeded || unseededPageUrls.size > 0) {
@@ -1799,6 +1824,8 @@ export async function runModelAScheduledTick(
         );
         if (dispatched) {
           dispatchedOk = true;
+          noticesDispatched += 1;
+          await extendPendingNoticeLease(db as unknown as D1Database, item.id, now, PACING_CONFIG.GITHUB_WORKFLOW_LEASE_TTL_MS).catch(() => false);
           await saveHash(db, item.url_hash, item.portal_id, 'url', item.original_title, targetUrl);
           if (evaluateNoticeDeduplication({ title: item.original_title, urlSeen: false, topicSeen: false }).useTopicHash) {
             await saveHash(db, item.topic_hash, item.portal_id, 'topic', item.original_title, targetUrl);
@@ -1857,6 +1884,22 @@ export async function runModelAScheduledTick(
   if ((ist.hour === 8 && ist.minute === 30) || (ist.hour === 21 && ist.minute === 0)) {
     await runDailyRemindersAndDigest(env, db, token, chatId, now).catch(() => undefined);
   }
+
+  await recordSchedulerRun(db as unknown as D1Database, {
+    runId,
+    startedAt: startedAtIso,
+    completedAt: new Date().toISOString(),
+    status: 'ok',
+    portalsSelected: portals.length,
+    portalsSucceeded,
+    portalsFailed,
+    noticesDiscovered,
+    noticesEnqueued: enqueued,
+    noticesDispatched,
+    noticesPublished: published,
+    noticesHeldUnauthorized: heldUnauthorized,
+    lastError: null,
+  });
 
   return {
     executed: true,
@@ -2039,6 +2082,21 @@ export async function processModelAQueueMessage(
   }
   if (row.authorization_status !== 'protected_approved' && row.authorization_status !== 'approved') {
     return 'dead_letter';
+  }
+  const nowIso = now.toISOString();
+  const leaseToken = `qlease_${now.getTime()}_${Math.random().toString(36).slice(2, 10)}`;
+  const leaseExpiresAt = new Date(now.getTime() + PACING_CONFIG.GITHUB_WORKFLOW_LEASE_TTL_MS).toISOString();
+  const claimRes = await db
+    .prepare(
+      `UPDATE live_pending_notices
+       SET queue_status = 'PROCESSING', lease_token = ?, lease_expires_at = ?, updated_at = ?
+       WHERE id = ? AND queue_status IN ('PENDING', 'APPROVED', 'RETRY')`
+    )
+    .bind(leaseToken, leaseExpiresAt, nowIso, row.id)
+    .run();
+  if ((claimRes.meta?.changes ?? 0) === 0) {
+    // Already claimed/in-flight or published by another consumer
+    return 'ack';
   }
   if (env.GH_PERSONAL_ACCESS_TOKEN) {
     const ok = await dispatchPdfFrontPageWorkflow(
