@@ -12,6 +12,8 @@ Security:
 from __future__ import annotations
 
 import gzip
+import ipaddress
+from pathlib import Path
 import json
 import os
 import ssl
@@ -26,17 +28,10 @@ UA = (
 )
 MAX_BYTES = 12 * 1024 * 1024  # 12 MB ceiling (HTML + official PDFs)
 
-ALLOWED_SUFFIXES = (
-    '.gov.in',
-    '.nic.in',
-    '.org.in',
-    '.ac.in',
-    'ibps.in',
-    'nabard.org',
-    'allahabadhighcourt.in',
-    'delhihighcourt.nic.in',
-    'patnahighcourt.gov.in',
-    'sci.gov.in',
+_ALLOWLIST_PATH = Path(__file__).resolve().with_name('allowlist.json')
+ALLOWED_SUFFIXES = tuple(json.loads(_ALLOWLIST_PATH.read_text(encoding='utf-8'))['allowed_suffixes'])
+INSECURE_TLS_ALLOWLIST = frozenset(
+    h.strip().lower() for h in os.environ.get('ALLOW_INSECURE_GOV_HOSTS', '').split(',') if h.strip()
 )
 
 
@@ -45,9 +40,16 @@ def is_allowed_exam_url(url: str) -> bool:
         parsed = urllib.parse.urlsplit(url)
     except ValueError:
         return False
-    if parsed.scheme not in ('http', 'https'):
+    if parsed.scheme not in ('http', 'https') or parsed.username or parsed.password or '..' in (parsed.path or ''):
         return False
     host = (parsed.hostname or '').lower().strip('.')
+    if not host or host == 'localhost' or '..' in host:
+        return False
+    try:
+        ipaddress.ip_address(host)
+        return False
+    except ValueError:
+        pass
     if not host:
         return False
     return any(host == s.lstrip('.') or host.endswith(s if s.startswith('.') else f'.{s}') for s in ALLOWED_SUFFIXES)
@@ -94,8 +96,11 @@ class RelayHandler(BaseHTTPRequestHandler):
             return
 
         ctx = ssl.create_default_context()
-        ctx.check_hostname = False
-        ctx.verify_mode = ssl.CERT_NONE
+        target_host = (urllib.parse.urlsplit(target_url).hostname or '').lower()
+        if target_host in INSECURE_TLS_ALLOWLIST:
+            print(f'TLS_EXCEPTION host={target_host}')
+            ctx.check_hostname = False
+            ctx.verify_mode = ssl.CERT_NONE
 
         req = urllib.request.Request(
             target_url,
@@ -108,6 +113,10 @@ class RelayHandler(BaseHTTPRequestHandler):
         )
         try:
             with urllib.request.urlopen(req, timeout=20, context=ctx) as resp:
+                final_url = resp.geturl()
+                if not is_allowed_exam_url(final_url):
+                    self._send_json(403, {'ok': False, 'error': 'redirect_domain_not_allowed'})
+                    return
                 status = resp.status
                 ctype = resp.headers.get('Content-Type') or 'application/octet-stream'
                 enc = (resp.headers.get('Content-Encoding') or '').lower()

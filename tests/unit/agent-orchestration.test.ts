@@ -106,7 +106,7 @@ describe('Phase 4: 14-Agent Registry, Master Orchestrator & Telegram Private-Gro
     }
   });
 
-  it('sends monitoring alerts to private staging group ONLY and never touches @examupdatehub1', async () => {
+  it('sends monitoring alerts to private staging group ONLY and never touches @examindiano1', async () => {
     const now = new Date('2026-12-02T08:10:00.000Z');
     const sentTargets: string[] = [];
     const mockTg: TelegramApiTransport = {
@@ -119,7 +119,7 @@ describe('Phase 4: 14-Agent Registry, Master Orchestrator & Telegram Private-Gro
     // Guard blocks accidental monitoring dispatch to public channel
     const blockedPublic = await dispatchMonitoringNotification({
       db, payload: { type: 'SYSTEM_STARTED', environment: 'STAGING', agentsCount: 14, monitoringStatus: 'CONNECTED' },
-      monitorChatId: '@examupdatehub1', dryRun: false, now, transport: mockTg,
+      monitorChatId: '@examindiano1', dryRun: false, now, transport: mockTg,
     });
     expect(blockedPublic.status).toBe('public_channel_blocked');
     expect(sentTargets).toEqual([]);
@@ -151,7 +151,7 @@ describe('Phase 4: 14-Agent Registry, Master Orchestrator & Telegram Private-Gro
     });
     expect(rateLimited.status).toBe('rate_limited');
     expect(sentTargets.every(t => t === privateGroup)).toBe(true);
-    expect(sentTargets).not.toContain('@examupdatehub1');
+    expect(sentTargets).not.toContain('@examindiano1');
   });
 
   it('executes full 14-agent synthetic cycle cleanly, isolates failures, prevents overlaps, and connects to Admin API', async () => {
@@ -166,7 +166,7 @@ describe('Phase 4: 14-Agent Registry, Master Orchestrator & Telegram Private-Gro
 
     // A cycle requires an explicit RUNNING lifecycle.
     await setOrchestratorLifecycle(db, 'RUNNING', now);
-    // Unapproved synthetic cycle triggers APPROVAL_REQUIRED without publishing to @examupdatehub1
+    // Unapproved synthetic cycle triggers APPROVAL_REQUIRED without publishing to @examindiano1
     const unapprovedCycle = await runMasterOrchestrationCycle({
       db,
       queue: { async send() {} },
@@ -203,7 +203,7 @@ describe('Phase 4: 14-Agent Registry, Master Orchestrator & Telegram Private-Gro
     });
     expect(failedCycle.overallStatus).toBe('FAILED');
     expect(sentTargets).toEqual(['-100999888777']);
-    expect(sentTargets).not.toContain('@examupdatehub1');
+    expect(sentTargets).not.toContain('@examindiano1');
 
     // Manual retry resets failed agent
     const retryRes = await retryAgentExecution(db, 'agent_03_extraction', new Date(now.getTime() + 70_000));
@@ -260,7 +260,7 @@ describe('Phase 4: 14-Agent Registry, Master Orchestrator & Telegram Private-Gro
         JOBS_QUEUE: { async send() {} },
         ADMIN_API_TOKEN: 'synthetic-admin-token-for-readiness-test',
         TELEGRAM_EXAM_ALERT_BOT_TOKEN: '123456789:synthetic_test_bot_token_format_ok',
-        TELEGRAM_EXAM_CHAT_ID: '@examupdatehub1',
+        TELEGRAM_EXAM_CHAT_ID: '@examindiano1',
         TELEGRAM_MONITOR_CHAT_ID: '-1001234567890',
       },
       enabledSubsystems: ['core_runtime', 'admin_api', 'telegram_exam_alert', 'telegram_monitoring'],

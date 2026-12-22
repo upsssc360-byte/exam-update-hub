@@ -27,10 +27,10 @@ DRIVE_EPAPER_ACL_VERIFICATION_IMPLEMENTED = False
 EPAPER_SKIP_KEYWORDS = ('matrimonial', 'astrology', 'horoscope', 'classifieds', 'bollywood', 'obituary', 'राशिफल')
 
 
-DEFAULT_WATERMARK_TEXT = 'Join Now: @examupdatehub1'
+DEFAULT_WATERMARK_TEXT = 'Join Now: @examindiano1'
 
 
-def build_branded_pdf_filename(org: str, title: str, *, handle: str = '@examupdatehub1') -> str:
+def build_branded_pdf_filename(org: str, title: str, *, handle: str = '@examindiano1') -> str:
     """Create a clean, shareable official PDF filename containing the channel handle."""
     import re
     clean_org = re.sub(r'[^A-Za-z0-9]+', '_', (org or 'Official').strip()).strip('_')[:24] or 'Official'

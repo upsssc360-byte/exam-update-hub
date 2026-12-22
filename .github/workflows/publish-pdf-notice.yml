@@ -16,6 +16,10 @@ on:
         description: Optional YYYY-MM-DD publication date extracted from the website notice board row
         required: false
         default: ''
+      notice_id:
+        description: Optional durable queue notice_id from live_pending_notices
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -52,9 +56,11 @@ jobs:
           INPUT_TITLE: ${{ inputs.title }}
           INPUT_PDF_URL: ${{ inputs.pdf_url }}
           INPUT_LISTED_DATE: ${{ inputs.listed_date || '' }}
+          INPUT_NOTICE_ID: ${{ inputs.notice_id || '' }}
         run: |
           python -m scripts.publish_pdf_notice \
             --org "${INPUT_ORG}" \
             --title "${INPUT_TITLE}" \
             --pdf-url "${INPUT_PDF_URL}" \
-            --listed-date "${INPUT_LISTED_DATE}"
+            --listed-date "${INPUT_LISTED_DATE}" \
+            --notice-id "${INPUT_NOTICE_ID}"

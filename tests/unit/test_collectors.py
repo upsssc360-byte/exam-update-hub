@@ -102,7 +102,7 @@ class CollectorsAndCardTests(unittest.TestCase):
                 self.assertTrue(card.read_bytes().startswith(b'\x89PNG'))
 
         cap = format_notice_caption(notice)
-        self.assertIn('https://t.me/examupdatehub1', cap)
+        self.assertIn('https://t.me/examindiano1', cap)
         msg = format_notice_message(notice)
         self.assertIn('🟢', msg)
         self.assertIn('<blockquote>', msg)
@@ -111,11 +111,11 @@ class CollectorsAndCardTests(unittest.TestCase):
         self.assertIn('10 Pages', digest_cap)
         text_digest = format_morning_text_digest(hi_items[:2], '2026-12-02', heading='Hindi Brief')
         self.assertIn('Hindi Brief', text_digest)
-        self.assertIn('https://t.me/examupdatehub1', text_digest)
+        self.assertIn('https://t.me/examindiano1', text_digest)
         burst_cap = format_morning_card_caption(hi_items[0])
         self.assertTrue(burst_cap.startswith('🔰'))
         self.assertIn('✔️', burst_cap)
-        self.assertIn('https://t.me/examupdatehub1', burst_cap)
+        self.assertIn('https://t.me/examindiano1', burst_cap)
 
     def test_real_pdf_page1_and_student_epaper_page_filter(self):
         with tempfile.TemporaryDirectory() as tmp:

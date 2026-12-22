@@ -75,7 +75,7 @@ class DeployStagingWorkflowTests(unittest.TestCase):
             'STAGING_ADMIN_API_TOKEN': 'separate-staging-admin',
             'STAGING_TELEGRAM_BOT_TOKEN': 'separate-staging-bot',
             'CLOUDFLARE_ACCOUNT_ID': 'fixture-account',
-            'TELEGRAM_EXAM_CHAT_ID': '@examupdatehub1',
+            'TELEGRAM_EXAM_CHAT_ID': '@examindiano1',
             'TELEGRAM_MONITOR_CHAT_ID': '-100123456',
             'INPUT_ENABLE_QUEUE': 'false', 'INPUT_QUEUE_ENTITLED': 'false',
             'INPUT_DEPLOY_WORKER': 'false', 'INPUT_SYNC_SECRETS': 'false',
@@ -96,7 +96,7 @@ class DeployStagingWorkflowTests(unittest.TestCase):
         self.assertNotEqual(run(INPUT_SYNC_SECRETS='true', STAGING_TELEGRAM_BOT_TOKEN='reference-bot'), 0)
         self.assertNotEqual(run(INPUT_SYNC_SECRETS='true', STAGING_TELEGRAM_BOT_TOKEN=''), 0)
         self.assertNotEqual(run(INPUT_ENABLE_QUEUE='true'), 0)
-        self.assertNotEqual(run(TELEGRAM_MONITOR_CHAT_ID='@examupdatehub1'), 0)
+        self.assertNotEqual(run(TELEGRAM_MONITOR_CHAT_ID='@examindiano1'), 0)
         self.assertNotEqual(run(TELEGRAM_EXAM_CHAT_ID='@other'), 0)
 
     def test_authenticated_staging_probe_rejects_unexpected_urls_and_redirects(self):
@@ -136,12 +136,12 @@ class DeployStagingWorkflowTests(unittest.TestCase):
           if (url.endsWith('/getMe')) return {ok:true,result:{id:42,username:'fixture'}};
           if (url.includes('/getChat?')) return {ok:true,result:{type:'supergroup'}};
           if (url.includes(encodeURIComponent('-100123456'))) return JSON.parse(process.env.MONITOR_FIXTURE);
-          if (url.includes(encodeURIComponent('@examupdatehub1'))) return JSON.parse(process.env.CHANNEL_FIXTURE);
+          if (url.includes(encodeURIComponent('@examindiano1'))) return JSON.parse(process.env.CHANNEL_FIXTURE);
           throw Error('unexpected URL');
         }});
         """
         baseline = {**os.environ, 'TELEGRAM_EXAM_ALERT_BOT_TOKEN': 'fixture-secret',
-                    'TELEGRAM_EXAM_CHAT_ID': '@examupdatehub1', 'TELEGRAM_MONITOR_CHAT_ID': '-100123456',
+                    'TELEGRAM_EXAM_CHAT_ID': '@examindiano1', 'TELEGRAM_MONITOR_CHAT_ID': '-100123456',
                     'MONITOR_FIXTURE': json.dumps({'ok': True, 'result': {'status': 'member'}}),
                     'CHANNEL_FIXTURE': json.dumps({'ok': True, 'result': {'status': 'administrator',
                                                                           'can_post_messages': True}})}

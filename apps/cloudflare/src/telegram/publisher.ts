@@ -1,5 +1,5 @@
 /**
- * Agent 7 — Telegram Publishing Engineer for @examupdatehub1.
+ * Agent 7 — Telegram Publishing Engineer for @examindiano1.
  * Never logs, prints, or stores raw tokens. Supports dry-run mode, bot/admin
  * permission checks, duplicate delivery prevention, and safe redelivery.
  */
@@ -9,7 +9,7 @@ import type { ExamUpdateRecord } from '../models/exam_update';
 import type { AtomicDatabase } from '../outbox/create';
 import { renderTelegramPostHtml, type TemplateRenderInput } from './templates';
 
-export const DEFAULT_EXAM_ALERT_CHANNEL = '@examupdatehub1';
+export const DEFAULT_EXAM_ALERT_CHANNEL = '@examindiano1';
 
 export type TelegramValidationStatus =
   | 'NOT_CONFIGURED'

@@ -98,7 +98,7 @@ describe('Phase 3 Staging Dry-Run Isolation (no live Telegram sendMessage)', () 
     let sendMessageCalls = 0;
     const guardedTransport: TelegramApiTransport = {
       async getMe() { return { ok: true, result: { id: 1, username: 'staging_bot', isBot: true } }; },
-      async getChat() { return { ok: true, result: { id: 2, username: 'examupdatehub1', type: 'channel' } }; },
+      async getChat() { return { ok: true, result: { id: 2, username: 'examindiano1', type: 'channel' } }; },
       async getChatMember() { return { ok: true, result: { status: 'administrator', canPostMessages: true } }; },
       async sendMessage() {
         sendMessageCalls++;
@@ -118,7 +118,7 @@ describe('Phase 3 Staging Dry-Run Isolation (no live Telegram sendMessage)', () 
         geminiConfigured: false,
         groqConfigured: false,
         telegramTransport: guardedTransport,
-        telegramChatId: '@examupdatehub1',
+        telegramChatId: '@examindiano1',
         dryRun: true,
         autoApproveActorId: 'staging-reviewer',
       },
@@ -131,13 +131,13 @@ describe('Phase 3 Staging Dry-Run Isolation (no live Telegram sendMessage)', () 
     expect(result.publishedIds).toHaveLength(0); // dry-run must not mark record PUBLISHED
     expect(result.deliveryStatuses).toEqual(['dry_run_ok']);
 
-    const stagingEnv = { DB: db, ADMIN_API_TOKEN: 'staging-only-admin-token', EXAM_HUB_ENV: 'staging', TELEGRAM_EXAM_CHAT_ID: '@examupdatehub1' };
+    const stagingEnv = { DB: db, ADMIN_API_TOKEN: 'staging-only-admin-token', EXAM_HUB_ENV: 'staging', TELEGRAM_EXAM_CHAT_ID: '@examindiano1' };
     const overviewResp = await worker.fetch(new Request('https://staging.example.test/api/admin/overview', {
       headers: { Authorization: 'Bearer staging-only-admin-token' },
     }), stagingEnv);
     expect(overviewResp.status).toBe(200);
     const overview = await overviewResp.json() as { telegramChannel: string; disabledSources: number };
-    expect(overview.telegramChannel).toBe('@examupdatehub1');
+    expect(overview.telegramChannel).toBe('@examindiano1');
     expect(overview.disabledSources).toBe(1);
 
     const delivResp = await worker.fetch(new Request('https://staging.example.test/api/admin/deliveries', {

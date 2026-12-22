@@ -116,7 +116,7 @@ describe('Milestone 8: End-to-End Orchestration Pipeline (Fixtures + Mock Telegr
     const sentMessages: string[] = [];
     const mockTelegram: TelegramApiTransport = {
       async getMe() { return { ok: true, result: { id: 1, username: 'examhub_bot', isBot: true } }; },
-      async getChat() { return { ok: true, result: { id: 2, username: 'examupdatehub1', type: 'channel' } }; },
+      async getChat() { return { ok: true, result: { id: 2, username: 'examindiano1', type: 'channel' } }; },
       async getChatMember() { return { ok: true, result: { status: 'administrator', canPostMessages: true } }; },
       async sendMessage(params) { sentMessages.push(params.text); return { ok: true, messageId: 9001 }; },
     };
@@ -134,7 +134,7 @@ describe('Milestone 8: End-to-End Orchestration Pipeline (Fixtures + Mock Telegr
         aiTransport,
         geminiConfigured: true,
         telegramTransport: mockTelegram,
-        telegramChatId: '@examupdatehub1',
+        telegramChatId: '@examindiano1',
         dryRun: false,
         autoApproveActorId: 'owner-reviewer',
       },
@@ -149,7 +149,7 @@ describe('Milestone 8: End-to-End Orchestration Pipeline (Fixtures + Mock Telegr
     expect(sentMessages).toHaveLength(1);
     expect(sentMessages[0]).toContain('EXAM UPDATE HUB');
     expect(sentMessages[0]).toContain('1200');
-    expect(sentMessages[0]).toContain('@examupdatehub1');
+    expect(sentMessages[0]).toContain('@examindiano1');
     expect(queueMessages).toHaveLength(1);
 
     // Verify Admin API can read the persisted update, delivery, and audit records

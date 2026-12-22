@@ -9,6 +9,16 @@ import {
   parseSummaryJson,
   selectPortalsForMinute,
 } from '../../apps/cloudflare/src/live/model_a_monitor';
+import {
+  PACING_CONFIG,
+  canonicalizeNoticeUrl,
+  classifyStudentNotice,
+  evaluateNoticeDeduplication,
+  evaluatePortalAuthorization,
+  extractNextPageUrls,
+  normalizeDevanagariDigits,
+  parseFlexibleNoticeDate,
+} from '../../apps/cloudflare/src/live/durable_queue';
 import { ALL_EXAM_PORTALS } from '../../apps/cloudflare/src/live/portals';
 
 describe('Model A Cloudflare Real-Time Monitor', () => {
@@ -70,12 +80,109 @@ describe('Model A Cloudflare Real-Time Monitor', () => {
     const now = new Date('2026-12-18T15:00:00Z'); // 20:30 IST on 2026-12-18
     expect(isStalePreTodayNotice('Result dated 16-12-2026', 'https://ssc.gov.in/a.pdf', '', now)).toBe(true);
     expect(isStalePreTodayNotice('Result dated 17-12-2026', 'https://ssc.gov.in/a.pdf', '', now)).toBe(false);
-    // Delayed recruitments (2016/2020/2022/2024/2025) must NOT be rejected by bare advt year alone
     expect(isStalePreTodayNotice('BSSC Advt 2016 Final Selection List', 'https://bssc.bihar.gov.in/list.pdf', '', now)).toBe(false);
-    // 2025 recruitment advt notices published in 2026 must pass to PDF/Vision date checks
     expect(isStalePreTodayNotice('Advt 02-Exam/2025 Lekhpal Joining Letter', 'https://upsssc.gov.in/notice.pdf', '', now)).toBe(false);
     expect(isStalePreTodayNotice('Notice', 'https://uppsc.up.nic.in/a.pdf', 'Dated: 04.12.2026', now)).toBe(true);
     expect(isStalePreTodayNotice('Result 18-12-2026', 'https://ssc.gov.in/18122026.pdf', '', now)).toBe(false);
     expect(isStalePreTodayNotice('Exam Schedule 25-12-2026', 'https://ssc.gov.in/exam.pdf', '', now)).toBe(false);
+  });
+
+  it('F-03: classifies inflected student exam terms and rejects non-student noise', () => {
+    const positives = [
+      'UPSSSC Lekhpal Recruitment 2026 Notification',
+      'BPSC 70th Vacancies Increased Corrigendum',
+      'SSC CGL Tier-1 Shortlisted Candidates List',
+      'UPPSC RO/ARO Exam Postponed Notice',
+      'RRB NTPC Rescheduled Exam Date 2026',
+      'Lekhpal Appointment Letter & Posting Order Distribution',
+      'UPSSSC लेखपाल नियुक्ति पत्र वितरण सूचना',
+      'बिहार कर्मचारी चयन आयोग प्रवेश पत्र जारी',
+    ];
+    for (const title of positives) {
+      const res = classifyStudentNotice(title, 'https://upsssc.gov.in/notice.pdf');
+      expect(res.relevant, `expected relevant: ${title}`).toBe(true);
+      expect(res.noiseRejected, `expected not noise: ${title}`).toBe(false);
+    }
+
+    const negatives = [
+      'Notice Inviting E-Tender for Office Furniture',
+      'Annual Transfer Order of Section Officers',
+      'Quotation for Photocopier Maintenance',
+      'Pension Order Revision for Retired Staff',
+    ];
+    for (const title of negatives) {
+      const res = classifyStudentNotice(title, 'https://upsssc.gov.in/admin.pdf');
+      expect(res.relevant, `expected rejected: ${title}`).toBe(false);
+      expect(res.noiseRejected, `expected noiseRejected: ${title}`).toBe(true);
+    }
+  });
+
+  it('F-07: parses English, Hindi month names, Devanagari digits, and rejects impossible dates', () => {
+    expect(normalizeDevanagariDigits('२२ दिसंबर २०२६')).toBe('22 दिसंबर 2026');
+    expect(parseFlexibleNoticeDate('दिनांक: २२ दिसंबर २०२६')).toBe('2026-12-22');
+    expect(parseFlexibleNoticeDate('18 दिसम्बर 2026')).toBe('2026-12-18');
+    expect(parseFlexibleNoticeDate('Dated: 05/03/2026')).toBe('2026-03-05');
+    expect(parseFlexibleNoticeDate('2026-12-22')).toBe('2026-12-22');
+    expect(parseFlexibleNoticeDate('31-02-2026')).toBeNull();
+    expect(parseFlexibleNoticeDate('99-99-2026')).toBeNull();
+  });
+
+  it('F-08: avoids false duplicate suppression for generic titles and revised/corrigendum notices', () => {
+    expect(
+      evaluateNoticeDeduplication({
+        title: 'UPSSSC Result 2026',
+        urlSeen: true,
+        topicSeen: false,
+      }).isDuplicate,
+    ).toBe(true);
+
+    expect(
+      evaluateNoticeDeduplication({
+        title: 'Notice',
+        urlSeen: false,
+        topicSeen: true,
+      }).isDuplicate,
+    ).toBe(false);
+
+    expect(
+      evaluateNoticeDeduplication({
+        title: 'Corrigendum to UPSSSC Lekhpal Result 2026 (Revised)',
+        urlSeen: false,
+        topicSeen: true,
+      }).isDuplicate,
+    ).toBe(false);
+
+    expect(canonicalizeNoticeUrl('https://ssc.gov.in/notice.pdf?utm_source=x&id=42#top')).toBe(
+      'https://ssc.gov.in/notice.pdf?id=42',
+    );
+  });
+
+  it('F-09: discovers bounded same-domain pagination links up to maxPages', () => {
+    const html = `
+      <a href="/notices?page=2">2</a>
+      <a href="/notices?page=3">Next</a>
+      <a href="/notices?page=4">4</a>
+      <a href="https://evil.example.com/notices?page=2">Offsite</a>
+      <a href="/notices/file.pdf">PDF</a>
+    `;
+    const pages = extractNextPageUrls('https://upsssc.gov.in/notices', html, new Set(['https://upsssc.gov.in/notices']), 3);
+    expect(pages).toEqual([
+      'https://upsssc.gov.in/notices?page=2',
+      'https://upsssc.gov.in/notices?page=3',
+    ]);
+  });
+
+  it('F-05 & F-11: enforces 2-4 minute pacing bounds and fail-closed portal governance', async () => {
+    expect(PACING_CONFIG.DEFAULT_BASE_GAP_MS).toBeGreaterThanOrEqual(120_000);
+    expect((PACING_CONFIG.DEFAULT_BASE_GAP_MS + PACING_CONFIG.DEFAULT_JITTER_MAX_MS)).toBeLessThanOrEqual(240_000);
+    expect(PACING_CONFIG.DISPATCH_LEASE_TTL_MS).toBeGreaterThanOrEqual(60_000);
+
+    const unverified = await evaluatePortalAuthorization(undefined, 'unverified_expansion_portal');
+    expect(unverified.authorized).toBe(false);
+    expect(unverified.authorizationStatus).toBe('unverified');
+
+    const protectedPortal = await evaluatePortalAuthorization(undefined, 'ssc');
+    expect(protectedPortal.authorized).toBe(true);
+    expect(protectedPortal.authorizationStatus).toBe('protected_approved');
   });
 });

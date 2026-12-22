@@ -19,6 +19,7 @@ import {
 
 export type ConsoleTab =
   | 'overview'
+  | 'live_model_a'
   | 'agents'
   | 'source_health'
   | 'registry'
@@ -203,6 +204,54 @@ interface SystemStatus {
   unresolvedFindings: Array<{ id: string; severity: string; status: string; summary: string }>;
 }
 
+interface LiveObservability {
+  ok: boolean;
+  measured_at: string;
+  today_ist: string;
+  portals: {
+    total_configured: number | 'unavailable';
+    total_enabled: number | 'unavailable';
+    governance_by_status: Record<string, number> | 'not_migrated';
+    scanned_today: number | 'unavailable';
+    succeeded_today: number | 'unavailable';
+    failed_count: number | 'unavailable';
+    failed_portals: Array<{
+      portal_id: string;
+      last_checked_at: string | null;
+      last_ok_at: string | null;
+      last_status: string | null;
+      last_error: string | null;
+      consecutive_failures: number;
+      links_found: number;
+    }> | 'unavailable';
+  };
+  notices: {
+    discovered_today: number | 'not_migrated';
+    queue_by_status: Record<string, number> | 'not_migrated';
+    oldest_pending_age_seconds: number | null;
+  };
+  telegram_delivery: {
+    events_by_type: Record<string, number> | 'not_migrated';
+  };
+  scheduler: {
+    recent_runs: Array<{
+      run_id: string;
+      started_at: string;
+      completed_at: string | null;
+      status: string;
+      portals_selected: number;
+      portals_succeeded: number;
+      portals_failed: number;
+      notices_discovered: number;
+      notices_enqueued: number;
+      notices_dispatched: number;
+      notices_published: number;
+      notices_held_unauthorized: number;
+      last_error: string | null;
+    }> | 'not_migrated';
+  };
+}
+
 const OFFLINE_FIXTURE_SOURCES: SourceItem[] = [
   { id: 'upsc', organization: 'Union Public Service Commission', jurisdiction: 'central', official_domain: 'upsc.gov.in', verification_status: 'PARTIAL', last_verified_at: '2026-12-02T05:02:00Z', enabled: 0 },
   { id: 'ibps', organization: 'Institute of Banking Personnel Selection', jurisdiction: 'central', official_domain: 'ibps.in', verification_status: 'PARTIAL', last_verified_at: '2026-12-02T07:18:00Z', enabled: 0 },
@@ -236,6 +285,7 @@ const OFFLINE_FIXTURE_SUBSYSTEMS: SubsystemStatus[] = [
 
 const TABS: Array<{ id: ConsoleTab; label: string }> = [
   { id: 'overview', label: 'Overview' },
+  { id: 'live_model_a', label: 'Live Model A Pipeline' },
   { id: 'agents', label: '14 Agents & Orchestrator' },
   { id: 'source_health', label: 'Source Health' },
   { id: 'registry', label: 'Institution Registry' },
@@ -285,6 +335,8 @@ export function OperationsConsole() {
   const [auditLogs, setAuditLogs] = useState<AuditItem[]>([]);
   const [subsystems, setSubsystems] = useState<SubsystemStatus[]>([]);
   const [systemStatus, setSystemStatus] = useState<SystemStatus | null>(null);
+  const [liveObs, setLiveObs] = useState<LiveObservability | null>(null);
+  const [liveObsStatus, setLiveObsStatus] = useState<string>('not_loaded');
 
   async function apiFetch(path: string, method = 'GET', body?: unknown) {
     const res = await fetch(path, {
@@ -315,7 +367,7 @@ export function OperationsConsole() {
     }
     setLoading(true);
     try {
-      const [agtRes, srcRes, updRes, jobRes, delRes, audRes, intRes, sysRes] = await Promise.all([
+      const [agtRes, srcRes, updRes, jobRes, delRes, audRes, intRes, sysRes, obsRes] = await Promise.all([
         apiFetch('/api/admin/agents'),
         apiFetch('/api/admin/sources'),
         apiFetch('/api/admin/updates'),
@@ -324,8 +376,16 @@ export function OperationsConsole() {
         apiFetch('/api/admin/audit'),
         apiFetch('/api/admin/integrations'),
         apiFetch('/api/admin/system-status'),
+        apiFetch('/api/live/observability').catch(() => null),
       ]);
       setSystemStatus(sysRes as SystemStatus);
+      if (obsRes && obsRes.ok) {
+        setLiveObs(obsRes as LiveObservability);
+        setLiveObsStatus('loaded');
+      } else {
+        setLiveObs(null);
+        setLiveObsStatus('unavailable');
+      }
       setOrchestratorState(agtRes.orchestratorState ?? null);
       setAgents(agtRes.agents ?? []);
       setExecutions(agtRes.executions ?? []);
@@ -351,6 +411,8 @@ export function OperationsConsole() {
       setAuditLogs([]);
       setSubsystems([]);
       setSystemStatus(null);
+      setLiveObs(null);
+      setLiveObsStatus('unavailable');
       setErrorMsg(err instanceof Error ? err.message : 'Backend connection failed');
     } finally {
       setLoading(false);
@@ -371,6 +433,8 @@ export function OperationsConsole() {
     setAuditLogs([]);
     setSubsystems(OFFLINE_FIXTURE_SUBSYSTEMS);
     setSystemStatus(null);
+    setLiveObs(null);
+    setLiveObsStatus('offline_fixture');
     setMode('offline_fixture');
   }
 
@@ -635,6 +699,120 @@ export function OperationsConsole() {
                     <div className="console-alert" style={{ marginTop: '14px' }}>
                       <AlertTriangle size={16} />
                       <span>System overview requires a live authenticated backend connection (GET /api/admin/system-status).</span>
+                    </div>
+                  )}
+                </div>
+              )}
+
+
+              {tab === 'live_model_a' && (
+                <div>
+                  {!liveObs ? (
+                    <div className="console-alert">
+                      <AlertTriangle size={16} />
+                      <span>
+                        Live Model A observability status: <strong>{liveObsStatus}</strong>. Connect to a live Worker with migrations 0034–0035 applied (<code>GET /api/live/observability</code>). Fake zeroes are never displayed.
+                      </span>
+                    </div>
+                  ) : (
+                    <div>
+                      <p className="console-sub" style={{ marginBottom: '12px' }}>
+                        Measured At: <code>{liveObs.measured_at}</code> · IST Date: <code>{liveObs.today_ist}</code>
+                      </p>
+                      <div className="metric-grid">
+                        <div className="metric-card"><Database size={18} /><b>{String(liveObs.portals.total_enabled)} / {String(liveObs.portals.total_configured)}</b><span>Enabled / Configured Live Portals</span></div>
+                        <div className="metric-card"><CheckCircle2 size={18} /><b>{String(liveObs.portals.succeeded_today)} / {String(liveObs.portals.scanned_today)}</b><span>Succeeded / Scanned Today (IST)</span></div>
+                        <div className="metric-card"><AlertTriangle size={18} /><b>{String(liveObs.portals.failed_count)}</b><span>Portals With Errors</span></div>
+                        <div className="metric-card"><Activity size={18} /><b>{String(liveObs.notices.discovered_today)}</b><span>Notices Discovered Today</span></div>
+                        <div className="metric-card"><Clock size={18} /><b>{liveObs.notices.oldest_pending_age_seconds === null ? 'none' : `${liveObs.notices.oldest_pending_age_seconds}s`}</b><span>Oldest Pending Queue Age</span></div>
+                      </div>
+
+                      <h3 style={{ margin: '20px 0 8px', fontSize: '15px' }}>Durable Queue Status (live_pending_notices)</h3>
+                      {liveObs.notices.queue_by_status === 'not_migrated' ? (
+                        <div className="console-alert"><AlertTriangle size={16} /><span>Queue table not migrated (apply migration 0034).</span></div>
+                      ) : (
+                        <div className="metric-grid">
+                          {Object.entries(liveObs.notices.queue_by_status).length === 0 ? (
+                            <div className="metric-card"><Clock size={18} /><b>0</b><span>Queue Empty</span></div>
+                          ) : Object.entries(liveObs.notices.queue_by_status).map(([st, cnt]) => (
+                            <div className="metric-card" key={st}><Send size={18} /><b>{cnt}</b><span>{st}</span></div>
+                          ))}
+                        </div>
+                      )}
+
+                      <h3 style={{ margin: '20px 0 8px', fontSize: '15px' }}>Portal Authorization Governance (live_portal_governance)</h3>
+                      {liveObs.portals.governance_by_status === 'not_migrated' ? (
+                        <div className="console-alert"><AlertTriangle size={16} /><span>Governance table not migrated (apply migration 0035).</span></div>
+                      ) : (
+                        <div className="metric-grid">
+                          {Object.entries(liveObs.portals.governance_by_status).map(([st, cnt]) => (
+                            <div className="metric-card" key={st}><Shield size={18} /><b>{cnt}</b><span>{st}</span></div>
+                          ))}
+                        </div>
+                      )}
+
+                      <h3 style={{ margin: '20px 0 8px', fontSize: '15px' }}>Telegram Delivery &amp; Dispatch Metrics</h3>
+                      {liveObs.telegram_delivery.events_by_type === 'not_migrated' ? (
+                        <div className="console-alert"><AlertTriangle size={16} /><span>Metrics table not migrated.</span></div>
+                      ) : (
+                        <div className="metric-grid">
+                          {Object.entries(liveObs.telegram_delivery.events_by_type).length === 0 ? (
+                            <div className="metric-card"><Activity size={18} /><b>0</b><span>No Delivery Events Yet</span></div>
+                          ) : Object.entries(liveObs.telegram_delivery.events_by_type).map(([ev, cnt]) => (
+                            <div className="metric-card" key={ev}><Activity size={18} /><b>{cnt}</b><span>{ev}</span></div>
+                          ))}
+                        </div>
+                      )}
+
+                      <h3 style={{ margin: '20px 0 8px', fontSize: '15px' }}>Portals With Active Failures</h3>
+                      {liveObs.portals.failed_portals === 'unavailable' ? (
+                        <div className="console-alert"><AlertTriangle size={16} /><span>Portal health unavailable.</span></div>
+                      ) : (
+                        <div className="table-wrap">
+                          <table className="console-table">
+                            <thead><tr><th>Portal</th><th>Status</th><th>Consecutive Failures</th><th>Last Checked</th><th>Last Error</th></tr></thead>
+                            <tbody>
+                              {liveObs.portals.failed_portals.length === 0 ? (
+                                <tr><td colSpan={5}>No failing portals recorded.</td></tr>
+                              ) : liveObs.portals.failed_portals.map(fp => (
+                                <tr key={fp.portal_id}>
+                                  <td><code>{fp.portal_id}</code></td>
+                                  <td>{fp.last_status ?? 'unknown'}</td>
+                                  <td>{fp.consecutive_failures}</td>
+                                  <td>{fp.last_checked_at ?? 'never'}</td>
+                                  <td>{fp.last_error ?? ''}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+
+                      <h3 style={{ margin: '20px 0 8px', fontSize: '15px' }}>Recent Model A Scheduler Runs</h3>
+                      {liveObs.scheduler.recent_runs === 'not_migrated' ? (
+                        <div className="console-alert"><AlertTriangle size={16} /><span>Scheduler runs table not migrated.</span></div>
+                      ) : (
+                        <div className="table-wrap">
+                          <table className="console-table">
+                            <thead><tr><th>Run ID</th><th>Started</th><th>Status</th><th>Portals (Ok/Fail)</th><th>Discovered / Enqueued</th><th>Dispatched</th><th>Held Unauth</th></tr></thead>
+                            <tbody>
+                              {liveObs.scheduler.recent_runs.length === 0 ? (
+                                <tr><td colSpan={7}>No scheduler runs recorded yet.</td></tr>
+                              ) : liveObs.scheduler.recent_runs.map(run => (
+                                <tr key={run.run_id}>
+                                  <td><code>{run.run_id.slice(0, 14)}</code></td>
+                                  <td>{run.started_at}</td>
+                                  <td>{run.status}</td>
+                                  <td>{run.portals_succeeded} / {run.portals_failed} (sel {run.portals_selected})</td>
+                                  <td>{run.notices_discovered} / {run.notices_enqueued}</td>
+                                  <td>{run.notices_dispatched}</td>
+                                  <td>{run.notices_held_unauthorized}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>

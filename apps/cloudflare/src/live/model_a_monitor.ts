@@ -23,6 +23,29 @@ import {
   markKeyCooldown,
   runWatchdogCheck,
 } from './self_healing';
+import {
+  PACING_CONFIG,
+  NOISE_FILTER_RE,
+  STUDENT_RELEVANCE_RE,
+  classifyStudentNotice,
+  normalizeDevanagariDigits,
+  parseFlexibleNoticeDate,
+  canonicalizeNoticeUrl,
+  evaluateNoticeDeduplication,
+  extractNextPageUrls,
+  selectRotatedSections,
+  recordSectionScanState,
+  evaluatePortalAuthorization,
+  ensureDurableQueueTables,
+  enqueuePendingNotice,
+  recoverExpiredLeases,
+  claimNextFairPendingNotice,
+  markPendingNoticePublished,
+  markPendingNoticeRetryOrDeadLetter,
+  recordDeliveryMetric,
+  getLiveObservabilityMetrics,
+} from './durable_queue';
+import type { D1Database } from './durable_queue';
 
 export interface LiveD1Prepared {
   bind(...values: unknown[]): LiveD1Prepared;
@@ -52,6 +75,7 @@ export interface ModelAEnv {
   INDIA_RELAY_URL?: string;
   INDIA_RELAY_TOKEN?: string;
   ADMIN_API_TOKEN?: string;
+  MIN_PUBLISH_GAP_MS?: string;
 }
 
 const DEFAULT_INDIA_RELAY_URL = 'https://test-8182.onvoroa.com';
@@ -71,6 +95,9 @@ export interface ModelATickResult {
   checkedPortals: number;
   seededPortals: number;
   published: number;
+  enqueued?: number;
+  heldUnauthorized?: number;
+  recoveredLeases?: number;
 }
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -79,10 +106,8 @@ const MAX_PDF_BYTES = 7 * 1024 * 1024;
 
 
 
-const NOISE_RE =
-  /\b(?:tender|niq|nit\s+no|quotation|rfp|transfer\s+order|posting\s+order|pension|about\s+department|previous\s+exam\s+details|national\s+informatics\s+centre)\b|निविदा|टेंडर|राष्ट्रीय\s+सूचना\s+विज्ञान\s+केंद्र|प्रचलित\s+भर्ती|शीर्ष\s+सूचनाएं/i;
-const EXAM_RE =
-  /\b(?:recruit|vacanc|advt|advertisement|admit\s*card|hall\s*ticket|call\s*letter|score\s*card|scorecard|scores?|marks?|result|merit|cut-?off|cutoff|answer\s*key|response\s*sheet|objection|exam|examination|prelims?|mains?|interview|allotment|provisional|shortlist|document\s+verification|\bdv\b|typing|skill\s*test|\bpet\b|\bpst\b|medical|joining|panel|waitlist|selected|qualified|roll\s*no|schedule|calendar|syllabus|corrigendum|addendum|postpone|reschedule|revised|crp|court|notice|notification|selection|apply\s*online|registration|district\s+information\s+slip)\b|भर्ती|विज्ञापन|प्रवेश\s+पत्र|परिणाम|स्कोरकार्ड|अंक|साक्षात्कार|उत्तर\s+कुंजी|परीक्षा|शुद्धिपत्र|सूचना|चयन|दस्तावेज|कट\s*ऑफ|नियुक्ति|चयनित|वितरण|अभिलेख|जॉइनिंग|योगदान|आवंटन/i;
+const NOISE_RE = NOISE_FILTER_RE;
+const EXAM_RE = STUDENT_RELEVANCE_RE;
 const NAV_GARBAGE_RE =
   /^(?:home|about(?:\s+us)?|contact(?:\s+us)?|privacy\s*policy|terms(?:\s+and\s+conditions)?|disclaimer|sitemap|site\s*map|faq|help|feedback|gallery|photo\s*gallery|video\s*gallery|rti|right\s+to\s+information|citizen\s+charter|screen\s+reader|skip\s+to\s+main|archive|login|sign\s*in|logout|register|downloads?|links?|important\s+links?|useful\s+links?|copyright|web\s+information\s+manager|accessibility|hyperlinking\s+policy)$/i;
 const LINK_RE = /<a\b[^>]*\bhref\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s"'<>`]+))[^>]*>([\s\S]*?)<\/a>/gi;
@@ -137,13 +162,25 @@ const ALLOWED_HOSTS: ReadonlySet<string> = new Set([
 ]);
 
 const MONTH_MAP: Readonly<Record<string, number>> = {
-  jan: 1, january: 1, feb: 2, february: 2, mar: 3, march: 3, apr: 4, april: 4,
-  may: 5, jun: 6, june: 6, jul: 7, july: 7, aug: 8, august: 8,
-  sep: 9, sept: 9, september: 9, oct: 10, october: 10, nov: 11, november: 11, dec: 12, december: 12,
+  jan: 1, january: 1, 'जनवरी': 1,
+  feb: 2, february: 2, 'फरवरी': 2, 'फ़रवरी': 2,
+  mar: 3, march: 3, 'मार्च': 3,
+  apr: 4, april: 4, 'अप्रैल': 4,
+  may: 5, 'मई': 5,
+  jun: 6, june: 6, 'जून': 6,
+  jul: 7, july: 7, 'जुलाई': 7,
+  aug: 8, august: 8, 'अगस्त': 8,
+  sep: 9, sept: 9, september: 9, 'सितंबर': 9, 'सितम्बर': 9,
+  oct: 10, october: 10, 'अक्टूबर': 10, 'अक्तूबर': 10,
+  nov: 11, november: 11, 'नवंबर': 11, 'नवम्बर': 11,
+  dec: 12, december: 12, 'दिसंबर': 12, 'दिसम्बर': 12,
 };
 
-function extractPastOrTodayDatesIso(text: string, todayIso: string): string[] {
+function extractPastOrTodayDatesIso(rawText: string, todayIso: string): string[] {
+  const text = normalizeDevanagariDigits(rawText);
   const found: string[] = [];
+  const flex = parseFlexibleNoticeDate(text);
+  if (flex && flex <= todayIso) found.push(flex);
   const addDate = (y: number, m: number, d: number) => {
     if (y < 2015 || y > 2035 || m < 1 || m > 12 || d < 1 || d > 31) return;
     const iso = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
@@ -756,16 +793,25 @@ async function summarizeNotice(
   return buildFallbackSummary(org, cleanedTitle, label);
 }
 
-async function dispatchPdfFrontPageWorkflow(
+export async function dispatchPdfFrontPageWorkflow(
   ghToken: string,
   org: string,
   title: string,
   pdfUrl: string,
   listedDate = '',
+  noticeId = '',
 ): Promise<boolean> {
   const token = ghToken.trim();
   if (!token) return false;
+  const cleanListedDate = /^\d{4}-\d{2}-\d{2}$/.test(listedDate.trim()) ? listedDate.trim() : '';
   try {
+    const inputs: Record<string, string> = {
+      org: org.slice(0, 60),
+      title: title.slice(0, 220),
+      pdf_url: pdfUrl,
+      listed_date: cleanListedDate,
+    };
+    if (noticeId.trim()) inputs.notice_id = noticeId.trim().slice(0, 80);
     const resp = await fetch(
       'https://api.github.com/repos/upsssc360-byte/exam-update-hub/actions/workflows/publish-pdf-notice.yml/dispatches',
       {
@@ -778,11 +824,7 @@ async function dispatchPdfFrontPageWorkflow(
         },
         body: JSON.stringify({
           ref: 'main',
-          inputs: {
-            org: org.slice(0, 60),
-            title: title.slice(0, 220),
-            pdf_url: pdfUrl,
-          },
+          inputs,
         }),
       },
     );
@@ -1189,18 +1231,41 @@ export async function handleHybridSyncRequest(request: Request, env: ModelAEnv &
 
   if (action === 'mark_published') {
     const portalId = String(body.portal_id ?? body.org ?? '').trim().toLowerCase();
+    const noticeId = String(body.notice_id ?? '').trim();
+    const telegramMessageId = body.telegram_message_id ? String(body.telegram_message_id).trim() : null;
     const nowDt = new Date();
     await markGroupPublishTimestamp(db, nowDt);
+    if (noticeId) {
+      await markPendingNoticePublished(db as unknown as D1Database, noticeId, nowDt, telegramMessageId).catch(() => false);
+    }
+    await recordDeliveryMetric(
+      db as unknown as D1Database,
+      'telegram_published_callback',
+      portalId || null,
+      noticeId || null,
+      200,
+      telegramMessageId ? `msg_id=${telegramMessageId}` : 'confirmed',
+      nowDt.toISOString(),
+    );
     if (portalId) {
       await db
         .prepare('INSERT OR REPLACE INTO ai_model_state (state_key, value_json, expires_at) VALUES (?, ?, ?)')
         .bind('group:last_published_portal', JSON.stringify({ portal_id: portalId }), Math.floor(nowDt.getTime() / 1000) + 3600)
         .run();
     }
-    return Response.json({ ok: true, portal_id: portalId });
+    return Response.json({ ok: true, portal_id: portalId, notice_id: noticeId || null });
   }
 
   return Response.json({ ok: false, error: 'UNKNOWN_ACTION' }, { status: 400 });
+}
+
+export async function getLiveObservabilityResponse(env: ModelAEnv): Promise<Response> {
+  const db = env.DB as D1Database | undefined;
+  if (!db || typeof db.prepare !== 'function') {
+    return Response.json({ ok: false, error: 'DB_UNAVAILABLE' }, { status: 503 });
+  }
+  const metrics = await getLiveObservabilityMetrics(db, new Date());
+  return Response.json(metrics);
 }
 
 export async function getLiveMonitorStatus(env: ModelAEnv): Promise<Response> {
@@ -1299,10 +1364,10 @@ async function saveHash(
     .run();
 }
 
-const MIN_AUTOMATED_PUBLISH_GAP_MS = 480_000; // 8 min base + up to 6 min human jitter (8-14 min spacing, no daily cap)
+const MIN_AUTOMATED_PUBLISH_GAP_MS = PACING_CONFIG.DEFAULT_BASE_GAP_MS; // 2 min base + 0..2 min bounded jitter (2-4 min spacing)
 const LAST_PUBLISH_KEY = 'system:last_group_publish_at';
 
-async function isPublishCooldownActive(db: LiveD1Database, now: Date): Promise<boolean> {
+async function isPublishCooldownActive(db: LiveD1Database, now: Date, baseGapMs: number = MIN_AUTOMATED_PUBLISH_GAP_MS): Promise<boolean> {
   try {
     const row = await db
       .prepare('SELECT title FROM live_seen_notices WHERE hash = ? LIMIT 1')
@@ -1311,9 +1376,9 @@ async function isPublishCooldownActive(db: LiveD1Database, now: Date): Promise<b
     if (!row?.title) return false;
     const lastMs = Date.parse(row.title);
     if (Number.isNaN(lastMs)) return false;
-    // Human-like jitter (0..360s) derived from last publish timestamp so intervals never look robotic
-    const jitterMs = (Math.floor(lastMs / 1000) % 7) * 60_000;
-    return now.getTime() - lastMs < MIN_AUTOMATED_PUBLISH_GAP_MS + jitterMs;
+    // Bounded randomized jitter (0..120s) derived from last publish timestamp -> 2-4 min spacing
+    const jitterMs = (Math.floor(lastMs / 1000) % 121) * 1000;
+    return now.getTime() - lastMs < baseGapMs + jitterMs;
   } catch {
     return false;
   }
@@ -1373,6 +1438,10 @@ export async function runModelAScheduledTick(
   }
 
   await ensureTable(db);
+  await ensureDurableQueueTables(db as unknown as D1Database).catch(() => undefined);
+  const recoveredLeases = await recoverExpiredLeases(db as unknown as D1Database, now).catch(() => 0);
+  let enqueued = 0;
+  let heldUnauthorized = 0;
   const dynamicPortals = await loadDynamicPortals(db);
   const portals = selectPortalsForMinute(now, dynamicPortals);
   let seededPortals = 0;
@@ -1416,7 +1485,7 @@ export async function runModelAScheduledTick(
 
       const sectionUrls =
         portal.sections && portal.sections.length > 0
-          ? portal.sections.slice(0, 2)
+          ? await selectRotatedSections(db as unknown as D1Database, portal.id, [...portal.sections], 2, getIstClock(now).totalMinutes)
           : primaryHtml
             ? extractAutoSectionUrls(portal.url, primaryHtml)
             : [];
@@ -1424,13 +1493,38 @@ export async function runModelAScheduledTick(
       if (sectionUrls.length > 0) {
         const secRes = await Promise.all(
           sectionUrls.map(async (secUrl) => {
+            const visited = new Set<string>([canonicalizeNoticeUrl(secUrl)]);
             const r = await fetchWithTimeout(secUrl, 7000);
             const h = r ? await r.text().catch(() => '') : '';
-            return { pageUrl: secUrl, status: r ? r.status : 0, htmlText: h };
+            const collected: Array<{ pageUrl: string; status: number; htmlText: string }> = [
+              { pageUrl: secUrl, status: r ? r.status : 0, htmlText: h },
+            ];
+            if (h) {
+              const nextUrls = extractNextPageUrls(secUrl, h, visited, PACING_CONFIG.MAX_PAGES_PER_SECTION);
+              for (const nextUrl of nextUrls.slice(0, PACING_CONFIG.MAX_PAGES_PER_SECTION - 1)) {
+                visited.add(nextUrl);
+                const nr = await fetchWithTimeout(nextUrl, 5500);
+                const nh = nr ? await nr.text().catch(() => '') : '';
+                if (nh) collected.push({ pageUrl: nextUrl, status: nr ? nr.status : 0, htmlText: nh });
+              }
+            }
+            await recordSectionScanState(
+              db as unknown as D1Database,
+              portal.id,
+              secUrl,
+              h ? 'ok' : `http_${r ? r.status : 0}`,
+              collected.length,
+              collected.reduce((acc, p) => acc + (p.htmlText ? 1 : 0), 0),
+              now.toISOString(),
+              h ? null : 'empty_or_failed_fetch',
+            );
+            return collected;
           }),
         );
-        for (const s of secRes) {
-          if (s.htmlText) pages.push({ pageUrl: s.pageUrl, htmlText: s.htmlText });
+        for (const batch of secRes) {
+          for (const s of batch) {
+            if (s.htmlText) pages.push({ pageUrl: s.pageUrl, htmlText: s.htmlText });
+          }
         }
       }
       const status = pages.length > 0 ? (primaryStatus || 200) : primaryStatus;
@@ -1582,7 +1676,7 @@ export async function runModelAScheduledTick(
       }
     }
 
-    let cooldownActive = await isPublishCooldownActive(db, now);
+    const portalGov = await evaluatePortalAuthorization(db as unknown as D1Database, portal.id);
     const minFreshIso = istDateIso(now, -1);
     const todayIsoNow = istDateIso(now, 0);
     const freshFirst = [...candidates].sort((a, b) => {
@@ -1590,79 +1684,98 @@ export async function runModelAScheduledTick(
       const bFresh = b.listedDate && b.listedDate >= minFreshIso && b.listedDate <= todayIsoNow ? 0 : 1;
       return aFresh - bFresh;
     });
-    for (const c of freshFirst.slice(0, 25)) {
-      if (published >= 1 || cooldownActive) break; // Human-paced anti-ban lock: max 1 post/tick & >=65s global gap
+    for (const c of freshFirst.slice(0, 100)) {
       if (seedOnlyUrls.has(c.absUrl)) continue;
-      const uHash = await sha256Hex(`${portal.org}|${c.absUrl}`);
+      const canonicalUrl = canonicalizeNoticeUrl(c.absUrl);
+      const uHash = await sha256Hex(`${portal.org}|${canonicalUrl}`);
       const tHash = await sha256Hex(`topic|${c.topicKey}`);
-      if ((await hasHash(db, uHash)) || (await hasHash(db, tHash))) continue;
+      const dedup = evaluateNoticeDeduplication({
+        title: c.title,
+        urlSeen: await hasHash(db, uHash),
+        topicSeen: await hasHash(db, tHash),
+      });
+      if (dedup.isDuplicate) continue;
       const websiteDateVerified = Boolean(c.listedDate && c.listedDate >= minFreshIso && c.listedDate <= todayIsoNow);
       if (c.listedDate && !websiteDateVerified) {
-        await saveHash(db, uHash, portal.id, 'stale_old', c.title, c.absUrl);
-        await saveHash(db, tHash, portal.id, 'stale_old', c.title, c.absUrl);
+        await saveHash(db, uHash, portal.id, 'stale_old', c.title, canonicalUrl);
         continue;
       }
-      if (!websiteDateVerified && isStalePreTodayNotice(c.title, c.absUrl, '', now)) {
-        await saveHash(db, uHash, portal.id, 'stale_old', c.title, c.absUrl);
-        await saveHash(db, tHash, portal.id, 'stale_old', c.title, c.absUrl);
+      if (!websiteDateVerified && isStalePreTodayNotice(c.title, canonicalUrl, '', now)) {
+        await saveHash(db, uHash, portal.id, 'stale_old', c.title, canonicalUrl);
         continue;
       }
+      const cls = classifyStudentNotice(c.title, canonicalUrl);
+      if (cls.noiseRejected) continue;
+      const initialStatus = portalGov.authorized ? 'PENDING' : 'HELD_UNAUTHORIZED';
+      const inserted = await enqueuePendingNotice(db as unknown as D1Database, {
+        id: `n_${uHash.slice(0, 24)}`,
+        portalId: portal.id,
+        org: portal.org,
+        originalTitle: c.title,
+        normalizedTitle: c.topicKey,
+        originalUrl: c.absUrl,
+        canonicalUrl,
+        urlHash: uHash,
+        topicHash: tHash,
+        listedDate: websiteDateVerified ? c.listedDate : (c.listedDate || null),
+        observedAt: now.toISOString(),
+        noticeCategory: cls.category,
+        extractedMetadata: {
+          isPdf: c.isPdf,
+          dateSource: websiteDateVerified ? 'portal_listing' : 'fallback',
+          dedupReason: dedup.reason,
+          renderMode: portalGov.renderMode,
+        },
+        classificationResult: cls.reason,
+        authorizationStatus: portalGov.authorizationStatus,
+        initialStatus,
+      }).catch(() => false);
+      if (inserted) {
+        if (portalGov.authorized) enqueued += 1;
+        else heldUnauthorized += 1;
+      }
+    }
+  }
 
+  // Independent Fair Round-Robin Dispatcher (F-01, F-04, F-15, F-20):
+  // Processes durable pending notices decoupled from discovery & cooldown.
+  const configuredGapMs = Number(env.MIN_PUBLISH_GAP_MS ?? 0) > 0
+    ? Number(env.MIN_PUBLISH_GAP_MS)
+    : MIN_AUTOMATED_PUBLISH_GAP_MS;
+  const cooldownActive = await isPublishCooldownActive(db, now, configuredGapMs);
+  if (!cooldownActive) {
+    const claimed = await claimNextFairPendingNotice(db as unknown as D1Database, now, lastPubPortal || null);
+    if (claimed) {
+      const item = claimed.notice;
+      const meta = (() => {
+        try { return JSON.parse(item.extracted_metadata ?? '{}') as { isPdf?: boolean; dateSource?: string }; }
+        catch { return {}; }
+      })();
       let pdfBytes: Uint8Array | null = null;
       let pageText = '';
-      let targetUrl = c.absUrl;
+      let targetUrl = item.canonical_url;
+      const websiteDateVerified = Boolean(item.listed_date && item.listed_date >= istDateIso(now, -1) && item.listed_date <= istDateIso(now, 0));
 
-      if (c.isPdf) {
-        const resp = await fetchWithTimeout(c.absUrl, 10_000);
+      if (meta.isPdf || isPdfLikeUrl(item.canonical_url)) {
+        const resp = await fetchWithTimeout(item.canonical_url, 10_000);
         if (resp) {
-          const lm = resp.headers.get('last-modified');
-          if (lm) {
-            const lmMs = Date.parse(lm);
-            if (!websiteDateVerified && !Number.isNaN(lmMs) && istDateIso(new Date(lmMs), 0) < istDateIso(now, -1)) {
-              await saveHash(db, uHash, portal.id, 'stale_old', c.title, c.absUrl);
-              await saveHash(db, tHash, portal.id, 'stale_old', c.title, c.absUrl);
-              continue;
-            }
-          }
           const buf = new Uint8Array(await resp.arrayBuffer());
-          if (buf.byteLength <= MAX_PDF_BYTES && isPdfBytes(buf)) {
-            pdfBytes = buf;
-          }
+          if (buf.byteLength <= MAX_PDF_BYTES && isPdfBytes(buf)) pdfBytes = buf;
         }
       } else {
-        const resp = await fetchWithTimeout(c.absUrl, 8000);
+        const resp = await fetchWithTimeout(item.canonical_url, 8000);
         if (resp) {
           const ctype = (resp.headers.get('content-type') ?? '').toLowerCase();
           if (ctype.includes('application/pdf')) {
-            const lmDyn = resp.headers.get('last-modified');
-            if (lmDyn) {
-              const lmMs = Date.parse(lmDyn);
-              if (!websiteDateVerified && !Number.isNaN(lmMs) && istDateIso(new Date(lmMs), 0) < istDateIso(now, -1)) {
-                await saveHash(db, uHash, portal.id, 'stale_old', c.title, c.absUrl);
-                await saveHash(db, tHash, portal.id, 'stale_old', c.title, c.absUrl);
-                continue;
-              }
-            }
             const buf = new Uint8Array(await resp.arrayBuffer());
-            if (buf.byteLength <= MAX_PDF_BYTES && isPdfBytes(buf)) {
-              pdfBytes = buf;
-            }
+            if (buf.byteLength <= MAX_PDF_BYTES && isPdfBytes(buf)) pdfBytes = buf;
           } else {
             const destHtml = await resp.text().catch(() => '');
             pageText = extractVisibleHtmlText(destHtml);
-            const embPdf = findEmbeddedPdfUrl(destHtml, c.absUrl);
+            const embPdf = findEmbeddedPdfUrl(destHtml, item.canonical_url);
             if (embPdf && !isStalePreTodayNotice('', embPdf, '', now)) {
               const pdfResp = await fetchWithTimeout(embPdf, 8000);
               if (pdfResp) {
-                const lmEmb = pdfResp.headers.get('last-modified');
-                if (lmEmb) {
-                  const lmMs = Date.parse(lmEmb);
-                  if (!websiteDateVerified && !Number.isNaN(lmMs) && istDateIso(new Date(lmMs), 0) < istDateIso(now, -1)) {
-                    await saveHash(db, uHash, portal.id, 'stale_old', c.title, embPdf);
-                    await saveHash(db, tHash, portal.id, 'stale_old', c.title, embPdf);
-                    continue;
-                  }
-                }
                 const buf = new Uint8Array(await pdfResp.arrayBuffer());
                 if (buf.byteLength <= MAX_PDF_BYTES && isPdfBytes(buf)) {
                   pdfBytes = buf;
@@ -1674,58 +1787,64 @@ export async function runModelAScheduledTick(
         }
       }
 
-      if (!websiteDateVerified && pageText && isStalePreTodayNotice(c.title, targetUrl, pageText, now)) {
-        await saveHash(db, uHash, portal.id, 'stale_old', c.title, targetUrl);
-        await saveHash(db, tHash, portal.id, 'stale_old', c.title, targetUrl);
-        continue;
-      }
-
-      const targetUrlHash = targetUrl !== c.absUrl ? await sha256Hex(`${portal.org}|${targetUrl}`) : '';
-      if (targetUrlHash && (await hasHash(db, targetUrlHash))) {
-        await saveHash(db, uHash, portal.id, 'url', c.title, targetUrl);
-        continue;
-      }
-
+      let dispatchedOk = false;
       if (env.GH_PERSONAL_ACCESS_TOKEN) {
         const dispatched = await dispatchPdfFrontPageWorkflow(
           env.GH_PERSONAL_ACCESS_TOKEN,
-          portal.org,
-          c.title,
+          item.org,
+          item.original_title,
           targetUrl,
-          websiteDateVerified ? c.listedDate : '',
+          websiteDateVerified && item.listed_date ? item.listed_date : '',
+          item.id,
         );
         if (dispatched) {
-          await saveHash(db, uHash, portal.id, 'url', c.title, targetUrl);
-          await saveHash(db, tHash, portal.id, 'topic', c.title, targetUrl);
-          if (targetUrlHash) await saveHash(db, targetUrlHash, portal.id, 'url', c.title, targetUrl);
+          dispatchedOk = true;
+          await saveHash(db, item.url_hash, item.portal_id, 'url', item.original_title, targetUrl);
+          if (evaluateNoticeDeduplication({ title: item.original_title, urlSeen: false, topicSeen: false }).useTopicHash) {
+            await saveHash(db, item.topic_hash, item.portal_id, 'topic', item.original_title, targetUrl);
+          }
+          await markGroupPublishTimestamp(db, now); // In-flight cooldown lock prevents consecutive 1-min cron races (F-04)
           await db
             .prepare('INSERT OR REPLACE INTO ai_model_state (state_key, value_json, expires_at) VALUES (?, ?, ?)')
-            .bind('group:last_published_portal', JSON.stringify({ portal_id: portal.id }), Math.floor(now.getTime() / 1000) + 3600)
+            .bind('group:last_published_portal', JSON.stringify({ portal_id: item.portal_id }), Math.floor(now.getTime() / 1000) + 3600)
             .run();
+          await recordDeliveryMetric(db as unknown as D1Database, 'github_workflow_dispatched', item.portal_id, item.id, 204, targetUrl, now.toISOString());
           published += 1;
-          continue;
+        } else {
+          await recordDeliveryMetric(db as unknown as D1Database, 'github_dispatch_failed', item.portal_id, item.id, 502, 'fallback_to_direct', now.toISOString());
         }
       }
 
-      const { label } = classifyTitle(c.title);
-      const summary = await summarizeNotice(env, db, portal.org, c.title, targetUrl, label, pageText, pdfBytes);
-      if (summary.skip) {
-        await saveHash(db, uHash, portal.id, 'skipped', c.title, targetUrl);
-        await saveHash(db, tHash, portal.id, 'skipped', c.title, targetUrl);
-        continue;
-      }
-
-      const caption = buildTelegramCaption(portal.org, c.title, targetUrl, pdfBytes !== null, summary);
-      const ok = pdfBytes
-        ? await sendTelegramDocument(token, chatId, pdfBytes, buildBrandedPdfFilename(portal.org, c.title), caption)
-        : await sendTelegramMessage(token, chatId, caption);
-
-      if (ok) {
-        await saveHash(db, uHash, portal.id, 'url', summary.headline, targetUrl);
-        await saveHash(db, tHash, portal.id, 'topic', summary.headline, targetUrl);
-        await markGroupPublishTimestamp(db, now);
-        cooldownActive = true;
-        published += 1;
+      if (!dispatchedOk) {
+        const { label } = classifyTitle(item.original_title);
+        const summary = await summarizeNotice(env, db, item.org, item.original_title, targetUrl, label, pageText, pdfBytes);
+        if (summary.skip) {
+          await saveHash(db, item.url_hash, item.portal_id, 'skipped', item.original_title, targetUrl);
+          await markPendingNoticeRetryOrDeadLetter(db as unknown as D1Database, item.id, now, 'ai_skipped', true);
+        } else {
+          const caption = buildTelegramCaption(item.org, item.original_title, targetUrl, pdfBytes !== null, summary);
+          const ok = pdfBytes
+            ? await sendTelegramDocument(token, chatId, pdfBytes, buildBrandedPdfFilename(item.org, item.original_title), caption)
+            : await sendTelegramMessage(token, chatId, caption);
+          if (ok) {
+            await saveHash(db, item.url_hash, item.portal_id, 'url', summary.headline, targetUrl);
+            if (evaluateNoticeDeduplication({ title: item.original_title, urlSeen: false, topicSeen: false }).useTopicHash) {
+              await saveHash(db, item.topic_hash, item.portal_id, 'topic', summary.headline, targetUrl);
+            }
+            await markPendingNoticePublished(db as unknown as D1Database, item.id, now, null);
+            await markGroupPublishTimestamp(db, now);
+            // F-15: Update group:last_published_portal on direct fallback too!
+            await db
+              .prepare('INSERT OR REPLACE INTO ai_model_state (state_key, value_json, expires_at) VALUES (?, ?, ?)')
+              .bind('group:last_published_portal', JSON.stringify({ portal_id: item.portal_id }), Math.floor(now.getTime() / 1000) + 3600)
+              .run();
+            await recordDeliveryMetric(db as unknown as D1Database, 'telegram_direct_published', item.portal_id, item.id, 200, targetUrl, now.toISOString());
+            published += 1;
+          } else {
+            await markPendingNoticeRetryOrDeadLetter(db as unknown as D1Database, item.id, now, 'telegram_direct_send_failed', false);
+            await recordDeliveryMetric(db as unknown as D1Database, 'telegram_direct_failed', item.portal_id, item.id, 502, targetUrl, now.toISOString());
+          }
+        }
       }
     }
   }
@@ -1745,6 +1864,9 @@ export async function runModelAScheduledTick(
     checkedPortals: portals.length,
     seededPortals,
     published,
+    enqueued,
+    heldUnauthorized,
+    recoveredLeases,
   };
 }
 
@@ -1889,4 +2011,49 @@ async function maybeDispatchHybridScanner(
     clearTimeout(timer);
     return false;
   }
+}
+
+
+/**
+ * F-18: Real Cloudflare Queue consumer hook for Model A durable dispatch messages.
+ * Acknowledges valid processed notices, retries transient failures, and leaves
+ * source.poll messages strictly held by requireSourceCollectionReady().
+ */
+export async function processModelAQueueMessage(
+  body: unknown,
+  env: ModelAEnv,
+  now: Date = new Date(),
+): Promise<'ack' | 'retry' | 'dead_letter'> {
+  if (!body || typeof body !== 'object') return 'dead_letter';
+  const payload = body as { kind?: string; noticeId?: string };
+  if (payload.kind !== 'model_a.dispatch' || !payload.noticeId) return 'retry';
+  const db = env.DB as D1Database | undefined;
+  if (!db) return 'retry';
+  const row = await db
+    .prepare('SELECT * FROM live_pending_notices WHERE id = ? LIMIT 1')
+    .bind(payload.noticeId)
+    .first<{ id: string; queue_status: string; authorization_status: string; org: string; original_title: string; canonical_url: string; listed_date: string | null }>();
+  if (!row) return 'ack';
+  if (row.queue_status === 'PUBLISHED' || row.queue_status === 'REJECTED' || row.queue_status === 'DEAD_LETTER') {
+    return 'ack';
+  }
+  if (row.authorization_status !== 'protected_approved' && row.authorization_status !== 'approved') {
+    return 'dead_letter';
+  }
+  if (env.GH_PERSONAL_ACCESS_TOKEN) {
+    const ok = await dispatchPdfFrontPageWorkflow(
+      env.GH_PERSONAL_ACCESS_TOKEN,
+      row.org,
+      row.original_title,
+      row.canonical_url,
+      row.listed_date ?? '',
+      row.id,
+    );
+    if (ok) {
+      await markGroupPublishTimestamp(db as unknown as LiveD1Database, now);
+      return 'ack';
+    }
+  }
+  const outcome = await markPendingNoticeRetryOrDeadLetter(db, row.id, now, 'queue_dispatch_failed', false);
+  return outcome === 'DEAD_LETTER' ? 'dead_letter' : 'retry';
 }

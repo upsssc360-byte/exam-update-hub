@@ -555,7 +555,7 @@ describe('Expansion DB migration + runtime/admin wiring (local D1)', () => {
     ).run();
     const res = await getLiveMonitorStatus({
       DB: db,
-      TELEGRAM_EXAM_CHAT_ID: '@examupdatehub1',
+      TELEGRAM_EXAM_CHAT_ID: '@examindiano1',
     } as unknown as Parameters<typeof getLiveMonitorStatus>[0]);
     expect(res.status).toBe(200);
     const body = await res.json() as Record<string, any>;

@@ -45,9 +45,10 @@ GEMINI_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-2.5-flash'
 GROQ_MODELS = ['openai/gpt-oss-20b', 'openai/gpt-oss-120b', 'qwen/qwen3.8-27b']
 
 NOISE_RE = re.compile(
-    r'\b(?:tender|niq|nit\s+no|quotation|rfp|transfer\s+order|posting\s+order|pension|'
+    r'\b(?:tender|e-?tender|niq|nit\s+no|quotation|rfp|eoi|auction|geM\s+bid|'
+    r'transfer\s+order|annual\s+transfer|deputation\s+order|pension\s+order|'
     r'about\s+department|previous\s+exam\s+details|national\s+informatics\s+centre)\b|'
-    r'निविदा|टेंडर|राष्ट्रीय\s+सूचना\s+विज्ञान\s+केंद्र|प्रचलित\s+भर्ती|शीर्ष\s+सूचनाएं',
+    r'निविदा|टेंडर|ई-निविदा|राष्ट्रीय\s+सूचना\s+विज्ञान\s+केंद्र|प्रचलित\s+भर्ती|शीर्ष\s+सूचनाएं',
     re.IGNORECASE,
 )
 NAV_GARBAGE_RE = re.compile(
@@ -60,14 +61,22 @@ NAV_GARBAGE_RE = re.compile(
     re.IGNORECASE,
 )
 EXAM_RE = re.compile(
-    r'\b(?:recruit|vacanc|advt|advertisement|admit\s*card|hall\s*ticket|call\s*letter|'
-    r'score\s*card|scorecard|scores?|marks?|result|merit|cut-?off|cutoff|answer\s*key|'
-    r'response\s*sheet|objection|exam|examination|prelims?|mains?|interview|allotment|'
-    r'provisional|shortlist|document\s+verification|\bdv\b|typing|skill\s*test|\bpet\b|\bpst\b|'
-    r'medical|joining|panel|waitlist|selected|qualified|roll\s*no|schedule|calendar|syllabus|'
-    r'corrigendum|addendum|postpone|reschedule|revised|crp|court|notice|notification|selection|'
-    r'apply\s*online|registration|district\s+information\s+slip)\b|'
-    r'भर्ती|विज्ञापन|प्रवेश\s+पत्र|परिणाम|स्कोरकार्ड|अंक|साक्षात्कार|उत्तर\s+कुंजी|परीक्षा|शुद्धिपत्र|सूचना|चयन|दस्तावेज|कट\s*ऑफ|नियुक्ति|चयनित|वितरण|अभिलेख|जॉइनिंग|योगदान|आवंटन',
+    r'\b(?:recruit\w*|vacanc\w*|advt\.?|advertisement\w*|notification\w*|notice\w*|'
+    r'admit\s*card\w*|hall\s*ticket\w*|call\s*letter\w*|intimation\s*slip\w*|city\s+intimation|'
+    r'score\s*card\w*|scorecard\w*|scores?|marks?|result\w*|merit\s*list|cut-?off\w*|cutoff\w*|'
+    r'answer\s*key\w*|response\s*sheet\w*|objection\w*|exam(?:ination)?s?|prelims?|mains?|'
+    r'interview\w*|viva|allot\w*|provisional\w*|shortlist\w*|document\s+verification|dv\b|'
+    r'typing\s*test|skill\s*test|stenography|trade\s*test|pet\b|pst\b|physical\s+test|'
+    r'medical\s+(?:exam|test|board)|joining\w*|appointment\s*letter\w*|offer\s+of\s+appointment|'
+    r'posting\s+order\w*|counsell?ing\w*|panel\w*|waitlist\w*|waiting\s+list|select\w*|qualif\w*|'
+    r'roll\s*no\.?|schedule\w*|calendar\w*|syllabus\w*|exam\s+pattern|corrigend\w*|addend\w*|'
+    r'amendment\w*|errata|postpon\w*|reschedul\w*|revis\w*|cancel\w*|re-?exam\w*|'
+    r'crp|apply\s*online|registration\w*|application\s+form|correction\s+window|'
+    r'date\s+exten\w*|last\s+date|fee\s+payment|district\s+information\s+slip|walk-?in|apprentice\w*)\b|'
+    r'भर्ती|विज्ञापन|अधिसूचना|प्रवेश\s*पत्र|परिणाम|रिजल्ट|स्कोर\s*कार्ड|अंक\s*पत्र|साक्षात्कार|'
+    r'उत्तर\s*कुंजी|आपत्ति|परीक्षा|शुद्धिपत्र|संशोधन|सूचना|चयन|दस्तावेज\s*सत्यापन|कट\s*ऑफ|'
+    r'नियुक्ति\s*पत्र|नियुक्ति|चयनित|वितरण|अभिलेख|जॉइनिंग|योगदान|आवंटन|काउंसलिंग|प्रतीक्षा\s*सूची|'
+    r'स्थगित|संशोधित|पाठ्यक्रम|आवेदन|ऑनलाइन\s*आवेदन|अंतिम\s*तिथि|टंकण|कौशल\s*परीक्षा|शारीरिक\s*परीक्षा',
     re.IGNORECASE,
 )
 PDF_URL_RE = re.compile(r'\.pdf(?:$|[?#])|open_pdf|viewpdf|downloadpdf|getpdf|noticepdf', re.IGNORECASE)
@@ -275,10 +284,54 @@ def sync_api(admin_token: str, payload: dict) -> dict | None:
         return None
 
 
-def fetch_http_links(url: str) -> tuple[int, list[tuple[str, str]]]:
+MAX_PAGINATION_PAGES = 3
+PAGINATION_TEXT_RE = re.compile(r'^(?:next|next\s*page|older|more\s+notices|»|›|>>|2|3)$', re.IGNORECASE)
+PAGINATION_HREF_RE = re.compile(r'(?:[?&](?:page|p|pg|pageno|pageindex|offset)=\d+|/page/[23]/?(?:$|[?#]))', re.IGNORECASE)
+
+
+def _is_insecure_tls_allowed(url: str) -> bool:
+    raw = os.environ.get('ALLOW_INSECURE_GOV_HOSTS', '').strip()
+    if not raw:
+        return False
+    host = (urllib.parse.urlsplit(url).hostname or '').lower().removeprefix('www.')
+    allowed = {h.strip().lower().removeprefix('www.') for h in raw.split(',') if h.strip()}
+    return bool(host and (host in allowed or any(host.endswith(f'.{a}') for a in allowed)))
+
+
+def _build_ssl_context(url: str) -> ssl.SSLContext:
     ctx = ssl.create_default_context()
-    ctx.check_hostname = False
-    ctx.verify_mode = ssl.CERT_NONE
+    if _is_insecure_tls_allowed(url):
+        print(f'TLS_INSECURE_OPT_IN host={urllib.parse.urlsplit(url).hostname}')
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+    return ctx
+
+
+def extract_next_page_urls(html_body: str, base_url: str, max_pages: int = MAX_PAGINATION_PAGES) -> list[str]:
+    base_host = (urllib.parse.urlsplit(base_url).hostname or '').lower().removeprefix('www.')
+    if not base_host or max_pages <= 1:
+        return []
+    seen = {base_url}
+    out: list[str] = []
+    for m in LINK_RE.finditer(html_body):
+        if len(out) >= max_pages - 1:
+            break
+        href = html.unescape((m.group(1) or m.group(2) or m.group(3) or '').strip())
+        if not href or href.startswith(('#', 'javascript:', 'mailto:', 'tel:')):
+            continue
+        text = re.sub(r'\s+', ' ', html.unescape(re.sub(r'<[^>]+>', ' ', m.group(4)))).strip()
+        abs_url = urllib.parse.urljoin(base_url, href)
+        l_host = (urllib.parse.urlsplit(abs_url).hostname or '').lower().removeprefix('www.')
+        if l_host != base_host or abs_url in seen or PDF_URL_RE.search(abs_url):
+            continue
+        if PAGINATION_TEXT_RE.match(text) or PAGINATION_HREF_RE.search(abs_url):
+            seen.add(abs_url)
+            out.append(abs_url)
+    return out
+
+
+def _fetch_single_http_page(url: str) -> tuple[int, str]:
+    ctx = _build_ssl_context(url)
     req = urllib.request.Request(
         url,
         headers={
@@ -287,12 +340,9 @@ def fetch_http_links(url: str) -> tuple[int, list[tuple[str, str]]]:
             'Accept-Language': 'en-IN,en;q=0.9,hi;q=0.8',
         },
     )
-    body = ''
-    status = 0
     try:
         with urllib.request.urlopen(req, timeout=6, context=ctx) as resp:
-            body = resp.read(1_500_000).decode('utf-8', errors='replace')
-            status = resp.status
+            return resp.status, resp.read(1_500_000).decode('utf-8', errors='replace')
     except (urllib.error.URLError, TimeoutError, OSError, ssl.SSLError):
         relay_base = os.environ.get('INDIA_RELAY_URL', '').strip().rstrip('/')
         relay_tok = (os.environ.get('INDIA_RELAY_TOKEN') or os.environ.get('ADMIN_API_TOKEN') or '').strip()
@@ -306,14 +356,14 @@ def fetch_http_links(url: str) -> tuple[int, list[tuple[str, str]]]:
                     raw_b = r_resp.read(1_500_000)
                     if 'gzip' in (r_resp.headers.get('Content-Encoding') or '').lower():
                         raw_b = gzip.decompress(raw_b)
-                    body = raw_b.decode('utf-8', errors='replace')
-                    status = r_resp.status
+                    return r_resp.status, raw_b.decode('utf-8', errors='replace')
             except (urllib.error.URLError, TimeoutError, OSError) as r_err:
                 print(f'RELAY_FAIL url={url} err={r_err}')
-                return 0, []
-        else:
-            return 0, []
+                return 0, ''
+        return 0, ''
 
+
+def _extract_links_from_html(body: str, page_url: str) -> list[tuple[str, str, str]]:
     links: list[tuple[str, str, str]] = []
     for m in LINK_RE.finditer(body):
         href = html.unescape((m.group(1) or m.group(2) or m.group(3) or '').strip())
@@ -324,13 +374,29 @@ def fetch_http_links(url: str) -> tuple[int, list[tuple[str, str]]]:
         ctx_end = min(len(body), m.end() + 260)
         row_text = re.sub(r'\s+', ' ', html.unescape(re.sub(r'<[^>]+>', ' ', body[ctx_start:ctx_end]))).strip()
         listed_date = extract_listing_date_iso(row_text)
-        abs_url = urllib.parse.urljoin(url, href)
+        abs_url = urllib.parse.urljoin(page_url, href)
         links.append((title, abs_url, listed_date))
+    return links
+
+
+def fetch_http_links(url: str, *, follow_pagination: bool = True) -> tuple[int, list[tuple[str, str, str]]]:
+    status, body = _fetch_single_http_page(url)
+    if not body:
+        return status, []
+    links = _extract_links_from_html(body, url)
+    if follow_pagination:
+        for next_url in extract_next_page_urls(body, url, MAX_PAGINATION_PAGES):
+            st2, body2 = _fetch_single_http_page(next_url)
+            if st2 == 200 and body2:
+                links.extend(_extract_links_from_html(body2, next_url))
     return status, links
 
 
-def fetch_playwright_links(browser, url: str) -> tuple[int, list[tuple[str, str]]]:
-    page = browser.new_page(user_agent=UA, ignore_https_errors=True)
+def fetch_playwright_links(browser, url: str) -> tuple[int, list[tuple[str, str, str]]]:
+    allow_insecure = _is_insecure_tls_allowed(url)
+    if allow_insecure:
+        print(f'PLAYWRIGHT_TLS_INSECURE_OPT_IN host={urllib.parse.urlsplit(url).hostname}')
+    page = browser.new_page(user_agent=UA, ignore_https_errors=allow_insecure)
     try:
         resp = page.goto(url, wait_until='domcontentloaded', timeout=18000)
         page.wait_for_timeout(2000)

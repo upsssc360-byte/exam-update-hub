@@ -82,7 +82,7 @@ def format_notice_caption(notice: CollectedNotice) -> str:
         lines.append(f'📅 <b>अंतिम तिथि:</b> <code>{html.escape(notice.deadline)}</code>')
     lines.append(f'🔗 <a href="{url}">आधिकारिक सूचना / PDF देखें</a>')
     lines.append('')
-    lines.append('📢 <b>Join Now:</b> @examupdatehub1 | https://t.me/examupdatehub1')
+    lines.append('📢 <b>Join Now:</b> @examindiano1 | https://t.me/examindiano1')
     return '\n'.join(lines)[:1024]
 
 
@@ -106,7 +106,7 @@ def format_notice_message(notice: CollectedNotice) -> str:
     lines.extend([
         f'🟢 <b>आधिकारिक लिंक:</b> <a href="{url}">यहाँ क्लिक करें</a>',
         '━━━━━━━━━━━━━━━━━━',
-        '📢 <b>Join Now:</b> @examupdatehub1 | https://t.me/examupdatehub1',
+        '📢 <b>Join Now:</b> @examindiano1 | https://t.me/examindiano1',
     ])
     return '\n'.join(lines)[:4096]
 
@@ -116,7 +116,7 @@ def format_digest_caption(date_str: str, cutting_count: int) -> str:
     return (
         f'🗞️ <b>EXAM UPDATE HUB — मॉर्निंग न्यूज़पेपर कटिंग्स ({html.escape(date_str)})</b>\n'
         f'🔴 मुख्य पृष्ठ | 🔵 अर्थव्यवस्था | 🟢 खेल व पुरस्कार | 🟡 विज्ञान व परीक्षा ({cutting_count} Pages)\n\n'
-        '📢 <b>Join Now:</b> @examupdatehub1 | https://t.me/examupdatehub1'
+        '📢 <b>Join Now:</b> @examindiano1 | https://t.me/examindiano1'
     )[:1024]
 
 
@@ -125,7 +125,7 @@ def format_morning_card_caption(item: NewsDigestItem) -> str:
     head = html.escape(item.headline)
     src = html.escape(item.source_name)
     url = html.escape(item.source_url)
-    return f'🔰 <b>{head}</b> ✔️\n📰 <i>{src}</i> | <a href="{url}">Read</a>\n\n📢 Join Now: @examupdatehub1 | https://t.me/examupdatehub1'[:1024]
+    return f'🔰 <b>{head}</b> ✔️\n📰 <i>{src}</i> | <a href="{url}">Read</a>\n\n📢 Join Now: @examindiano1 | https://t.me/examindiano1'[:1024]
 
 
 def format_morning_text_digest(items: list[NewsDigestItem], date_str: str, *, heading: str) -> str:
@@ -144,7 +144,7 @@ def format_morning_text_digest(items: list[NewsDigestItem], date_str: str, *, he
             f'{tag} <b>{idx}. {html.escape(item.headline)}</b>\n'
             f'   <i>{html.escape(item.source_name)}</i> — <a href="{html.escape(item.source_url)}">विस्तृत देखें</a>'
         )
-    lines.extend(['', '━━━━━━━━━━━━━━━━━━', '📢 <b>Join Now:</b> @examupdatehub1 | https://t.me/examupdatehub1'])
+    lines.extend(['', '━━━━━━━━━━━━━━━━━━', '📢 <b>Join Now:</b> @examindiano1 | https://t.me/examindiano1'])
     return '\n'.join(lines)[:4096]
 
 
@@ -328,7 +328,7 @@ def main() -> int:
     chat_map = {
         'admin': os.environ.get('TELEGRAM_ADMIN_CHAT_ID', '').strip(),
         'monitor': os.environ.get('TELEGRAM_MONITOR_CHAT_ID', '').strip(),
-        'public': os.environ.get('TELEGRAM_EXAM_CHAT_ID', '@examupdatehub1').strip(),
+        'public': os.environ.get('TELEGRAM_EXAM_CHAT_ID', '@examindiano1').strip(),
     }
     effective_target = args.target
     target_chat = chat_map.get(effective_target, '')

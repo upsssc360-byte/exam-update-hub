@@ -1,5 +1,5 @@
 /**
- * Agent 8 — Telegram Content Designer & Templates for EXAM UPDATE HUB (@examupdatehub1).
+ * Agent 8 — Telegram Content Designer & Templates for EXAM UPDATE HUB (@examindiano1).
  * Brand: EXAM UPDATE HUB. Bilingual Hindi + English support with English institution & exam names.
  * Supports all 11 notification templates, priority badges, and pending-case vs court-order labels.
  * Never invents vacancies, fees, case numbers, or publication dates.
@@ -46,7 +46,7 @@ export interface TemplateRenderInput {
   readonly applyOrActionUrl?: string | null;
 }
 
-export const CHANNEL_JOIN_FOOTER_HTML = '📢 <b>Join Now:</b> @examupdatehub1 | https://t.me/examupdatehub1';
+export const CHANNEL_JOIN_FOOTER_HTML = '📢 <b>Join Now:</b> @examindiano1 | https://t.me/examindiano1';
 
 export function buildExamHashtags(record: ExamUpdateRecord): string {
   const orgTag = record.organization.replace(/[^A-Za-z0-9]/g, '');
@@ -265,7 +265,7 @@ export function renderTelegramPostHtml(
 
 /**
  * Concise single-notice caption matching the channel style:
- * headline + verified deadline/source link + shareable @examupdatehub1 tag.
+ * headline + verified deadline/source link + shareable @examindiano1 tag.
  */
 export function renderConciseChannelNoticeHtml(input: TemplateRenderInput): string {
   const { record } = input;

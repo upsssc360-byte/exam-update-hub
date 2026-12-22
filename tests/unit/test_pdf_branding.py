@@ -20,7 +20,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 class PdfBrandingAndScheduleTests(unittest.TestCase):
     def test_branded_pdf_filename_contains_channel_handle(self) -> None:
         name = build_branded_pdf_filename('UPSSSC', 'AGTA 2026 Admit Card Notice')
-        self.assertTrue(name.endswith('_@examupdatehub1.pdf'))
+        self.assertTrue(name.endswith('_@examindiano1.pdf'))
         self.assertIn('UPSSSC', name)
         self.assertNotIn(' ', name)
 
@@ -59,7 +59,7 @@ class PdfBrandingAndScheduleTests(unittest.TestCase):
         self.assertEqual(data['polling_tiers']['tier2_medium_40m']['interval_minutes'], 40)
         self.assertEqual(data['polling_tiers']['tier3_slow_80m']['interval_minutes'], 80)
         self.assertTrue(data['ai_model_rotation']['auto_discover_free_models'])
-        self.assertIn('@examupdatehub1', data['branding']['message_footer'])
+        self.assertIn('@examindiano1', data['branding']['message_footer'])
 
 
 if __name__ == '__main__':

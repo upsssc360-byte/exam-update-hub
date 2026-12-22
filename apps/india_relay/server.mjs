@@ -9,39 +9,32 @@
 import crypto from 'node:crypto';
 import http from 'node:http';
 import https from 'node:https';
+import fs from 'node:fs';
+import net from 'node:net';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 
 const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const MAX_HTML_BYTES = 1_200_000;
 const MAX_PDF_BYTES = 10 * 1024 * 1024;
-const ALLOWED_SUFFIXES = [
-  '.gov.in',
-  '.nic.in',
-  '.org.in',
-  '.ac.in',
-  'ibps.in',
-  'nabard.org',
-  'upessc.org',
-  'allahabadhighcourt.in',
-  'delhihighcourt.nic.in',
-  'patnahighcourt.gov.in',
-  'sci.gov.in',
-  'westbengalssc.com',
-  'licindia.in',
-  'aai.aero',
-  'nbe.edu.in',
-  'icai.org',
-  'icsi.edu',
-  'sbi.co.in',
-];
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const SHARED_ALLOWLIST = JSON.parse(fs.readFileSync(path.join(__dirname, 'allowlist.json'), 'utf8'));
+const ALLOWED_SUFFIXES = SHARED_ALLOWLIST.allowed_suffixes;
+const INSECURE_TLS_ALLOWLIST = new Set(
+  String(process.env.ALLOW_INSECURE_GOV_HOSTS || '')
+    .split(',')
+    .map((h) => h.trim().toLowerCase())
+    .filter(Boolean),
+);
 
 function isAllowedExamUrl(rawUrl) {
   try {
     const u = new URL(rawUrl);
     if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
     const host = u.hostname.toLowerCase().replace(/\.$/, '');
-    if (!host) return false;
+    if (!host || host === 'localhost' || net.isIP(host) !== 0 || host.includes('..')) return false;
     return ALLOWED_SUFFIXES.some((s) => {
       const bare = s.replace(/^\./, '');
       return host === bare || host.endsWith(`.${bare}`);
@@ -83,7 +76,7 @@ function fetchUpstream(targetUrl, redirects = 0) {
       {
         method: 'GET',
         timeout: 20_000,
-        rejectUnauthorized: false,
+        rejectUnauthorized: !INSECURE_TLS_ALLOWLIST.has(u.hostname.toLowerCase()),
         headers: {
           'User-Agent': UA,
           Accept: 'text/html,application/xhtml+xml,application/pdf,*/*;q=0.8',

@@ -469,7 +469,7 @@ export async function runMasterOrchestrationCycle(input: MasterCycleInput): Prom
           transport: input.telegramTransport,
         });
         if (pub.status === 'delivered') {
-          if (targetChat.toLowerCase() === '@examupdatehub1') publicChannelSent = true;
+          if (targetChat.toLowerCase() === '@examindiano1' || targetChat === '-1005639528588' || targetChat.toLowerCase() === '@examupdatehub1') publicChannelSent = true;
         }
         if (pub.status !== 'delivered' && pub.status !== 'dry_run_ok') {
           return { ok: false, error: pub.reason, status: 'BLOCKED', health: 'BLOCKED' };

@@ -92,7 +92,7 @@ def render_notice_card(notice: CollectedNotice, out_path: Path, date_str: str) -
 
     # Footer channel growth strip
     draw.rectangle([0, 640, 1080, 720], fill='#0F172A')
-    draw.text((48, 666), 'Join Official Telegram Channel:  https://t.me/examupdatehub1   |   @examupdatehub1', font=f_footer, fill='#FACC15')
+    draw.text((48, 666), 'Join Official Telegram Channel:  https://t.me/examindiano1   |   @examindiano1', font=f_footer, fill='#FACC15')
 
     img.save(out_path, format='PNG', optimize=True)
     return out_path
@@ -147,7 +147,7 @@ def _render_single_digest_card(
 
     # Channel growth footer
     draw.rectangle([0, 1255, 1080, 1350], fill='#111827')
-    draw.text((48, 1288), 'Share & Join: https://t.me/examupdatehub1   |   @examupdatehub1', font=f_sub, fill='#FBBF24')
+    draw.text((48, 1288), 'Share & Join: https://t.me/examindiano1   |   @examindiano1', font=f_sub, fill='#FBBF24')
 
     img.save(out_path, format='PNG', optimize=True)
     return out_path

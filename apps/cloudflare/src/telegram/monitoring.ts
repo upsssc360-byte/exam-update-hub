@@ -1,6 +1,6 @@
 /**
  * Phases 4 & 5 — Telegram Staging Monitoring Bot & Notification Policy.
- * Reuses TelegramApiTransport, enforces private-group isolation (never @examupdatehub1),
+ * Reuses TelegramApiTransport, enforces private-group isolation (never @examindiano1),
  * HTML-escapes and truncates <= 4096 chars, deduplicates, rate-limits, and prevents retry loops.
  */
 
@@ -225,7 +225,7 @@ export interface MonitoringDispatchResult {
 
 /**
  * Dispatches a staging monitoring notification strictly to the private `monitorChatId`.
- * Refuses to target `@examupdatehub1` or any public exam channel. Never loops on failure.
+ * Refuses to target `@examindiano1` or any public exam channel. Never loops on failure.
  */
 export async function dispatchMonitoringNotification(params: {
   db: AtomicDatabase;
@@ -244,7 +244,7 @@ export async function dispatchMonitoringNotification(params: {
   const forbiddenPublic = (params.publicChannelId?.trim() || DEFAULT_EXAM_ALERT_CHANNEL).toLowerCase();
 
   // Hard isolation guard: monitoring messages must NEVER target the public student channel
-  if (chatId.toLowerCase() === forbiddenPublic || chatId.toLowerCase() === '@examupdatehub1') {
+  if (chatId.toLowerCase() === forbiddenPublic || chatId.toLowerCase() === '@examindiano1' || chatId === '-1005639528588' || chatId.toLowerCase() === '@examindiano1') {
     return { status: 'public_channel_blocked', messageId: null, severity, renderedText };
   }
 

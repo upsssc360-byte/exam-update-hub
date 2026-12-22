@@ -14,7 +14,7 @@ import { reconcilePublications } from './telegram/reconciliation';
 import { emitSafetyAlert } from './monitoring/alert_adapter';
 import { handleSafetyProbe } from './monitoring/safety_probe';
 import { reconcileExpiredSourceRights } from './sources/rights_reconciliation';
-import { getLiveMonitorStatus, handleHybridSyncRequest, runModelAScheduledTick } from './live/model_a_monitor';
+import { getLiveMonitorStatus, getLiveObservabilityResponse, handleHybridSyncRequest, processModelAQueueMessage, runModelAScheduledTick } from './live/model_a_monitor';
 import { handleTelegramWebhook } from './live/admin_bot';
 
 export default {
@@ -35,6 +35,13 @@ export default {
       return getLiveMonitorStatus(env);
     }
 
+    if (pathname === '/api/live/observability') {
+      if (request.method !== 'GET') {
+        return new Response('Method not allowed', { status: 405, headers: { Allow: 'GET' } });
+      }
+      return getLiveObservabilityResponse(env);
+    }
+
     if (pathname === '/api/internal/hybrid-sync') return handleHybridSyncRequest(request, env);
 
     if (pathname === '/api/telegram/webhook') return handleTelegramWebhook(request, env, ctx);
@@ -48,9 +55,22 @@ export default {
     return new Response('Not found', { status: 404 });
   },
 
-  /** Hard hold until a DNS-pinning egress implementation is independently reviewed. */
-  async queue(batch: { messages: readonly {body: unknown; ack(): void; retry(options?: {delaySeconds: number}): void}[] }, _env: WorkerRuntimeEnv = {}): Promise<void> {
-    for (const message of batch.messages) message.retry({delaySeconds: 300});
+  /** Connected queue handler: processes model_a.dispatch messages while keeping source.poll strictly held. */
+  async queue(batch: { messages: readonly {body: unknown; ack(): void; retry(options?: {delaySeconds: number}): void}[] }, env: WorkerRuntimeEnv = {}): Promise<void> {
+    for (const message of batch.messages) {
+      const body = message.body as { kind?: string } | null;
+      if (body && typeof body === 'object' && body.kind === 'model_a.dispatch' && env.LIVE_MODEL_A_ENABLED === 'true') {
+        try {
+          const decision = await processModelAQueueMessage(body, env, new Date());
+          if (decision === 'ack' || decision === 'dead_letter') message.ack();
+          else message.retry({ delaySeconds: 60 });
+        } catch {
+          message.retry({ delaySeconds: 60 });
+        }
+        continue;
+      }
+      message.retry({ delaySeconds: 300 });
+    }
   },
 
   async scheduled(
@@ -59,15 +79,33 @@ export default {
     ctx?: { waitUntil(promise: Promise<unknown>): void }
   ): Promise<void> {
     if (env.LIVE_MODEL_A_ENABLED === 'true') {
-      const liveRun = runModelAScheduledTick(env, new Date())
+      const now = new Date();
+      const liveRun = runModelAScheduledTick(env, now)
         .then((res) => {
           console.log('MODEL_A_TICK', JSON.stringify(res));
         })
         .catch((err) => {
           console.error('MODEL_A_TICK_ERROR', err instanceof Error ? err.message : String(err));
         });
-      if (ctx) ctx.waitUntil(liveRun);
-      else await liveRun;
+      const backgroundChecks: Promise<unknown>[] = [liveRun];
+      if (env.PUBLICATION_RECONCILIATION_ENABLED === 'true') {
+        backgroundChecks.push(
+          reconcilePublications({
+            db: env.DB,
+            now,
+            enabled: true,
+            deploymentVerified: env.PUBLICATION_RECONCILIATION_DEPLOYMENT_VERIFIED === 'true',
+          }).catch(() => undefined),
+        );
+      }
+      if (env.SOURCE_RIGHTS_EXPIRY_RECONCILIATION_ENABLED === 'true') {
+        backgroundChecks.push(
+          reconcileExpiredSourceRights({ db: env.DB, now, enabled: true }).catch(() => undefined),
+        );
+      }
+      const combined = Promise.allSettled(backgroundChecks);
+      if (ctx) ctx.waitUntil(combined);
+      else await combined;
       return;
     }
     const work = handleScheduledTick({ db: env.DB, queue: env.JOBS_QUEUE,

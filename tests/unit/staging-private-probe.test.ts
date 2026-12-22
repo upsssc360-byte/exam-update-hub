@@ -25,7 +25,7 @@ describe('explicit private staging Telegram probe',()=>{
   });
   it('makes no request without explicit, distinct, private, first-attempt configuration',async()=>{
     for(const input of [{...base,explicit:false},{...base,runAttempt:'2'},{...base,referenceToken:stageToken},
-      {...base,chatId:'-100123456'},{...base,chatId:'@examupdatehub1'},{...base,stagingToken:'bad'}]){
+      {...base,chatId:'-100123456'},{...base,chatId:'@examindiano1'},{...base,stagingToken:'bad'}]){
       const fetcher=transport();expect(await probePrivateStaging(input,fetcher)).toBe('NOT_CONFIGURED_OR_NOT_EXPLICIT');expect(fetcher).not.toHaveBeenCalled();
     }
   });

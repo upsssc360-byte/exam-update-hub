@@ -1,0 +1,22 @@
+{
+  "allowed_suffixes": [
+    ".gov.in",
+    ".nic.in",
+    ".org.in",
+    ".ac.in",
+    "ibps.in",
+    "nabard.org",
+    "upessc.org",
+    "allahabadhighcourt.in",
+    "delhihighcourt.nic.in",
+    "patnahighcourt.gov.in",
+    "sci.gov.in",
+    "westbengalssc.com",
+    "licindia.in",
+    "aai.aero",
+    "nbe.edu.in",
+    "icai.org",
+    "icsi.edu",
+    "sbi.co.in"
+  ]
+}

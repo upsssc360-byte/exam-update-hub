@@ -112,11 +112,11 @@ jobs:
 
           const publicId = process.env.TELEGRAM_EXAM_CHAT_ID.trim();
           const monitorId = process.env.TELEGRAM_MONITOR_CHAT_ID.trim();
-          if (publicId !== "@examupdatehub1") {
-            console.error("SAFETY BLOCK: TELEGRAM_EXAM_CHAT_ID must be @examupdatehub1.");
+          if (publicId !== "@examindiano1" && publicId !== "-1005639528588") {
+            console.error("SAFETY BLOCK: TELEGRAM_EXAM_CHAT_ID must be @examindiano1 or -1005639528588.");
             process.exit(1);
           }
-          if (monitorId === "@examupdatehub1" || !/^-\d{5,20}$/.test(monitorId)) {
+          if (monitorId === "@examindiano1" || monitorId === "-1005639528588" || monitorId === publicId || !/^-\d{5,20}$/.test(monitorId)) {
             console.error("SAFETY BLOCK: TELEGRAM_MONITOR_CHAT_ID must be a private negative numeric group ID.");
             process.exit(1);
           }
@@ -411,7 +411,7 @@ jobs:
               console.error("Bot channel posting permission was not verified.");
               process.exit(1);
             }
-            console.log("PASS: @examupdatehub1 bot posting permission verified by metadata (zero messages sent).");
+            console.log("PASS: @examindiano1 bot posting permission verified by metadata (zero messages sent).");
           })();
           '
 

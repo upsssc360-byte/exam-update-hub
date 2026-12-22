@@ -185,8 +185,12 @@ def _download_official_pdf(
         return None, ''
     req = urllib.request.Request(url, headers={'User-Agent': UA})
     ctx = ssl.create_default_context()
-    ctx.check_hostname = False
-    ctx.verify_mode = ssl.CERT_NONE
+    insecure_hosts = {h.strip().lower() for h in os.environ.get('ALLOW_INSECURE_GOV_HOSTS', '').split(',') if h.strip()}
+    target_host = (urllib.parse.urlsplit(url).hostname or '').lower()
+    if target_host in insecure_hosts:
+        print(f'TLS_EXCEPTION host={target_host}', file=sys.stderr)
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
     try:
         with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
             if not is_official(resp.geturl(), allowed_hosts):
@@ -242,7 +246,7 @@ def _capture_webpage_screenshot(
                 viewport={'width': 1280, 'height': 900},
                 device_scale_factor=2,
                 user_agent=UA,
-                ignore_https_errors=True,
+                ignore_https_errors=False,
             )
             page = context.new_page()
             resp = page.goto(url, wait_until='domcontentloaded', timeout=22000)
@@ -331,46 +335,81 @@ def build_frontpage_caption(
             return candidate
         if bullets:
             bullets.pop()
-        elif len(headline) > 60:
-            headline = headline[: len(headline) - 20].rstrip() + '…'
+        elif len(headline) > 25:
+            headline = headline[: max(20, len(headline) - 20)].rstrip() + '…'
         else:
-            return candidate[:1024]
+            safe_head = html.escape(headline[:80])
+            return f'{head_emoji} <b>{safe_head}</b>\n\n👉 <b>Join Now:</b> @examindiano1'[:1024]
 
 
-def send_photo(token: str, chat_id: str, png: Path, caption: str, fname: str) -> bool:
-    boundary = f'----Hub{uuid.uuid4().hex}'
-    parts = [
-        f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode()
-        for k, v in (('chat_id', chat_id), ('caption', caption), ('parse_mode', 'HTML'))
-    ]
-    parts.append(
-        f'--{boundary}\r\nContent-Disposition: form-data; name="photo"; filename="{fname}"\r\n'
-        f'Content-Type: image/png\r\n\r\n'.encode()
-        + png.read_bytes()
-        + b'\r\n'
-    )
-    parts.append(f'--{boundary}--\r\n'.encode())
-    req = urllib.request.Request(
-        f'https://api.telegram.org/bot{token}/sendPhoto',
-        data=b''.join(parts),
-        headers={'Content-Type': f'multipart/form-data; boundary={boundary}', 'User-Agent': UA},
-        method='POST',
-    )
-    for attempt in range(2):
+def _strip_html_tags(text: str) -> str:
+    return re.sub(r'<[^>]+>', '', text)
+
+
+def send_photo(
+    token: str,
+    chat_id: str,
+    png: Path,
+    caption: str,
+    fname: str,
+    out_meta: dict[str, str] | None = None,
+) -> bool:
+    png_bytes = png.read_bytes()
+    use_html = True
+    for attempt in range(3):
+        boundary = f'----Hub{uuid.uuid4().hex}'
+        fields: list[tuple[str, str]] = [
+            ('chat_id', chat_id),
+            ('caption', caption if use_html else _strip_html_tags(caption)[:1024]),
+        ]
+        if use_html:
+            fields.append(('parse_mode', 'HTML'))
+        parts = [
+            f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode()
+            for k, v in fields
+        ]
+        parts.append(
+            f'--{boundary}\r\nContent-Disposition: form-data; name="photo"; filename="{fname}"\r\n'
+            f'Content-Type: image/png\r\n\r\n'.encode()
+            + png_bytes
+            + b'\r\n'
+        )
+        parts.append(f'--{boundary}--\r\n'.encode())
+        req = urllib.request.Request(
+            f'https://api.telegram.org/bot{token}/sendPhoto',
+            data=b''.join(parts),
+            headers={'Content-Type': f'multipart/form-data; boundary={boundary}', 'User-Agent': UA},
+            method='POST',
+        )
         try:
             with urllib.request.urlopen(req, timeout=30) as r:
-                return bool(json.loads(r.read().decode()).get('ok'))
+                payload = json.loads(r.read().decode())
+                if payload.get('ok'):
+                    msg_id = str((payload.get('result') or {}).get('message_id') or '')
+                    if out_meta is not None and msg_id:
+                        out_meta['message_id'] = msg_id
+                    return True
+                return False
         except urllib.error.HTTPError as e:
             err_body = e.read().decode('utf-8', errors='replace')[:250]
-            if e.code == 429 and attempt == 0:
+            if e.code == 400 and use_html and "can't parse entities" in err_body.lower():
+                use_html = False
+                continue
+            if e.code == 429 and attempt < 2:
                 m_retry = re.search(r'"retry_after"\s*:\s*(\d+)', err_body)
-                wait_s = min(int(m_retry.group(1)) + 1, 20) if m_retry else 5
+                wait_s = min(int(m_retry.group(1)) + 1, 25) if m_retry else 5
+                print(f'Telegram sendPhoto HTTP 429 attempt={attempt + 1} wait={wait_s}s', file=sys.stderr)
+                time.sleep(wait_s)
+                continue
+            if e.code in (500, 502, 503, 504) and attempt < 2:
+                wait_s = 2 * (attempt + 1)
+                print(f'Telegram sendPhoto HTTP {e.code} attempt={attempt + 1} retry_in={wait_s}s', file=sys.stderr)
                 time.sleep(wait_s)
                 continue
             print(f'Telegram sendPhoto HTTP {e.code}: {err_body}', file=sys.stderr)
             return False
         except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as e:
-            print(f'Telegram sendPhoto error: {e}', file=sys.stderr)
+            print(f'Telegram sendPhoto error attempt={attempt + 1}: {e}', file=sys.stderr)
             return False
     return False
 
@@ -425,20 +464,39 @@ def _extract_last_date_iso(text: str) -> str:
     return ''
 
 
-def _notify_worker_published(org: str) -> None:
+def _notify_worker_published(org: str, notice_id: str = '', telegram_message_id: str = '') -> bool:
     admin_token = os.environ.get('ADMIN_API_TOKEN', '').strip()
     if not admin_token:
-        return
-    req = urllib.request.Request(
-        WORKER_SYNC_URL,
-        data=json.dumps({'action': 'mark_published', 'org': org}).encode('utf-8'),
-        headers={'Authorization': f'Bearer {admin_token}', 'Content-Type': 'application/json', 'User-Agent': UA},
-        method='POST',
-    )
-    try:
-        urllib.request.urlopen(req, timeout=10).read()
-    except (urllib.error.URLError, TimeoutError, OSError):
-        pass
+        print('CALLBACK_SKIPPED missing ADMIN_API_TOKEN', file=sys.stderr)
+        return False
+    payload: dict[str, str] = {'action': 'mark_published', 'org': org}
+    if notice_id:
+        payload['notice_id'] = notice_id
+    if telegram_message_id:
+        payload['telegram_message_id'] = telegram_message_id
+    body = json.dumps(payload).encode('utf-8')
+    for attempt in range(3):
+        req = urllib.request.Request(
+            WORKER_SYNC_URL,
+            data=body,
+            headers={'Authorization': f'Bearer {admin_token}', 'Content-Type': 'application/json', 'User-Agent': UA},
+            method='POST',
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                resp.read()
+                print(f'CALLBACK_OK action=mark_published org={org} notice_id={notice_id} status={resp.status} attempt={attempt + 1}')
+                return True
+        except urllib.error.HTTPError as e:
+            print(f'CALLBACK_HTTP_ERR action=mark_published status={e.code} attempt={attempt + 1}', file=sys.stderr)
+            if e.code not in (429, 500, 502, 503, 504):
+                return False
+        except (urllib.error.URLError, TimeoutError, OSError) as e:
+            print(f'CALLBACK_NET_ERR action=mark_published attempt={attempt + 1} err={e}', file=sys.stderr)
+        if attempt < 2:
+            time.sleep(2 * (attempt + 1))
+    print(f'CALLBACK_FAILED action=mark_published org={org} notice_id={notice_id} attempts=3', file=sys.stderr)
+    return False
 
 
 def _save_deadline_to_d1(org: str, title: str, url: str, last_date: str) -> None:
@@ -496,8 +554,25 @@ def send_pdf_album(token: str, chat_id: str, pdf_items: list[tuple[str, bytes]],
         headers={'Content-Type': f'multipart/form-data; boundary={boundary}', 'User-Agent': UA},
         method='POST',
     )
-    with urllib.request.urlopen(req, timeout=45) as r:
-        return bool(json.loads(r.read().decode()).get('ok'))
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(req, timeout=45) as r:
+                return bool(json.loads(r.read().decode()).get('ok'))
+        except urllib.error.HTTPError as e:
+            err_body = e.read().decode('utf-8', errors='replace')[:250]
+            if e.code == 429 and attempt < 2:
+                m_retry = re.search(r'"retry_after"\s*:\s*(\d+)', err_body)
+                time.sleep(min(int(m_retry.group(1)) + 1, 25) if m_retry else 5)
+                continue
+            if e.code in (500, 502, 503, 504) and attempt < 2:
+                time.sleep(2 * (attempt + 1))
+                continue
+            print(f'Telegram sendMediaGroup HTTP {e.code}: {err_body}', file=sys.stderr)
+            return False
+        except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as e:
+            print(f'Telegram sendMediaGroup error attempt={attempt + 1}: {e}', file=sys.stderr)
+            return False
+    return False
 
 
 def main() -> int:
@@ -507,6 +582,7 @@ def main() -> int:
     ap.add_argument('--pdf-url', '--url', dest='notice_url', required=True)
     ap.add_argument('--album-urls', default='', help='Optional JSON list of 2-10 official PDF URLs to bundle as one Telegram Album')
     ap.add_argument('--listed-date', default='', help='Optional YYYY-MM-DD publish date read from the website listing row')
+    ap.add_argument('--notice-id', default='', help='Optional durable D1 notice ID for idempotent mark_published callback')
     args = ap.parse_args()
 
     token = os.environ.get('TELEGRAM_EXAM_ALERT_BOT_TOKEN', '').strip()
@@ -663,9 +739,10 @@ def main() -> int:
 
         caption = build_frontpage_caption(args.org, args.title[:220], target_url, summary, is_pdf=is_pdf)
         fname = f'{args.org}_{"PDF" if is_pdf else "Notice"}_@examindiano1.png'
-        ok = send_photo(token, chat_id, png_path, caption, fname)
+        send_meta: dict[str, str] = {}
+        ok = send_photo(token, chat_id, png_path, caption, fname, out_meta=send_meta)
         if ok:
-            _notify_worker_published(args.org)
+            _notify_worker_published(args.org, notice_id=args.notice_id, telegram_message_id=send_meta.get('message_id', ''))
             _save_deadline_to_d1(args.org, summary.headline or args.title, target_url, _extract_last_date_iso(extracted_text))
         print(f'PUBLISHED_VISUAL ok={ok} is_pdf={is_pdf} ai={summary.used_ai} headline={summary.headline[:80]}')
         return 0 if ok else 1

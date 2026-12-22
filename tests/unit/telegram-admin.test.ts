@@ -69,27 +69,27 @@ describe('Agents 7, 8 & 9: Telegram templates, permission checks, delivery guard
     for (const kind of ['new_recruitment', 'admit_card', 'result', 'exam_schedule', 'important_corrigendum', 'exam_calendar'] as const) {
       const html = renderTelegramPostHtml({ record: verifiedUpdate, hindiSummary: 'सत्यापित सूचना' }, kind);
       expect(html).toContain('EXAM UPDATE HUB');
-      expect(html).toContain('@examupdatehub1');
+      expect(html).toContain('@examindiano1');
       expect(html).toContain('&lt;Regional&gt;');
     }
   });
 
-  it('validates bot identity and @examupdatehub1 administrator post permissions', async () => {
-    expect((await validateBotAndChannelPermissions({ tokenConfigured: false, chatId: '@examupdatehub1' })).status).toBe('NOT_CONFIGURED');
+  it('validates bot identity and @examindiano1 administrator post permissions', async () => {
+    expect((await validateBotAndChannelPermissions({ tokenConfigured: false, chatId: '@examindiano1' })).status).toBe('NOT_CONFIGURED');
 
     const missingPostPerm: TelegramApiTransport = {
       async getMe() { return { ok: true, result: { id: 101, username: 'examupdatehub_bot', isBot: true } }; },
-      async getChat() { return { ok: true, result: { id: -100123, username: 'examupdatehub1', type: 'channel' } }; },
+      async getChat() { return { ok: true, result: { id: -100123, username: 'examindiano1', type: 'channel' } }; },
       async getChatMember() { return { ok: true, result: { status: 'administrator', canPostMessages: false } }; },
       async sendMessage() { return { ok: true, messageId: 1 }; },
     };
-    expect((await validateBotAndChannelPermissions({ tokenConfigured: true, chatId: '@examupdatehub1', transport: missingPostPerm })).status).toBe('MISSING_POST_PERMISSION');
+    expect((await validateBotAndChannelPermissions({ tokenConfigured: true, chatId: '@examindiano1', transport: missingPostPerm })).status).toBe('MISSING_POST_PERMISSION');
 
     const validAdmin: TelegramApiTransport = {
       ...missingPostPerm,
       async getChatMember() { return { ok: true, result: { status: 'administrator', canPostMessages: true } }; },
     };
-    const ready = await validateBotAndChannelPermissions({ tokenConfigured: true, chatId: '@examupdatehub1', transport: validAdmin });
+    const ready = await validateBotAndChannelPermissions({ tokenConfigured: true, chatId: '@examindiano1', transport: validAdmin });
     expect(ready.status).toBe('VERIFIED_READY');
     expect(ready.canPostMessages).toBe(true);
   });
@@ -101,7 +101,7 @@ describe('Agents 7, 8 & 9: Telegram templates, permission checks, delivery guard
     const job = await enqueueSourceIntelligenceJob(db, { jobType: 'update.publish_dryrun', payload: { sourceId: 'ssc' }, idempotencyKey: 'tg-job-1' }, now);
 
     const unapproved = { ...verifiedUpdate, verificationStatus: 'VERIFICATION_PENDING' as const, auditMetadata: { ...verifiedUpdate.auditMetadata, approvedBy: null } };
-    expect((await publishUpdateToTelegram({ db, jobId: job.job.id, templateInput: { record: unapproved }, chatId: '@examupdatehub1', dryRun: false, now })).status).toBe('unapproved_blocked');
+    expect((await publishUpdateToTelegram({ db, jobId: job.job.id, templateInput: { record: unapproved }, chatId: '@examindiano1', dryRun: false, now })).status).toBe('unapproved_blocked');
 
     let sendCalls = 0;
     const mockTransport: TelegramApiTransport = {
@@ -111,15 +111,15 @@ describe('Agents 7, 8 & 9: Telegram templates, permission checks, delivery guard
       async sendMessage() { sendCalls++; return { ok: true, messageId: 777 }; },
     };
 
-    const dry = await publishUpdateToTelegram({ db, jobId: job.job.id, templateInput: { record: verifiedUpdate }, chatId: '@examupdatehub1', dryRun: true, now, transport: mockTransport });
+    const dry = await publishUpdateToTelegram({ db, jobId: job.job.id, templateInput: { record: verifiedUpdate }, chatId: '@examindiano1', dryRun: true, now, transport: mockTransport });
     expect(dry.status).toBe('dry_run_ok');
     expect(sendCalls).toBe(0);
 
-    const live = await publishUpdateToTelegram({ db, jobId: job.job.id, templateInput: { record: verifiedUpdate }, chatId: '@examupdatehub1', dryRun: false, now, transport: mockTransport });
+    const live = await publishUpdateToTelegram({ db, jobId: job.job.id, templateInput: { record: verifiedUpdate }, chatId: '@examindiano1', dryRun: false, now, transport: mockTransport });
     expect(live.status).toBe('delivered');
     expect(live.telegramMessageId).toBe('777');
 
-    const dup = await publishUpdateToTelegram({ db, jobId: job.job.id, templateInput: { record: verifiedUpdate }, chatId: '@examupdatehub1', dryRun: false, now, transport: mockTransport });
+    const dup = await publishUpdateToTelegram({ db, jobId: job.job.id, templateInput: { record: verifiedUpdate }, chatId: '@examindiano1', dryRun: false, now, transport: mockTransport });
     expect(dup.status).toBe('duplicate_blocked');
     expect(sendCalls).toBe(1);
   });
@@ -161,7 +161,7 @@ describe('Agents 7, 8 & 9: Telegram templates, permission checks, delivery guard
     const longSummary = 'अ'.repeat(5000);
     const rendered = renderTelegramPostHtml({ record: verifiedUpdate, hindiSummary: longSummary });
     expect(rendered.length).toBeLessThanOrEqual(4096);
-    expect(rendered).toContain('@examupdatehub1');
+    expect(rendered).toContain('@examindiano1');
 
     const now = new Date('2026-12-02T05:15:00.000Z');
     await db.prepare(`INSERT INTO source_profiles (id, organization, jurisdiction, verification_status, created_at, updated_at) VALUES ('ssc','SSC','central','PARTIAL',?,?)`).bind(now.toISOString(), now.toISOString()).run();
@@ -175,14 +175,14 @@ describe('Agents 7, 8 & 9: Telegram templates, permission checks, delivery guard
       async sendMessage() { throw new Error('AbortError: request timed out'); },
     };
 
-    const amb = await publishUpdateToTelegram({ db, jobId: job.job.id, templateInput: { record: verifiedUpdate }, chatId: '@examupdatehub1', dryRun: false, now, transport: timeoutTransport });
+    const amb = await publishUpdateToTelegram({ db, jobId: job.job.id, templateInput: { record: verifiedUpdate }, chatId: '@examindiano1', dryRun: false, now, transport: timeoutTransport });
     expect(amb.status).toBe('ambiguous_unknown');
 
     const rateLimitTransport: TelegramApiTransport = {
       ...timeoutTransport,
       async sendMessage() { return { ok: false, errorCode: 429, description: 'Too Many Requests' }; },
     };
-    const rl = await publishUpdateToTelegram({ db, jobId: job.job.id, templateInput: { record: verifiedUpdate, hindiSummary: 'दूसरा प्रयास' }, chatId: '@examupdatehub1', dryRun: false, now, transport: rateLimitTransport });
+    const rl = await publishUpdateToTelegram({ db, jobId: job.job.id, templateInput: { record: verifiedUpdate, hindiSummary: 'दूसरा प्रयास' }, chatId: '@examindiano1', dryRun: false, now, transport: rateLimitTransport });
     expect(rl.status).toBe('retryable_failed');
 
     const httpMock = createHttpTelegramTransport('123456:FAKE_TOKEN', (async () => new Response(JSON.stringify({ ok: true, result: { id: 9, username: 'exam_bot', is_bot: true } }), { status: 200 })) as typeof fetch);
@@ -192,7 +192,7 @@ describe('Agents 7, 8 & 9: Telegram templates, permission checks, delivery guard
 
     const concise = renderConciseChannelNoticeHtml({ record: verifiedUpdate, totalVacancies: 500 });
     expect(concise).toContain('🌀');
-    expect(concise).toContain('https://t.me/examupdatehub1');
+    expect(concise).toContain('https://t.me/examindiano1');
     expect(concise.length).toBeLessThanOrEqual(1024);
 
     const digestCap = renderMorningDigestCaptionHtml({
@@ -202,11 +202,11 @@ describe('Agents 7, 8 & 9: Telegram templates, permission checks, delivery guard
       topics: ['National', 'Economy', 'Sports'],
     });
     expect(digestCap).toContain('6 हिंदी + 4 English');
-    expect(digestCap).toContain('https://t.me/examupdatehub1');
+    expect(digestCap).toContain('https://t.me/examindiano1');
   });
 
   it('ingests deduplicated notices via /api/admin/ingest, enforces approval before /publish, and runs Queue-less scheduled()', async () => {
-    const env = { DB: db, ADMIN_API_TOKEN: 'stage-secret-token', TELEGRAM_EXAM_CHAT_ID: '@examupdatehub1', TELEGRAM_MONITOR_CHAT_ID: '-5412703849' };
+    const env = { DB: db, ADMIN_API_TOKEN: 'stage-secret-token', TELEGRAM_EXAM_CHAT_ID: '@examindiano1', TELEGRAM_MONITOR_CHAT_ID: '-5412703849' };
     const authHdr = { Authorization: 'Bearer stage-secret-token', 'Content-Type': 'application/json' };
     // Only pre-reviewed source profiles may be used for ingestion.
     const section = { recruitment: { status: 'VERIFIED', url: 'https://uppsc.up.nic.in/CandidatePages/Notifications.aspx', evidence: 'fixture review' } };
