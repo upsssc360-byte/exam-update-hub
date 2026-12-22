@@ -30,11 +30,6 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
-
-_REPO_ROOT = str(Path(__file__).resolve().parent.parent)
-if _REPO_ROOT not in sys.path:
-    sys.path.insert(0, _REPO_ROOT)
 
 from scripts.publish_pdf_notice import is_stale_pre_today
 
@@ -68,7 +63,7 @@ EXAM_RE = re.compile(
     r'medical|joining|panel|waitlist|selected|qualified|roll\s*no|schedule|calendar|syllabus|'
     r'corrigendum|addendum|postpone|reschedule|revised|crp|court|notice|notification|selection|'
     r'apply\s*online|registration|district\s+information\s+slip)\b|'
-    r'भर्ती|विज्ञापन|प्रवेश\s+पत्र|परिणाम|स्कोरकार्ड|अंक|साक्षात्कार|उत्तर\s+कुंजी|परीक्षा|शुद्धिपत्र|सूचना|चयन|दस्तावेज|कट\s*ऑफ',
+    r'भर्ती|विज्ञापन|प्रवेश\s+पत्र|परिणाम|स्कोरकार्ड|अंक|साक्षात्कार|उत्तर\s+कुंजी|परीक्षा|शुद्धिपत्र|सूचना|चयन|दस्तावेज|कट\s*ऑफ|नियुक्ति|चयनित|वितरण|अभिलेख|जॉइनिंग|योगदान|आवंटन',
     re.IGNORECASE,
 )
 PDF_URL_RE = re.compile(r'\.pdf(?:$|[?#])|open_pdf|viewpdf|downloadpdf|getpdf|noticepdf', re.IGNORECASE)
@@ -128,8 +123,8 @@ HYBRID_PORTALS: list[dict] = [
     {
         'id': 'up_sssc',
         'org': 'UPSSSC',
-        'url': 'https://upsssc.gov.in/AllNotifications.aspx',
-        'extra_urls': ['https://upsssc.gov.in/'],
+        'url': 'https://upsssc.gov.in/Default.aspx',
+        'extra_urls': ['https://upsssc.gov.in/AllNotifications.aspx', 'https://upsssc.gov.in/'],
         'js': False,
     },
     {
@@ -303,7 +298,7 @@ def fetch_http_links(url: str) -> tuple[int, list[tuple[str, str]]]:
                     f'{relay_base}/fetch?url={urllib.parse.quote(url, safe="")}',
                     headers={'Authorization': f'Bearer {relay_tok}', 'Accept-Encoding': 'gzip', 'User-Agent': UA},
                 )
-                with urllib.request.urlopen(r_req, timeout=12) as r_resp:
+                with urllib.request.urlopen(r_req, timeout=22) as r_resp:
                     raw_b = r_resp.read(1_500_000)
                     if 'gzip' in (r_resp.headers.get('Content-Encoding') or '').lower():
                         raw_b = gzip.decompress(raw_b)
@@ -329,7 +324,7 @@ def fetch_http_links(url: str) -> tuple[int, list[tuple[str, str]]]:
 def fetch_playwright_links(browser, url: str) -> tuple[int, list[tuple[str, str]]]:
     page = browser.new_page(user_agent=UA, ignore_https_errors=True)
     try:
-        resp = page.goto(url, wait_until='domcontentloaded', timeout=10000)
+        resp = page.goto(url, wait_until='domcontentloaded', timeout=18000)
         page.wait_for_timeout(2000)
         status = resp.status if resp else 200
         raw = page.eval_on_selector_all(
@@ -512,7 +507,9 @@ def main() -> int:
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True)
         try:
-            for portal in HYBRID_PORTALS:
+            portals_order = list(HYBRID_PORTALS)
+            random.shuffle(portals_order)
+            for portal in portals_order:
                 pid = portal['id']
                 org = portal['org']
                 urls = [portal['url'], *portal.get('extra_urls', [])]
@@ -693,17 +690,20 @@ def main() -> int:
                         if res_state == 'published':
                             published_records.append({'title': it['title'], 'url': it['url'], 'kind': 'url'})
                             total_published += 1
+                            break  # Fair rotation: max 1 post per portal per run so all portals get turns
                         elif res_state == 'skipped_stale':
                             published_records.append({'title': it['title'], 'url': it['url'], 'kind': 'stale_old'})
 
-                for item in non_pdf_batch[:4]:
-                    if total_published >= 4:
+                portal_published_this_run = 1 if (len(pdf_batch) >= 2 and total_published > 0) else 0
+                for item in non_pdf_batch[:2]:
+                    if total_published >= 4 or portal_published_this_run >= 1:
                         break
                     _human_pace_sleep(total_published, pid)
                     res_state = publish_visual_via_script(org, item['title'], item['url'])
                     if res_state == 'published':
                         published_records.append({'title': item['title'], 'url': item['url'], 'kind': 'url'})
                         total_published += 1
+                        portal_published_this_run += 1
                     elif res_state == 'skipped_stale':
                         published_records.append({'title': item['title'], 'url': item['url'], 'kind': 'stale_old'})
 

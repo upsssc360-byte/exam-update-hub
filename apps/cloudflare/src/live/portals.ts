@@ -182,6 +182,7 @@ export const ALL_EXAM_PORTALS: readonly ExamPortal[] = [
     "url": "https://upsssc.gov.in/AllNotifications.aspx",
     "tier": 1,
     "sections": [
+      "https://upsssc.gov.in/Default.aspx",
       "https://upsssc.gov.in/"
     ]
   },

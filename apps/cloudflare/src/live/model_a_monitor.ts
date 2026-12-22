@@ -82,7 +82,7 @@ const MAX_PDF_BYTES = 7 * 1024 * 1024;
 const NOISE_RE =
   /\b(?:tender|niq|nit\s+no|quotation|rfp|transfer\s+order|posting\s+order|pension|about\s+department|previous\s+exam\s+details|national\s+informatics\s+centre)\b|निविदा|टेंडर|राष्ट्रीय\s+सूचना\s+विज्ञान\s+केंद्र|प्रचलित\s+भर्ती|शीर्ष\s+सूचनाएं/i;
 const EXAM_RE =
-  /\b(?:recruit|vacanc|advt|advertisement|admit\s*card|hall\s*ticket|call\s*letter|score\s*card|scorecard|scores?|marks?|result|merit|cut-?off|cutoff|answer\s*key|response\s*sheet|objection|exam|examination|prelims?|mains?|interview|allotment|provisional|shortlist|document\s+verification|\bdv\b|typing|skill\s*test|\bpet\b|\bpst\b|medical|joining|panel|waitlist|selected|qualified|roll\s*no|schedule|calendar|syllabus|corrigendum|addendum|postpone|reschedule|revised|crp|court|notice|notification|selection|apply\s*online|registration|district\s+information\s+slip)\b|भर्ती|विज्ञापन|प्रवेश\s+पत्र|परिणाम|स्कोरकार्ड|अंक|साक्षात्कार|उत्तर\s+कुंजी|परीक्षा|शुद्धिपत्र|सूचना|चयन|दस्तावेज|कट\s*ऑफ/i;
+  /\b(?:recruit|vacanc|advt|advertisement|admit\s*card|hall\s*ticket|call\s*letter|score\s*card|scorecard|scores?|marks?|result|merit|cut-?off|cutoff|answer\s*key|response\s*sheet|objection|exam|examination|prelims?|mains?|interview|allotment|provisional|shortlist|document\s+verification|\bdv\b|typing|skill\s*test|\bpet\b|\bpst\b|medical|joining|panel|waitlist|selected|qualified|roll\s*no|schedule|calendar|syllabus|corrigendum|addendum|postpone|reschedule|revised|crp|court|notice|notification|selection|apply\s*online|registration|district\s+information\s+slip)\b|भर्ती|विज्ञापन|प्रवेश\s+पत्र|परिणाम|स्कोरकार्ड|अंक|साक्षात्कार|उत्तर\s+कुंजी|परीक्षा|शुद्धिपत्र|सूचना|चयन|दस्तावेज|कट\s*ऑफ|नियुक्ति|चयनित|वितरण|अभिलेख|जॉइनिंग|योगदान|आवंटन/i;
 const NAV_GARBAGE_RE =
   /^(?:home|about(?:\s+us)?|contact(?:\s+us)?|privacy\s*policy|terms(?:\s+and\s+conditions)?|disclaimer|sitemap|site\s*map|faq|help|feedback|gallery|photo\s*gallery|video\s*gallery|rti|right\s+to\s+information|citizen\s+charter|screen\s+reader|skip\s+to\s+main|archive|login|sign\s*in|logout|register|downloads?|links?|important\s+links?|useful\s+links?|copyright|web\s+information\s+manager|accessibility|hyperlinking\s+policy)$/i;
 const LINK_RE = /<a\b[^>]*\bhref\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s"'<>`]+))[^>]*>([\s\S]*?)<\/a>/gi;
@@ -199,7 +199,7 @@ export function isStalePreTodayNotice(
   }
 
   const years = [...metaText.matchAll(/\b(20\d{2})\b/g)].map((m) => Number(m[1]));
-  if (years.length > 0 && Math.max(...years) < currentYear) {
+  if (years.length > 0 && Math.max(...years) <= currentYear - 2) {
     return true;
   }
   return false;
@@ -1187,6 +1187,19 @@ export async function handleHybridSyncRequest(request: Request, env: ModelAEnv &
     return Response.json({ ok: true, id, last_date: lastDate });
   }
 
+  if (action === 'mark_published') {
+    const portalId = String(body.portal_id ?? body.org ?? '').trim().toLowerCase();
+    const nowDt = new Date();
+    await markGroupPublishTimestamp(db, nowDt);
+    if (portalId) {
+      await db
+        .prepare('INSERT OR REPLACE INTO ai_model_state (state_key, value_json, expires_at) VALUES (?, ?, ?)')
+        .bind('group:last_published_portal', JSON.stringify({ portal_id: portalId }), Math.floor(nowDt.getTime() / 1000) + 3600)
+        .run();
+    }
+    return Response.json({ ok: true, portal_id: portalId });
+  }
+
   return Response.json({ ok: false, error: 'UNKNOWN_ACTION' }, { status: 400 });
 }
 
@@ -1425,7 +1438,28 @@ export async function runModelAScheduledTick(
     }),
   );
 
-  for (const { portal, status, pages } of fetched) {
+  let lastPubPortal = '';
+  try {
+    const lpRow = await db
+      .prepare("SELECT value_json FROM ai_model_state WHERE state_key = 'group:last_published_portal' LIMIT 1")
+      .first<{ value_json?: string }>();
+    if (lpRow?.value_json) {
+      lastPubPortal = String((JSON.parse(lpRow.value_json) as { portal_id?: string }).portal_id ?? '').toLowerCase();
+    }
+  } catch {
+    lastPubPortal = '';
+  }
+  const { totalMinutes: rotMin } = getIstClock(now);
+  const rot = fetched.length > 0 ? rotMin % fetched.length : 0;
+  const rotatedFetched = [...fetched.slice(rot), ...fetched.slice(0, rot)];
+  const orderedFetched = lastPubPortal
+    ? [
+        ...rotatedFetched.filter((f) => f.portal.id.toLowerCase() !== lastPubPortal && f.portal.org.toLowerCase() !== lastPubPortal),
+        ...rotatedFetched.filter((f) => f.portal.id.toLowerCase() === lastPubPortal || f.portal.org.toLowerCase() === lastPubPortal),
+      ]
+    : rotatedFetched;
+
+  for (const { portal, status, pages } of orderedFetched) {
     if (pages.length === 0) {
       await recordPortalHealth(db, portal, status, 0, status === 0 ? 'timeout_or_blocked' : `http_${status}`);
       continue;
@@ -1645,8 +1679,10 @@ export async function runModelAScheduledTick(
           await saveHash(db, uHash, portal.id, 'url', c.title, targetUrl);
           await saveHash(db, tHash, portal.id, 'topic', c.title, targetUrl);
           if (targetUrlHash) await saveHash(db, targetUrlHash, portal.id, 'url', c.title, targetUrl);
-          await markGroupPublishTimestamp(db, now);
-          cooldownActive = true;
+          await db
+            .prepare('INSERT OR REPLACE INTO ai_model_state (state_key, value_json, expires_at) VALUES (?, ?, ?)')
+            .bind('group:last_published_portal', JSON.stringify({ portal_id: portal.id }), Math.floor(now.getTime() / 1000) + 3600)
+            .run();
           published += 1;
           continue;
         }

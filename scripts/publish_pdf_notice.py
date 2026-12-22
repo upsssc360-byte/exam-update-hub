@@ -134,7 +134,7 @@ def is_stale_pre_today(title: str, url: str, body_text: str = '') -> tuple[bool,
         return (latest < min_fresh_iso, latest)
     year_pool = f'{meta} {body_text[:600]}'.translate(_DEVANAGARI_DIGITS)
     years = [int(y) for y in re.findall(r'\b(20\d{2})\b', year_pool)]
-    if years and max(years) < current_year:
+    if years and max(years) <= current_year - 2:
         return (True, str(max(years)))
     return (False, '')
 
@@ -407,6 +407,22 @@ def _extract_last_date_iso(text: str) -> str:
     return ''
 
 
+def _notify_worker_published(org: str) -> None:
+    admin_token = os.environ.get('ADMIN_API_TOKEN', '').strip()
+    if not admin_token:
+        return
+    req = urllib.request.Request(
+        WORKER_SYNC_URL,
+        data=json.dumps({'action': 'mark_published', 'org': org}).encode('utf-8'),
+        headers={'Authorization': f'Bearer {admin_token}', 'Content-Type': 'application/json', 'User-Agent': UA},
+        method='POST',
+    )
+    try:
+        urllib.request.urlopen(req, timeout=10).read()
+    except (urllib.error.URLError, TimeoutError, OSError):
+        pass
+
+
 def _save_deadline_to_d1(org: str, title: str, url: str, last_date: str) -> None:
     admin_token = os.environ.get('ADMIN_API_TOKEN', '').strip()
     if not admin_token or not last_date:
@@ -526,6 +542,8 @@ def main() -> int:
                     summary = summarize_notice(args.org, args.title[:220], album_urls[0], label, extracted_text=pdf_text)
                     caption = build_frontpage_caption(args.org, args.title[:220], album_urls[0], summary, is_pdf=True)
                     ok = send_pdf_album(token, chat_id, downloaded, caption)
+                    if ok:
+                        _notify_worker_published(args.org)
                     _save_deadline_to_d1(args.org, summary.headline or args.title, album_urls[0], _extract_last_date_iso(pdf_text))
                     print(f'PUBLISHED_VISUAL ok={ok} album_count={len(downloaded)} headline={summary.headline[:80]}')
                     return 0 if ok else 1
@@ -624,6 +642,7 @@ def main() -> int:
         fname = f'{args.org}_{"PDF" if is_pdf else "Notice"}_@examindiano1.png'
         ok = send_photo(token, chat_id, png_path, caption, fname)
         if ok:
+            _notify_worker_published(args.org)
             _save_deadline_to_d1(args.org, summary.headline or args.title, target_url, _extract_last_date_iso(extracted_text))
         print(f'PUBLISHED_VISUAL ok={ok} is_pdf={is_pdf} ai={summary.used_ai} headline={summary.headline[:80]}')
         return 0 if ok else 1
