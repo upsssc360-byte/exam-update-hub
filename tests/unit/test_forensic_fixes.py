@@ -203,6 +203,21 @@ class HybridScannerRegressionTests(unittest.TestCase):
             'https://aai.aero.in/en/careers/recruitment',
         )
 
+    def test_publisher_subprocess_timeouts_are_handled_without_crashing_run(self) -> None:
+        import subprocess
+
+        with mock.patch(
+            'scripts.hybrid_blocked_scanner.subprocess.run',
+            side_effect=subprocess.TimeoutExpired(cmd=['x'], timeout=240),
+        ):
+            self.assertFalse(hbs.publish_album_via_script(
+                'MPPSC', 'Album title', ['https://mppsc.mp.gov.in/a.pdf', 'https://mppsc.mp.gov.in/b.pdf']
+            ))
+            self.assertEqual(
+                hbs.publish_visual_via_script('MPPSC', 'Notice title', 'https://mppsc.mp.gov.in/a.pdf'),
+                'failed',
+            )
+
     def test_gzip_direct_fetch_and_ssc_api_links(self) -> None:
         import gzip
 

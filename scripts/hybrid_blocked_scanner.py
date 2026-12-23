@@ -656,44 +656,52 @@ def discover_via_serper_india(portal_url: str) -> list[tuple[str, str]]:
     return out
 
 
-def publish_album_via_script(org: str, title: str, pdf_urls: list[str]) -> bool:
-    proc = subprocess.run(
-        [
-            sys.executable,
-            '-m',
-            'scripts.publish_pdf_notice',
-            '--org',
-            org,
-            '--title',
-            title,
-            '--url',
-            pdf_urls[0],
-            '--album-urls',
-            json.dumps(pdf_urls[:10]),
-        ],
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=120,
-    )
+def publish_album_via_script(org: str, title: str, pdf_urls: list[str], timeout: int = 240) -> bool:
+    try:
+        proc = subprocess.run(
+            [
+                sys.executable,
+                '-m',
+                'scripts.publish_pdf_notice',
+                '--org',
+                org,
+                '--title',
+                title,
+                '--url',
+                pdf_urls[0],
+                '--album-urls',
+                json.dumps(pdf_urls[:10]),
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired:
+        print(f'Album publisher timed out after {timeout}s for {org}; deferring to next run.')
+        return False
     if proc.returncode == 0 and 'PUBLISHED_VISUAL ok=True' in proc.stdout:
         return True
     if proc.returncode != 0:
         print(f'Album publisher failed for {org}: {proc.stderr[-300:]}')
     return False
 
-def publish_visual_via_script(org: str, title: str, url: str, listed_date: str = '') -> str:
+def publish_visual_via_script(org: str, title: str, url: str, listed_date: str = '', timeout: int = 150) -> str:
     """Return 'published', 'skipped_stale', or 'failed'."""
     cmd = [sys.executable, '-m', 'scripts.publish_pdf_notice', '--org', org, '--title', title, '--url', url]
     if listed_date:
         cmd.extend(['--listed-date', listed_date])
-    proc = subprocess.run(
-        cmd,
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=90,
-    )
+    try:
+        proc = subprocess.run(
+            cmd,
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired:
+        print(f'Visual publisher timed out after {timeout}s for {url}; deferring to next run.')
+        return 'failed'
     out = proc.stdout or ''
     if proc.returncode == 0 and 'PUBLISHED_VISUAL ok=True' in out:
         return 'published'
