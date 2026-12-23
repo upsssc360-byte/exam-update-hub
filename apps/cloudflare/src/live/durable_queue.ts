@@ -879,7 +879,7 @@ export async function getLiveObservabilityMetrics(db: D1Database | undefined, no
     portal_id: string;
     last_checked_at: string | null;
     last_ok_at: string | null;
-    last_status: string | null;
+    last_status: number | string | null;
     last_error: string | null;
     consecutive_failures: number;
     links_found: number;
@@ -908,8 +908,15 @@ export async function getLiveObservabilityMetrics(db: D1Database | undefined, no
   const succeededToday = healthRows
     ? healthRows.filter((r) => (r.last_ok_at ?? '').startsWith(todayIst) && r.consecutive_failures === 0).length
     : null;
+  // live_portal_health.last_status stores the numeric HTTP status (INTEGER), not 'ok'.
+  // Treat a portal as failing only when consecutive_failures > 0 or the actual HTTP
+  // status is an explicit non-2xx/3xx failure. A 200 row with 0 failures is healthy.
   const failedPortals = healthRows
-    ? healthRows.filter((r) => r.consecutive_failures > 0 || (r.last_status && r.last_status !== 'ok'))
+    ? healthRows.filter((r) => {
+        if (Number(r.consecutive_failures ?? 0) > 0) return true;
+        const status = Number(r.last_status ?? 0);
+        return Number.isFinite(status) && status > 0 && (status < 200 || status >= 400);
+      })
     : null;
 
   const queueByStatus: Record<string, number> | null = queueCounts

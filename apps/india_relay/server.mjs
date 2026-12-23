@@ -126,73 +126,93 @@ async function fetchUpstream(targetUrl, redirects = 0) {
   }
   const u = new URL(targetUrl);
   await assertPublicDns(u.hostname);
-  return new Promise((resolve, reject) => {
-    const mod = u.protocol === 'https:' ? https : http;
-    const req = mod.request(
-      u,
-      {
-        method: 'GET',
-        timeout: 20_000,
-        rejectUnauthorized: !INSECURE_TLS_ALLOWLIST.has(u.hostname.toLowerCase()),
-        headers: {
-          'User-Agent': UA,
-          Accept: 'text/html,application/xhtml+xml,application/pdf,*/*;q=0.8',
-          'Accept-Language': 'en-IN,en;q=0.9,hi;q=0.8',
-          'Accept-Encoding': 'gzip, deflate',
+
+  const requestOnce = () =>
+    new Promise((resolve, reject) => {
+      const mod = u.protocol === 'https:' ? https : http;
+      const req = mod.request(
+        u,
+        {
+          method: 'GET',
+          timeout: 20_000,
+          rejectUnauthorized: !INSECURE_TLS_ALLOWLIST.has(u.hostname.toLowerCase()),
+          // Compatibility for official portals still using legacy TLS renegotiation.
+          // Certificate & hostname verification remain fully enforced above.
+          secureOptions: crypto.constants.SSL_OP_LEGACY_SERVER_CONNECT,
+          headers: {
+            'User-Agent': UA,
+            Accept: 'text/html,application/xhtml+xml,application/pdf,*/*;q=0.8',
+            'Accept-Language': 'en-IN,en;q=0.9,hi;q=0.8',
+            'Accept-Encoding': 'gzip, deflate',
+          },
         },
-      },
-      (up) => {
-        const code = up.statusCode || 200;
-        const loc = up.headers.location;
-        if (loc && code >= 300 && code < 400) {
-          up.resume();
-          let nextUrl = '';
-          try {
-            nextUrl = new URL(loc, targetUrl).toString();
-          } catch {
-            return reject(new Error('invalid_redirect_url'));
+        (up) => {
+          const code = up.statusCode || 200;
+          const loc = up.headers.location;
+          if (loc && code >= 300 && code < 400) {
+            up.resume();
+            let nextUrl = '';
+            try {
+              nextUrl = new URL(loc, targetUrl).toString();
+            } catch {
+              return reject(new Error('invalid_redirect_url'));
+            }
+            if (!isAllowedExamUrl(nextUrl)) return reject(new Error('redirect_domain_not_allowed'));
+            return resolve(fetchUpstream(nextUrl, redirects + 1));
           }
-          if (!isAllowedExamUrl(nextUrl)) return reject(new Error('redirect_domain_not_allowed'));
-          return resolve(fetchUpstream(nextUrl, redirects + 1));
-        }
-        const ctype = String(up.headers['content-type'] || 'application/octet-stream');
-        const lastModified = String(up.headers['last-modified'] || '');
-        const isHtml = ctype.toLowerCase().includes('text/html');
-        const cap = isHtml ? MAX_HTML_BYTES : MAX_PDF_BYTES;
-        const chunks = [];
-        let total = 0;
-        let overflowed = false;
-        up.on('data', (c) => {
-          total += c.length;
-          if (total <= cap) {
-            chunks.push(c);
-          } else {
-            overflowed = true;
-          }
-        });
-        up.on('end', () => {
-          if (overflowed) {
-            return resolve({ status: 413, contentType: 'application/json', finalUrl: targetUrl, lastModified: '', body: Buffer.from('{"ok":false,"error":"payload_too_large"}') });
-          }
-          let buf = Buffer.concat(chunks);
-          const enc = String(up.headers['content-encoding'] || '').toLowerCase();
-          try {
-            if (enc.includes('gzip')) buf = zlib.gunzipSync(buf);
-            else if (enc.includes('deflate')) buf = zlib.inflateSync(buf);
-          } catch {
-            // keep raw buffer if server sent malformed encoding
-          }
-          resolve({ status: code, contentType: ctype, finalUrl: targetUrl, lastModified, body: buf });
-        });
-        up.on('error', reject);
-      },
-    );
-    req.on('timeout', () => {
-      req.destroy(new Error('upstream_timeout'));
+          const ctype = String(up.headers['content-type'] || 'application/octet-stream');
+          const lastModified = String(up.headers['last-modified'] || '');
+          const isHtml = ctype.toLowerCase().includes('text/html');
+          const cap = isHtml ? MAX_HTML_BYTES : MAX_PDF_BYTES;
+          const chunks = [];
+          let total = 0;
+          let overflowed = false;
+          up.on('data', (c) => {
+            total += c.length;
+            if (total <= cap) {
+              chunks.push(c);
+            } else {
+              overflowed = true;
+            }
+          });
+          up.on('end', () => {
+            if (overflowed) {
+              return resolve({ status: 413, contentType: 'application/json', finalUrl: targetUrl, lastModified: '', body: Buffer.from('{"ok":false,"error":"payload_too_large"}') });
+            }
+            let buf = Buffer.concat(chunks);
+            const enc = String(up.headers['content-encoding'] || '').toLowerCase();
+            try {
+              if (enc.includes('gzip') || (buf.length >= 2 && buf[0] === 0x1f && buf[1] === 0x8b)) buf = zlib.gunzipSync(buf);
+              else if (enc.includes('deflate')) buf = zlib.inflateSync(buf);
+            } catch {
+              // keep raw buffer if server sent malformed encoding
+            }
+            resolve({ status: code, contentType: ctype, finalUrl: targetUrl, lastModified, body: buf });
+          });
+          up.on('error', reject);
+        },
+      );
+      req.on('timeout', () => {
+        req.destroy(new Error('upstream_timeout'));
+      });
+      req.on('error', reject);
+      req.end();
     });
-    req.on('error', reject);
-    req.end();
-  });
+
+  const transientCodes = new Set(['ECONNRESET', 'ECONNREFUSED', 'EPIPE', 'ETIMEDOUT', 'EAI_AGAIN', 'socket hang up']);
+  let lastErr;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      return await requestOnce();
+    } catch (err) {
+      lastErr = err;
+      const code = err && typeof err === 'object' && 'code' in err ? String(err.code) : '';
+      const msg = err instanceof Error ? err.message : '';
+      if (!transientCodes.has(code) && !transientCodes.has(msg)) throw err;
+      if (attempt === 0) await new Promise((r) => setTimeout(r, 600));
+    }
+  }
+  throw lastErr || new Error('upstream_failed');
 }
 
 const server = http.createServer(async (req, res) => {
@@ -238,6 +258,7 @@ const server = http.createServer(async (req, res) => {
       'Content-Type': out.contentType,
       'X-Final-URL': out.finalUrl,
       ETag: etag,
+      Vary: 'Accept-Encoding',
       'Content-Length': String(finalBody.length),
     };
     if (out.lastModified) headers['Last-Modified'] = out.lastModified;

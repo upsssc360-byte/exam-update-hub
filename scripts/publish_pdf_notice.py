@@ -185,6 +185,11 @@ def _download_official_pdf(
         return None, ''
     req = urllib.request.Request(url, headers={'User-Agent': UA})
     ctx = ssl.create_default_context()
+    # Compatibility for official portals still using legacy TLS renegotiation.
+    # Certificate & hostname verification stay strict unless the host is
+    # explicitly opted in via ALLOW_INSECURE_GOV_HOSTS for a known broken chain.
+    if hasattr(ssl, 'OP_LEGACY_SERVER_CONNECT'):
+        ctx.options |= ssl.OP_LEGACY_SERVER_CONNECT
     insecure_hosts = {h.strip().lower() for h in os.environ.get('ALLOW_INSECURE_GOV_HOSTS', '').split(',') if h.strip()}
     target_host = (urllib.parse.urlsplit(url).hostname or '').lower()
     if target_host in insecure_hosts:
@@ -217,7 +222,7 @@ def _download_official_pdf(
                     if stale_lm:
                         return None, lm_iso
                     raw = r_resp.read(15 * 1024 * 1024)
-                    if 'gzip' in (r_resp.headers.get('Content-Encoding') or '').lower():
+                    if 'gzip' in (r_resp.headers.get('Content-Encoding') or '').lower() or raw[:2] == b'\x1f\x8b':
                         try:
                             raw = gzip.decompress(raw)
                         except (OSError, EOFError):
@@ -239,6 +244,16 @@ def _capture_webpage_screenshot(
     except ImportError:
         return False, url, '', None
 
+    insecure_hosts = {
+        h.strip().lower()
+        for h in os.environ.get('ALLOW_INSECURE_GOV_HOSTS', '').split(',')
+        if h.strip()
+    }
+    target_host = (urllib.parse.urlsplit(url).hostname or '').lower()
+    allow_insecure_https = target_host in insecure_hosts
+    if allow_insecure_https:
+        print(f'PLAYWRIGHT_TLS_INSECURE_OPT_IN host={target_host}', file=sys.stderr)
+
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True)
         try:
@@ -246,7 +261,8 @@ def _capture_webpage_screenshot(
                 viewport={'width': 1280, 'height': 900},
                 device_scale_factor=2,
                 user_agent=UA,
-                ignore_https_errors=False,
+                # Strict by default; insecure browser HTTPS only for explicit opt-in hosts.
+                ignore_https_errors=allow_insecure_https,
             )
             page = context.new_page()
             resp = page.goto(url, wait_until='domcontentloaded', timeout=22000)

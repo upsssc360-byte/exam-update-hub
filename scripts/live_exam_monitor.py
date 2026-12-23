@@ -187,6 +187,9 @@ def fetch_bytes(
         return None
     req = urllib.request.Request(url, headers={'User-Agent': UA})
     ctx = ssl.create_default_context()
+    # Protocol compatibility only; certificate/hostname verification stays strict.
+    if hasattr(ssl, 'OP_LEGACY_SERVER_CONNECT'):
+        ctx.options |= ssl.OP_LEGACY_SERVER_CONNECT
     try:
         with urllib.request.urlopen(req, timeout=timeout, context=ctx) as r:
             if is_official(r.geturl(), allowed_hosts):

@@ -142,11 +142,8 @@ export const ALL_EXAM_PORTALS: readonly ExamPortal[] = [
   {
     "id": "hp_psc",
     "org": "HPPSC",
-    "url": "https://www.hppsc.hp.gov.in/hppsc/",
-    "tier": 3,
-    "sections": [
-      "https://hppsc.hp.gov.in/"
-    ]
+    "url": "https://hppsc.hp.gov.in/",
+    "tier": 3
   },
   {
     "id": "jh_psc",

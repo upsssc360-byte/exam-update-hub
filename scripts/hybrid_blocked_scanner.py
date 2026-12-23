@@ -160,7 +160,7 @@ HYBRID_PORTALS: list[dict] = [
     {'id': 'hr_sssc', 'org': 'HSSC', 'url': 'https://hssc.gov.in/', 'js': False},
     {'id': 'asrb', 'org': 'ASRB', 'url': 'https://www.asrb.org.in/', 'js': False},
     {'id': 'cg_psc', 'org': 'CGPSC', 'url': 'https://psc.cg.gov.in/', 'js': False},
-    {'id': 'hp_psc', 'org': 'HPPSC', 'url': 'https://www.hppsc.hp.gov.in/hppsc/', 'js': False},
+    {'id': 'hp_psc', 'org': 'HPPSC', 'url': 'https://hppsc.hp.gov.in/', 'js': False},
     {'id': 'patna_high_court', 'org': 'Patna High Court', 'url': 'https://patnahighcourt.gov.in/', 'js': False},
     # Verified National Expansion Portals (exact notice-board & careers sections)
     {'id': 'bssc', 'org': 'BSSC', 'url': 'https://bssc.bihar.gov.in/NoticeBoard.htm', 'extra_urls': ['https://bssc.bihar.gov.in/'], 'js': False},
@@ -173,7 +173,7 @@ HYBRID_PORTALS: list[dict] = [
     {'id': 'osssc', 'org': 'OSSSC', 'url': 'https://osssc.gov.in/Public/OSSSC/Default.aspx', 'js': False},
     {'id': 'rbi', 'org': 'RBI Opportunities', 'url': 'https://opportunities.rbi.org.in/Scripts/Vacancies.aspx', 'js': True},
     {'id': 'lic', 'org': 'LIC Careers', 'url': 'https://licindia.in/careers', 'extra_urls': ['https://licindia.in/web/guest/notices'], 'js': True},
-    {'id': 'aai', 'org': 'AAI', 'url': 'https://www.aai.aero/en/careers/recruitment', 'js': True},
+    {'id': 'aai', 'org': 'AAI', 'url': 'https://aai.aero.in/en/careers/recruitment', 'js': True},
     {'id': 'fssai', 'org': 'FSSAI', 'url': 'https://www.fssai.gov.in/jobs@fssai.php', 'js': True},
     {'id': 'drdo_rac', 'org': 'DRDO RAC', 'url': 'https://rac.gov.in/content.php?lang=en&id=39', 'extra_urls': ['https://rac.gov.in/content.php?lang=en&id=62'], 'js': False},
     {'id': 'nvs', 'org': 'NVS', 'url': 'https://navodaya.gov.in/nvs/en/Recruitment/Notification-Vacancies/', 'js': True},
@@ -300,11 +300,41 @@ def _is_insecure_tls_allowed(url: str) -> bool:
 
 def _build_ssl_context(url: str) -> ssl.SSLContext:
     ctx = ssl.create_default_context()
+    # Compatibility with official portals still using legacy TLS renegotiation.
+    # Certificate & hostname verification stay fully enforced unless the host is
+    # explicitly opted in via ALLOW_INSECURE_GOV_HOSTS for a known broken chain.
+    if hasattr(ssl, 'OP_LEGACY_SERVER_CONNECT'):
+        ctx.options |= ssl.OP_LEGACY_SERVER_CONNECT
     if _is_insecure_tls_allowed(url):
         print(f'TLS_INSECURE_OPT_IN host={urllib.parse.urlsplit(url).hostname}')
         ctx.check_hostname = False
         ctx.verify_mode = ssl.CERT_NONE
     return ctx
+
+
+_BAD_HREF_RE = re.compile(r'[\s\x00-\x1f\x7f]')
+
+
+def _is_usable_href(href: str) -> bool:
+    if not href or href.startswith(('#', 'javascript:', 'mailto:', 'tel:', 'data:')):
+        return False
+    return not _BAD_HREF_RE.search(href)
+
+
+def _resolve_official_link(base_url: str, href: str) -> str:
+    """Resolve an href safely, rejecting whitespace/control chars, credentials and non-http(s)."""
+    if not _is_usable_href(href):
+        return ''
+    try:
+        abs_url = urllib.parse.urljoin(base_url, href)
+        parts = urllib.parse.urlsplit(abs_url)
+    except ValueError:
+        return ''
+    if parts.scheme not in ('http', 'https') or not parts.hostname:
+        return ''
+    if parts.username or parts.password or _BAD_HREF_RE.search(abs_url):
+        return ''
+    return abs_url
 
 
 def extract_next_page_urls(html_body: str, base_url: str, max_pages: int = MAX_PAGINATION_PAGES) -> list[str]:
@@ -317,10 +347,12 @@ def extract_next_page_urls(html_body: str, base_url: str, max_pages: int = MAX_P
         if len(out) >= max_pages - 1:
             break
         href = html.unescape((m.group(1) or m.group(2) or m.group(3) or '').strip())
-        if not href or href.startswith(('#', 'javascript:', 'mailto:', 'tel:')):
+        if not _is_usable_href(href):
             continue
         text = re.sub(r'\s+', ' ', html.unescape(re.sub(r'<[^>]+>', ' ', m.group(4)))).strip()
-        abs_url = urllib.parse.urljoin(base_url, href)
+        abs_url = _resolve_official_link(base_url, href)
+        if not abs_url:
+            continue
         l_host = (urllib.parse.urlsplit(abs_url).hostname or '').lower().removeprefix('www.')
         if l_host != base_host or abs_url in seen or PDF_URL_RE.search(abs_url):
             continue
@@ -338,11 +370,19 @@ def _fetch_single_http_page(url: str) -> tuple[int, str]:
             'User-Agent': UA,
             'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
             'Accept-Language': 'en-IN,en;q=0.9,hi;q=0.8',
+            'Accept-Encoding': 'gzip',
         },
     )
     try:
-        with urllib.request.urlopen(req, timeout=6, context=ctx) as resp:
-            return resp.status, resp.read(1_500_000).decode('utf-8', errors='replace')
+        with urllib.request.urlopen(req, timeout=10, context=ctx) as resp:
+            raw = resp.read(1_500_000)
+            enc = (resp.headers.get('Content-Encoding') or '').lower()
+            if 'gzip' in enc or raw[:2] == b'\x1f\x8b':
+                try:
+                    raw = gzip.decompress(raw)
+                except OSError:
+                    pass
+            return resp.status, raw.decode('utf-8', errors='replace')
     except (urllib.error.URLError, TimeoutError, OSError, ssl.SSLError):
         relay_base = os.environ.get('INDIA_RELAY_URL', '').strip().rstrip('/')
         relay_tok = (os.environ.get('INDIA_RELAY_TOKEN') or os.environ.get('ADMIN_API_TOKEN') or '').strip()
@@ -354,8 +394,11 @@ def _fetch_single_http_page(url: str) -> tuple[int, str]:
                 )
                 with urllib.request.urlopen(r_req, timeout=22) as r_resp:
                     raw_b = r_resp.read(1_500_000)
-                    if 'gzip' in (r_resp.headers.get('Content-Encoding') or '').lower():
-                        raw_b = gzip.decompress(raw_b)
+                    if 'gzip' in (r_resp.headers.get('Content-Encoding') or '').lower() or raw_b[:2] == b'\x1f\x8b':
+                        try:
+                            raw_b = gzip.decompress(raw_b)
+                        except OSError:
+                            pass
                     return r_resp.status, raw_b.decode('utf-8', errors='replace')
             except (urllib.error.URLError, TimeoutError, OSError) as r_err:
                 print(f'RELAY_FAIL url={url} err={r_err}')
@@ -367,16 +410,94 @@ def _extract_links_from_html(body: str, page_url: str) -> list[tuple[str, str, s
     links: list[tuple[str, str, str]] = []
     for m in LINK_RE.finditer(body):
         href = html.unescape((m.group(1) or m.group(2) or m.group(3) or '').strip())
-        title = re.sub(r'\s+', ' ', html.unescape(re.sub(r'<[^>]+>', ' ', m.group(4)))).strip()
-        if not href or href.startswith(('#', 'javascript:', 'mailto:', 'tel:')):
+        abs_url = _resolve_official_link(page_url, href)
+        if not abs_url:
             continue
+        title = re.sub(r'\s+', ' ', html.unescape(re.sub(r'<[^>]+>', ' ', m.group(4)))).strip()
         ctx_start = max(0, m.start() - 260)
         ctx_end = min(len(body), m.end() + 260)
         row_text = re.sub(r'\s+', ' ', html.unescape(re.sub(r'<[^>]+>', ' ', body[ctx_start:ctx_end]))).strip()
         listed_date = extract_listing_date_iso(row_text)
-        abs_url = urllib.parse.urljoin(page_url, href)
         links.append((title, abs_url, listed_date))
     return links
+
+
+def build_ssc_attachment_url(raw_path: str) -> str:
+    normalized = (raw_path or '').strip().replace('\\', '/').lstrip('/')
+    if not normalized or any(ord(ch) < 32 or ord(ch) == 127 for ch in normalized):
+        return ''
+    if any(seg == '..' for seg in normalized.split('/')):
+        return ''
+    candidate = normalized if re.match(r'^https?://', normalized, re.I) else f'https://ssc.gov.in/api/attachment/{normalized}'
+    try:
+        parts = urllib.parse.urlsplit(candidate)
+    except ValueError:
+        return ''
+    if parts.scheme != 'https' or (parts.hostname or '').lower() != 'ssc.gov.in':
+        return ''
+    if parts.username or parts.password:
+        return ''
+    safe_path = urllib.parse.quote(parts.path, safe="/:@!$&'()*+,;=-._~%")
+    return urllib.parse.urlunsplit((parts.scheme, parts.netloc, safe_path, parts.query, ''))
+
+
+SSC_API_PARAMS = (
+    'page=1&limit=20&key=createdAt&order=DESC&isPaginationRequired=false'
+    '&isAttachment=true&language=english'
+    '&attributes=id,headline,examId,contentType,startDate,endDate,language,createdAt'
+)
+SSC_API_ENDPOINTS = (
+    f'https://ssc.gov.in/api/general-website/portal/notice-boards?{SSC_API_PARAMS}',
+    f'https://ssc.gov.in/api/general-website/portal/records?{SSC_API_PARAMS}&contentType=results',
+    f'https://ssc.gov.in/api/general-website/portal/records?{SSC_API_PARAMS}&contentType=answer-key',
+    f'https://ssc.gov.in/api/general-website/portal/records?{SSC_API_PARAMS}&contentType=tentative-vacancy',
+)
+
+
+def _ist_date_from_iso(ts: str) -> str:
+    if not ts:
+        return ''
+    try:
+        dt = datetime.fromisoformat(str(ts).replace('Z', '+00:00'))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=UTC)
+        return (dt.astimezone(UTC) + timedelta(hours=5, minutes=30)).date().isoformat()
+    except (TypeError, ValueError):
+        text = str(ts)
+        return text[:10] if re.match(r'^\d{4}-\d{2}-\d{2}', text) else ''
+
+
+def fetch_ssc_api_links() -> list[tuple[str, str, str]]:
+    """Fetch verified SSC Angular JSON endpoints and map PDF attachments to official URLs."""
+    out: list[tuple[str, str, str]] = []
+    for api_url in SSC_API_ENDPOINTS:
+        st, body = _fetch_single_http_page(api_url)
+        if st != 200 or not body:
+            continue
+        try:
+            payload = json.loads(body)
+        except json.JSONDecodeError:
+            continue
+        items = payload if isinstance(payload, list) else (payload.get('data') if isinstance(payload, dict) else None)
+        if not isinstance(items, list):
+            continue
+        for it in items[:30]:
+            if not isinstance(it, dict):
+                continue
+            title = re.sub(r'\s+', ' ', html.unescape(re.sub(r'<[^>]+>', ' ', str(it.get('headline') or '')))).strip()
+            if not title:
+                continue
+            listed_date = _ist_date_from_iso(str(it.get('createdAt') or ''))
+            attachments = it.get('attachments')
+            if not isinstance(attachments, list):
+                continue
+            for att in attachments:
+                if not isinstance(att, dict):
+                    continue
+                abs_url = build_ssc_attachment_url(str(att.get('path') or att.get('url') or ''))
+                if abs_url:
+                    out.append((title, abs_url, listed_date))
+    return out
 
 
 def fetch_http_links(url: str, *, follow_pagination: bool = True) -> tuple[int, list[tuple[str, str, str]]]:
@@ -392,24 +513,46 @@ def fetch_http_links(url: str, *, follow_pagination: bool = True) -> tuple[int, 
     return status, links
 
 
-def fetch_playwright_links(browser, url: str) -> tuple[int, list[tuple[str, str, str]]]:
+def fetch_playwright_links(
+    browser,
+    url: str,
+    timeout_ms: int = 12000,
+    settle_ms: int = 1200,
+) -> tuple[int, list[tuple[str, str, str]]]:
     allow_insecure = _is_insecure_tls_allowed(url)
     if allow_insecure:
         print(f'PLAYWRIGHT_TLS_INSECURE_OPT_IN host={urllib.parse.urlsplit(url).hostname}')
     page = browser.new_page(user_agent=UA, ignore_https_errors=allow_insecure)
+
+    def _route_handler(route) -> None:
+        try:
+            if route.request.resource_type in ('image', 'media', 'font'):
+                route.abort()
+            else:
+                route.continue_()
+        except Exception:  # noqa: BLE001
+            pass
+
     try:
-        resp = page.goto(url, wait_until='domcontentloaded', timeout=18000)
-        page.wait_for_timeout(2000)
+        page.route('**/*', _route_handler)
+        resp = page.goto(url, wait_until='domcontentloaded', timeout=timeout_ms)
+        page.wait_for_timeout(settle_ms)
         status = resp.status if resp else 200
         raw = page.eval_on_selector_all(
             'a[href]',
             'els => els.map(e => { const row = e.closest("tr, li, article, .notice-item, .list-group-item") || e.parentElement; return { text: (e.innerText || e.getAttribute("title") || "").replace(/\\s+/g, " ").trim(), href: e.href || "", row: ((row && row.innerText) || "").replace(/\\s+/g, " ").trim().slice(0, 400) }; })',
         )
-        links = [
-            (str(it.get('text', '')).strip(), str(it.get('href', '')).strip(), extract_listing_date_iso(str(it.get('row', ''))))
-            for it in raw
-            if it.get('href') and not str(it.get('href')).startswith(('javascript:', 'mailto:', 'tel:'))
-        ]
+        links: list[tuple[str, str, str]] = []
+        for it in raw:
+            raw_href = str(it.get('href', '')).strip()
+            abs_url = _resolve_official_link(url, raw_href) if raw_href else ''
+            if not abs_url:
+                continue
+            links.append((
+                str(it.get('text', '')).strip(),
+                abs_url,
+                extract_listing_date_iso(str(it.get('row', ''))),
+            ))
         return status, links
     except Exception as e:  # noqa: BLE001
         print(f'Playwright fetch failed for {url}: {e}')
@@ -576,10 +719,17 @@ def main() -> int:
         print('Missing ADMIN_API_TOKEN or TELEGRAM_EXAM_ALERT_BOT_TOKEN.')
         return 1
 
+    try:
+        budget_seconds = int(os.environ.get('HYBRID_SCAN_BUDGET_SECONDS', '1080'))
+    except ValueError:
+        budget_seconds = 1080
+    deadline = time.monotonic() + max(60, budget_seconds)
+
     from playwright.sync_api import sync_playwright
 
     total_published = 0
     total_seeded = 0
+    processed_portals = 0
 
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True)
@@ -587,20 +737,28 @@ def main() -> int:
             portals_order = list(HYBRID_PORTALS)
             random.shuffle(portals_order)
             for portal in portals_order:
+                if time.monotonic() >= deadline:
+                    print(f'HYBRID_BUDGET_EXHAUSTED after {processed_portals} portals; deferring remaining to next run.')
+                    break
+                processed_portals += 1
                 pid = portal['id']
                 org = portal['org']
                 urls = [portal['url'], *portal.get('extra_urls', [])]
                 auto_sections: list[str] = []
-                raw_links: list[tuple[str, str]] = []
+                raw_links: list[tuple[str, ...]] = []
                 best_status = 0
+                is_js = bool(portal['js'])
+                settle_ms = 1200 if pid in ('ssc', 'aai', 'fssai', 'nvs', 'up_essc') else 900
 
                 for u in urls:
-                    if portal['js']:
-                        st, links = fetch_playwright_links(browser, u)
+                    if time.monotonic() >= deadline:
+                        break
+                    if is_js:
+                        st, links = fetch_playwright_links(browser, u, timeout_ms=12000, settle_ms=settle_ms)
                     else:
                         st, links = fetch_http_links(u)
-                        if st == 0 or len(links) < 3:
-                            st2, links2 = fetch_playwright_links(browser, u)
+                        if (st == 0 or len(links) < 3) and time.monotonic() < deadline:
+                            st2, links2 = fetch_playwright_links(browser, u, timeout_ms=10000, settle_ms=900)
                             if len(links2) > len(links):
                                 st, links = st2, links2
                     if st == 200:
@@ -608,6 +766,14 @@ def main() -> int:
                     elif best_status == 0:
                         best_status = st
                     raw_links.extend(links)
+
+                # SSC Angular portal: verified JSON API returns direct PDF attachment paths even if SPA JS is slow.
+                if pid == 'ssc' and time.monotonic() < deadline:
+                    api_links = fetch_ssc_api_links()
+                    if api_links:
+                        raw_links.extend(api_links)
+                        if best_status == 0:
+                            best_status = 200
 
                 if raw_links and not portal.get('extra_urls'):
                     base_host = urllib.parse.urlsplit(portal['url']).netloc.lower().removeprefix('www.')
@@ -623,13 +789,21 @@ def main() -> int:
                             seen_sec.add(link_u)
                             auto_sections.append(link_u)
                     for sec_u in auto_sections:
-                        _, links_s = fetch_playwright_links(browser, sec_u) if portal['js'] else fetch_http_links(sec_u)
+                        if time.monotonic() >= deadline:
+                            break
+                        _, links_s = (
+                            fetch_playwright_links(browser, sec_u, timeout_ms=10000, settle_ms=800)
+                            if is_js
+                            else fetch_http_links(sec_u)
+                        )
                         if links_s:
                             raw_links.extend(links_s)
 
-                if not raw_links:
+                if not raw_links and time.monotonic() < deadline:
                     seen_hosts: set[str] = set()
                     for cand_u in urls:
+                        if time.monotonic() >= deadline:
+                            break
                         h = urllib.parse.urlsplit(cand_u).netloc.lower().removeprefix('www.')
                         if not h or h in seen_hosts:
                             continue
@@ -640,6 +814,10 @@ def main() -> int:
                             best_status = 200
                     if raw_links:
                         print(f'[{pid}] Serper India official discovery found {len(raw_links)} links')
+
+                if time.monotonic() >= deadline and not raw_links:
+                    print(f'[{pid}] Budget exhausted before scan completed; deferring.')
+                    continue
 
                 if not raw_links:
                     sync_api(admin_token, {
@@ -757,40 +935,53 @@ def main() -> int:
                 if total_published >= 4:
                     print(f'[{pid}] Anti-spam cap reached (4 posts/run); deferring remaining {len(fresh_unseen)} notices to next run.')
                     break
+                if time.monotonic() >= deadline:
+                    print(f'[{pid}] Scan budget reached before publishing; deferring {len(fresh_unseen)} fresh notices to next run.')
+                    continue
                 batch = fresh_unseen[:10]
                 pdf_batch = [it for it in batch if PDF_URL_RE.search(it['url'])]
                 non_pdf_batch = [it for it in batch if not PDF_URL_RE.search(it['url'])]
 
-                def _human_pace_sleep(published_so_far: int, portal_label: str) -> None:
+                def _human_pace_sleep(published_so_far: int, portal_label: str) -> bool:
+                    """Return True only when it is safe to publish right now without violating anti-ban pacing or the scan budget."""
+                    if time.monotonic() >= deadline:
+                        return False
                     if published_so_far > 0:
                         delay = random.uniform(65.0, 95.0)
+                        if deadline - time.monotonic() < delay + 15.0:
+                            print(f'[{portal_label}] Insufficient scan budget for human pacing; deferring next publish.')
+                            return False
                         print(f'[{portal_label}] Anti-ban human pacing: sleeping {delay:.1f}s before next post...')
                         time.sleep(delay)
+                    return time.monotonic() < deadline
 
+                portal_published_this_run = 0
                 if len(pdf_batch) >= 2:
-                    _human_pace_sleep(total_published, pid)
-                    if publish_album_via_script(org, pdf_batch[0]['title'], [it['url'] for it in pdf_batch]):
+                    if _human_pace_sleep(total_published, pid) and publish_album_via_script(org, pdf_batch[0]['title'], [it['url'] for it in pdf_batch]):
                         for it in pdf_batch:
                             published_records.append({'title': it['title'], 'url': it['url'], 'kind': 'url'})
                         total_published += 1
+                        portal_published_this_run += 1
                 else:
                     for it in pdf_batch:
                         if total_published >= 4:
                             break
-                        _human_pace_sleep(total_published, pid)
+                        if not _human_pace_sleep(total_published, pid):
+                            break
                         res_state = publish_visual_via_script(org, it['title'], it['url'], it.get('listed_date', ''))
                         if res_state == 'published':
                             published_records.append({'title': it['title'], 'url': it['url'], 'kind': 'url'})
                             total_published += 1
+                            portal_published_this_run += 1
                             break  # Fair rotation: max 1 post per portal per run so all portals get turns
                         elif res_state == 'skipped_stale':
                             published_records.append({'title': it['title'], 'url': it['url'], 'kind': 'stale_old'})
 
-                portal_published_this_run = 1 if (len(pdf_batch) >= 2 and total_published > 0) else 0
                 for item in non_pdf_batch[:2]:
                     if total_published >= 4 or portal_published_this_run >= 1:
                         break
-                    _human_pace_sleep(total_published, pid)
+                    if not _human_pace_sleep(total_published, pid):
+                        break
                     res_state = publish_visual_via_script(org, item['title'], item['url'], item.get('listed_date', ''))
                     if res_state == 'published':
                         published_records.append({'title': item['title'], 'url': item['url'], 'kind': 'url'})

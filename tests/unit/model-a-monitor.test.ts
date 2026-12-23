@@ -1,13 +1,16 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   buildTelegramCaption,
   canonicalTopicKey,
   cleanRawTitle,
+  fetchExtraApiLinks,
   isGenericAnchor,
+  isOfficialUrl,
   isSleepHoursIst,
   isStalePreTodayNotice,
   parseSummaryJson,
   selectPortalsForMinute,
+  sscApiAttachmentUrl,
 } from '../../apps/cloudflare/src/live/model_a_monitor';
 import {
   PACING_CONFIG,
@@ -155,6 +158,63 @@ describe('Model A Cloudflare Real-Time Monitor', () => {
     expect(canonicalizeNoticeUrl('https://ssc.gov.in/notice.pdf?utm_source=x&id=42#top')).toBe(
       'https://ssc.gov.in/notice.pdf?id=42',
     );
+  });
+
+  it('accepts AAI official SPA host and normalizes SSC API attachment paths', () => {
+    expect(isOfficialUrl('https://aai.aero.in/en/careers/recruitment')).toBe(true);
+    expect(isOfficialUrl('https://www.aai.aero/en/careers/recruitment')).toBe(true);
+    expect(isOfficialUrl('https://evil.example/aai.aero.in')).toBe(false);
+
+    expect(sscApiAttachmentUrl('uploads\\masterData\\NoticeBoards\\result_writeup_18122026.pdf')).toBe(
+      'https://ssc.gov.in/api/attachment/uploads/masterData/NoticeBoards/result_writeup_18122026.pdf',
+    );
+    expect(sscApiAttachmentUrl('uploads\\masterData\\NoticeBoards\\SSA DoPT LDCE 2025 CBE Writeup.pdf')).toBe(
+      'https://ssc.gov.in/api/attachment/uploads/masterData/NoticeBoards/SSA%20DoPT%20LDCE%202025%20CBE%20Writeup.pdf',
+    );
+    expect(sscApiAttachmentUrl('https://evil.example/x.pdf')).toBeNull();
+    expect(sscApiAttachmentUrl('uploads/../../x.pdf')).toBeNull();
+  });
+
+  it('fetches SSC notice-board JSON API and maps attachments to official PDF URLs', async () => {
+    const requested: string[] = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      requested.push(url);
+      if (url.includes('/portal/notice-boards')) {
+        return new Response(
+          JSON.stringify({
+            statusCode: '200',
+            data: [
+              {
+                headline: 'Combined Graduate Level Examination 2026 Result',
+                createdAt: '2026-12-22T09:00:00.000Z',
+                attachments: [{ path: 'uploads\\masterData\\NoticeBoards\\result_writeup_18122026.pdf' }],
+              },
+            ],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      return new Response(JSON.stringify({ statusCode: '200', data: [] }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const out = await fetchExtraApiLinks({ id: 'ssc', org: 'SSC', url: 'https://ssc.gov.in/home/notice-board', tier: 1 });
+      expect(out).toEqual([
+        {
+          title: 'Combined Graduate Level Examination 2026 Result',
+          absUrl: 'https://ssc.gov.in/api/attachment/uploads/masterData/NoticeBoards/result_writeup_18122026.pdf',
+        },
+      ]);
+      expect(requested.some((u) => u.includes('/portal/notice-boards?') && !u.includes('contentType='))).toBe(true);
+      expect(requested.some((u) => u.includes('contentType=results'))).toBe(true);
+      expect(requested.some((u) => u.includes('/api/general-website/notice-board?'))).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('F-12: discovers bounded same-domain pagination links up to maxPages', () => {

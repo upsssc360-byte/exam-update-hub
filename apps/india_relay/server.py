@@ -99,6 +99,11 @@ def _verify_bearer_token(auth_header: str, expected: str) -> bool:
 
 def _build_ssl_context_for_host(host: str) -> ssl.SSLContext:
     ctx = ssl.create_default_context()
+    # Compatibility for official portals still using legacy TLS renegotiation.
+    # Hostname/certificate verification remains fully enforced unless the host
+    # is explicitly allowlisted for insecure TLS via ALLOW_INSECURE_GOV_HOSTS.
+    if hasattr(ssl, 'OP_LEGACY_SERVER_CONNECT'):
+        ctx.options |= ssl.OP_LEGACY_SERVER_CONNECT
     if host in INSECURE_TLS_ALLOWLIST:
         print(f'TLS_EXCEPTION host={host}', flush=True)
         ctx.check_hostname = False
@@ -141,7 +146,7 @@ def fetch_upstream_safe(
                 ctype = resp.headers.get('Content-Type') or 'application/octet-stream'
                 enc = (resp.headers.get('Content-Encoding') or '').lower()
                 data = resp.read(MAX_BYTES)
-                if 'gzip' in enc:
+                if 'gzip' in enc or (len(data) >= 2 and data[0] == 0x1F and data[1] == 0x8B):
                     try:
                         data = gzip.decompress(data)
                     except OSError:

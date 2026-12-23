@@ -60,6 +60,9 @@ def send_telegram_admin(token: str, text: str, buttons: list[list[dict[str, str]
 
 def probe_replacement_url(portal_url: str) -> str | None:
     ctx = ssl.create_default_context()
+    # Protocol compatibility only; certificate/hostname verification stays strict.
+    if hasattr(ssl, 'OP_LEGACY_SERVER_CONNECT'):
+        ctx.options |= ssl.OP_LEGACY_SERVER_CONNECT
     try:
         parsed = urllib.parse.urlsplit(portal_url)
         origin = f'{parsed.scheme}://{parsed.netloc}'

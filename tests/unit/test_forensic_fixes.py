@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import ssl
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -94,11 +95,13 @@ class IndiaRelaySecurityTests(unittest.TestCase):
         data = json.loads(allowlist_path.read_text(encoding='utf-8'))
         self.assertIn('allowed_suffixes', data)
         self.assertIn('.gov.in', data['allowed_suffixes'])
+        self.assertIn('aai.aero.in', data['allowed_suffixes'])
 
         # Allowed official domains
         self.assertTrue(relay_py.is_allowed_exam_url('https://upsssc.gov.in/AllNotifications.aspx'))
         self.assertTrue(relay_py.is_allowed_exam_url('https://ssc.gov.in/home/notice-board'))
         self.assertTrue(relay_py.is_allowed_exam_url('https://www.ibps.in/index.php/crp-updates/'))
+        self.assertTrue(relay_py.is_allowed_exam_url('https://aai.aero.in/en/careers/recruitment'))
 
         # SSRF / unsafe URLs must be rejected
         for bad_url in (
@@ -162,9 +165,93 @@ class HybridScannerRegressionTests(unittest.TestCase):
             os.environ.pop('ALLOW_INSECURE_GOV_HOSTS', None)
             ctx = hbs._build_ssl_context('https://upsssc.gov.in/Default.aspx')
             self.assertTrue(ctx.check_hostname)
+            self.assertEqual(ctx.verify_mode, ssl.CERT_REQUIRED)
+            # Legacy TLS renegotiation compatibility is protocol-only; cert verification stays strict.
+            if hasattr(ssl, 'OP_LEGACY_SERVER_CONNECT'):
+                self.assertTrue(ctx.options & ssl.OP_LEGACY_SERVER_CONNECT)
         with mock.patch.dict(os.environ, {'ALLOW_INSECURE_GOV_HOSTS': 'upsssc.gov.in'}):
             ctx = hbs._build_ssl_context('https://upsssc.gov.in/Default.aspx')
             self.assertFalse(ctx.check_hostname)
+            self.assertEqual(ctx.verify_mode, ssl.CERT_NONE)
+
+    def test_invalid_hrefs_with_spaces_rejected_and_ssc_urls_built_safely(self) -> None:
+        html_doc = (
+            '<a href="/other recruitment bodies">Recruitment Bodies</a>'
+            '<a href="/valid_notice.pdf">Valid Recruitment Notice 2026 PDF</a>'
+            '<a href="javascript:void(0)">Recruitment</a>'
+        )
+        links = hbs._extract_links_from_html(html_doc, 'https://psc.uk.gov.in/')
+        self.assertEqual([link[1] for link in links], ['https://psc.uk.gov.in/valid_notice.pdf'])
+
+        self.assertEqual(
+            hbs.build_ssc_attachment_url('uploads\\masterData\\NoticeBoards\\result_writeup_18122026.pdf'),
+            'https://ssc.gov.in/api/attachment/uploads/masterData/NoticeBoards/result_writeup_18122026.pdf',
+        )
+        self.assertEqual(
+            hbs.build_ssc_attachment_url('uploads\\masterData\\NoticeBoards\\SSA DoPT LDCE 2025 CBE Writeup.pdf'),
+            'https://ssc.gov.in/api/attachment/uploads/masterData/NoticeBoards/SSA%20DoPT%20LDCE%202025%20CBE%20Writeup.pdf',
+        )
+        self.assertEqual(hbs.build_ssc_attachment_url('https://evil.example/x.pdf'), '')
+        self.assertEqual(hbs.build_ssc_attachment_url('uploads/../../x.pdf'), '')
+        # Updated known-broken/redirected portal endpoints.
+        self.assertEqual(
+            next(p['url'] for p in hbs.HYBRID_PORTALS if p['id'] == 'hp_psc'),
+            'https://hppsc.hp.gov.in/',
+        )
+        self.assertEqual(
+            next(p['url'] for p in hbs.HYBRID_PORTALS if p['id'] == 'aai'),
+            'https://aai.aero.in/en/careers/recruitment',
+        )
+
+    def test_gzip_direct_fetch_and_ssc_api_links(self) -> None:
+        import gzip
+
+        class FakeGzipResp:
+            status = 200
+            headers = {'Content-Encoding': 'gzip', 'Content-Type': 'application/json'}
+
+            def __init__(self, payload: bytes):
+                self._payload = payload
+
+            def read(self, _n: int = -1) -> bytes:
+                return self._payload
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        notice_payload = json.dumps({
+            'statusCode': '200',
+            'data': [{
+                'headline': 'Combined Graduate Level Examination 2026 Result',
+                'createdAt': '2026-12-22T20:00:00.000Z',
+                'attachments': [{'path': 'uploads\\masterData\\NoticeBoards\\result_writeup_18122026.pdf'}],
+            }],
+        }).encode('utf-8')
+
+        def fake_urlopen(req, timeout=0, context=None):  # noqa: ANN001, ARG001
+            url = req.full_url if hasattr(req, 'full_url') else str(req)
+            if 'notice-boards' in url:
+                return FakeGzipResp(gzip.compress(notice_payload))
+            return FakeGzipResp(gzip.compress(b'{"statusCode":"200","data":[]}'))
+
+        with mock.patch('scripts.hybrid_blocked_scanner.urllib.request.urlopen', side_effect=fake_urlopen):
+            status, body = hbs._fetch_single_http_page(
+                'https://ssc.gov.in/api/general-website/portal/notice-boards?page=1'
+            )
+            self.assertEqual(status, 200)
+            self.assertIn('Combined Graduate Level', body)
+            links = hbs.fetch_ssc_api_links()
+        self.assertEqual(
+            links,
+            [(
+                'Combined Graduate Level Examination 2026 Result',
+                'https://ssc.gov.in/api/attachment/uploads/masterData/NoticeBoards/result_writeup_18122026.pdf',
+                '2026-12-23',  # 20:00 UTC = 01:30 IST next day
+            )],
+        )
 
 
 class PublishPdfNoticeHardeningTests(unittest.TestCase):
@@ -191,7 +278,11 @@ class PublishPdfNoticeHardeningTests(unittest.TestCase):
     def test_strict_tls_default_and_retry_logic_in_publisher(self) -> None:
         pub_src = (ROOT / 'scripts' / 'publish_pdf_notice.py').read_text(encoding='utf-8')
         self.assertIn('ALLOW_INSECURE_GOV_HOSTS', pub_src)
-        self.assertIn('ignore_https_errors=False', pub_src)
+        self.assertIn('OP_LEGACY_SERVER_CONNECT', pub_src)
+        self.assertIn('allow_insecure_https', pub_src)
+        self.assertIn('ignore_https_errors=allow_insecure_https', pub_src)
+        live_src = (ROOT / 'scripts' / 'live_exam_monitor.py').read_text(encoding='utf-8')
+        self.assertIn('OP_LEGACY_SERVER_CONNECT', live_src)
         self.assertIn('retry_after', pub_src)
         self.assertIn('--notice-id', pub_src)
         self.assertEqual(ppn._strip_html_tags('<b>Hello</b> <a href="x">World</a>'), 'Hello World')
@@ -532,3 +623,20 @@ class IndiaRelayHardenedSecurityTests(unittest.TestCase):
                 relay_py.fetch_upstream_safe('https://ssc.gov.in/home')
             self.assertIn('redirect_domain_not_allowed', str(ctx2.exception))
             self.assertEqual(fake_opener.open.call_count, 1)
+
+    def test_relay_legacy_tls_compat_keeps_certificate_verification(self) -> None:
+        mjs = (ROOT / 'apps' / 'india_relay' / 'server.mjs').read_text(encoding='utf-8')
+        self.assertIn('SSL_OP_LEGACY_SERVER_CONNECT', mjs)
+        self.assertIn('rejectUnauthorized', mjs)
+        self.assertIn('aai.aero.in', (ROOT / 'apps' / 'india_relay' / 'allowlist.json').read_text(encoding='utf-8'))
+
+        with mock.patch.object(relay_py, 'INSECURE_TLS_ALLOWLIST', frozenset()):
+            ctx = relay_py._build_ssl_context_for_host('hppsc.hp.gov.in')
+            self.assertTrue(ctx.check_hostname)
+            self.assertEqual(ctx.verify_mode, ssl.CERT_REQUIRED)
+            if hasattr(ssl, 'OP_LEGACY_SERVER_CONNECT'):
+                self.assertTrue(ctx.options & ssl.OP_LEGACY_SERVER_CONNECT)
+        with mock.patch.object(relay_py, 'INSECURE_TLS_ALLOWLIST', frozenset({'upsssc.gov.in'})):
+            ctx2 = relay_py._build_ssl_context_for_host('upsssc.gov.in')
+            self.assertFalse(ctx2.check_hostname)
+            self.assertEqual(ctx2.verify_mode, ssl.CERT_NONE)

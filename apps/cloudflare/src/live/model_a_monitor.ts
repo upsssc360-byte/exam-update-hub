@@ -162,6 +162,7 @@ const ALLOWED_HOSTS: ReadonlySet<string> = new Set([
   'westbengalssc.com',
   'licindia.in',
   'aai.aero',
+  'aai.aero.in',
 ]);
 
 const MONTH_MAP: Readonly<Record<string, number>> = {
@@ -629,7 +630,9 @@ async function fetchWithTimeout(url: string, timeoutMs = 12000): Promise<Respons
   }
   if (activeRelayUrl && activeRelayToken) {
     const rCtrl = new AbortController();
-    const rTimer = setTimeout(() => rCtrl.abort(), 16_000);
+    // Relay upstream timeout is 20s; keep the Worker abort slightly above it so
+    // the relay can return a structured error/response instead of being cut off.
+    const rTimer = setTimeout(() => rCtrl.abort(), 21_000);
     try {
       const rResp = await fetch(`${activeRelayUrl}/fetch?url=${encodeURIComponent(url)}`, {
         headers: { Authorization: `Bearer ${activeRelayToken}`, 'User-Agent': UA },
@@ -1070,7 +1073,28 @@ async function aiReviewBorderlineLinks(
   return important;
 }
 
-async function fetchExtraApiLinks(portal: ExamPortal): Promise<Array<{ title: string; absUrl: string }>> {
+/**
+ * Normalize an SSC portal API attachment path into an official, HTTPS-only
+ * attachment URL. SSC API paths look like `uploads\masterData\NoticeBoards\x.pdf`
+ * and may contain spaces, which URL() safely percent-encodes.
+ */
+export function sscApiAttachmentUrl(rawPath: string): string | null {
+  const normalized = String(rawPath ?? '').trim().replace(/\\/g, '/').replace(/^\/+/, '');
+  if (!normalized || /[\x00-\x1f\x7f]/.test(normalized)) return null;
+  if (normalized.split('/').some((seg) => seg === '..')) return null;
+  try {
+    const candidate = /^https?:\/\//i.test(normalized)
+      ? normalized
+      : `https://ssc.gov.in/api/attachment/${normalized}`;
+    const u = new URL(candidate);
+    if (u.protocol !== 'https:' || u.hostname.toLowerCase() !== 'ssc.gov.in') return null;
+    return u.toString();
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchExtraApiLinks(portal: ExamPortal): Promise<Array<{ title: string; absUrl: string }>> {
   const out: Array<{ title: string; absUrl: string }> = [];
   if (portal.id === 'ibps') {
     const wpUrls = [
@@ -1095,26 +1119,33 @@ async function fetchExtraApiLinks(portal: ExamPortal): Promise<Array<{ title: st
       }
     }
   } else if (portal.id === 'ssc') {
+    // Real SSC Angular API endpoints (verified live 2026-12-23).
+    // Omit `contentType` for notice-boards; records requires contentType=results|answer-key|tentative-vacancy.
+    const sscParams =
+      'page=1&limit=20&key=createdAt&order=DESC&isPaginationRequired=false&isAttachment=true&language=english&attributes=id,headline,examId,contentType,startDate,endDate,language,createdAt';
     const sscUrls = [
-      'https://ssc.gov.in/api/general-website/notice-board?page=1&limit=15',
-      'https://ssc.gov.in/api/general-website/notice-boards?page=1&limit=15',
+      `https://ssc.gov.in/api/general-website/portal/notice-boards?${sscParams}`,
+      `https://ssc.gov.in/api/general-website/portal/records?${sscParams}&contentType=results`,
+      `https://ssc.gov.in/api/general-website/portal/records?${sscParams}&contentType=answer-key`,
+      `https://ssc.gov.in/api/general-website/portal/records?${sscParams}&contentType=tentative-vacancy`,
     ];
     for (const apiUrl of sscUrls) {
       const resp = await fetchWithTimeout(apiUrl, 8000);
       if (!resp) continue;
       try {
-        const body = (await resp.json()) as Record<string, unknown>;
-        const arr = (Array.isArray(body) ? body : (body.data ?? body.results ?? body.notices ?? [])) as Array<Record<string, unknown>>;
-        if (!Array.isArray(arr)) continue;
-        for (const it of arr) {
-          const title = String(it.headline ?? it.title ?? it.subject ?? it.name ?? '').replace(/\s+/g, ' ').trim();
-          const rawUrl = String(it.url ?? it.fileUrl ?? it.pdfUrl ?? it.attachment ?? it.link ?? '').trim();
-          if (!title || !rawUrl) continue;
-          try {
-            const abs = new URL(rawUrl, 'https://ssc.gov.in/').toString();
-            if (isOfficialUrl(abs)) out.push({ title, absUrl: abs });
-          } catch {
-            continue;
+        const body = (await resp.json()) as { data?: unknown } | unknown[];
+        const arr = (Array.isArray(body) ? body : Array.isArray(body.data) ? body.data : []) as Array<Record<string, unknown>>;
+        for (const it of arr.slice(0, 30)) {
+          const title = decodeBasicEntities(String(it.headline ?? '').replace(/<[^>]+>/g, ' '))
+            .replace(/\s+/g, ' ')
+            .trim();
+          if (!title) continue;
+          const attachments = Array.isArray(it.attachments)
+            ? (it.attachments as Array<Record<string, unknown>>)
+            : [];
+          for (const att of attachments) {
+            const abs = sscApiAttachmentUrl(String(att.path ?? att.url ?? ''));
+            if (abs && isOfficialUrl(abs)) out.push({ title, absUrl: abs });
           }
         }
       } catch {
