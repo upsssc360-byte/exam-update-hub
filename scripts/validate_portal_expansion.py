@@ -65,7 +65,7 @@ PROTECTED_PORTAL_SNAPSHOT: tuple[tuple[str, str, str, int], ...] = (
     ('mp_psc', 'MPPSC', 'https://mppsc.mp.gov.in/', 2),
     ('rj_psc', 'RPSC', 'https://rpsc.rajasthan.gov.in/', 2),
     ('up_psc', 'UPPSC', 'https://uppsc.up.nic.in/', 1),
-    ('up_sssc', 'UPSSSC', 'https://upsssc.gov.in/AllNotifications.aspx', 1),
+    ('up_sssc', 'UPSSSC', 'https://upsssc.gov.in/Default.aspx', 1),
     ('up_prpb', 'UPPRPB', 'https://uppbpb.gov.in/home/notice', 1),
     ('up_deled', 'UP D.El.Ed', 'https://updeled.gov.in/DefaultDELED.aspx', 1),
     ('up_essc', 'UPESSC', 'https://apply.upessc.org/', 1),

@@ -170,16 +170,17 @@ export const ALL_EXAM_PORTALS: readonly ExamPortal[] = [
     "tier": 1,
     "sections": [
       "https://uppsc.up.nic.in/OuterPages/NoticeAlert.aspx",
+      "https://uppsc.up.nic.in/CandidatePages/Notifications.aspx",
       "https://uppsc.up.nic.in/CandidatePages/Result/Results.aspx"
     ]
   },
   {
     "id": "up_sssc",
     "org": "UPSSSC",
-    "url": "https://upsssc.gov.in/AllNotifications.aspx",
+    "url": "https://upsssc.gov.in/Default.aspx",
     "tier": 1,
     "sections": [
-      "https://upsssc.gov.in/Default.aspx",
+      "https://upsssc.gov.in/AllNotifications.aspx",
       "https://upsssc.gov.in/"
     ]
   },

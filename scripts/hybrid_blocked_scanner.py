@@ -142,6 +142,31 @@ HYBRID_PORTALS: list[dict] = [
         'js': False,
     },
     {
+        'id': 'up_psc',
+        'org': 'UPPSC',
+        'url': 'https://uppsc.up.nic.in/',
+        'extra_urls': [
+            'https://uppsc.up.nic.in/OuterPages/NoticeAlert.aspx',
+            'https://uppsc.up.nic.in/CandidatePages/Notifications.aspx',
+            'https://uppsc.up.nic.in/CandidatePages/Result/Results.aspx',
+        ],
+        'js': False,
+    },
+    {
+        'id': 'up_prpb',
+        'org': 'UPPRPB',
+        'url': 'https://uppbpb.gov.in/home/notice',
+        'extra_urls': ['https://uppbpb.gov.in/'],
+        'js': False,
+    },
+    {
+        'id': 'up_deled',
+        'org': 'UP D.El.Ed',
+        'url': 'https://updeled.gov.in/DefaultDELED.aspx',
+        'extra_urls': ['https://updeled.gov.in/'],
+        'js': False,
+    },
+    {
         'id': 'up_essc',
         'org': 'UPESSC',
         'url': 'https://apply.upessc.org/',
@@ -179,6 +204,25 @@ HYBRID_PORTALS: list[dict] = [
     {'id': 'drdo_rac', 'org': 'DRDO RAC', 'url': 'https://rac.gov.in/content.php?lang=en&id=39', 'extra_urls': ['https://rac.gov.in/content.php?lang=en&id=62'], 'js': False},
     {'id': 'nvs', 'org': 'NVS', 'url': 'https://navodaya.gov.in/nvs/en/Recruitment/Notification-Vacancies/', 'js': True},
 ]
+
+# The five owner-approved UP exam portals must always be scanned first in
+# deterministic order so the 1080s hybrid budget can never skip them.
+PRIORITY_PORTAL_IDS: tuple[str, ...] = (
+    'up_essc',
+    'up_sssc',
+    'up_psc',
+    'up_prpb',
+    'up_deled',
+)
+
+
+def order_portals_for_scan(portals: list[dict]) -> list[dict]:
+    """Return priority UP portals first (deterministic), then the rest shuffled."""
+    by_id = {p['id']: p for p in portals}
+    priority = [by_id[pid] for pid in PRIORITY_PORTAL_IDS if pid in by_id]
+    rest = [p for p in portals if p['id'] not in PRIORITY_PORTAL_IDS]
+    random.shuffle(rest)
+    return priority + rest
 
 
 def is_sleep_hours_ist() -> bool:
@@ -518,6 +562,122 @@ def fetch_ssc_api_links() -> list[tuple[str, str, str]]:
     return out
 
 
+UPSSSC_API_BASE = 'https://upsssc.gov.in/Default.aspx'
+UPSSSC_HOST = 'upsssc.gov.in'
+UPSSSC_API_METHODS: tuple[str, ...] = (
+    'GetNotice',
+    'GetAnnouncement',
+    'GetImportantResultDeclaration',
+    'GetLiveAdvertisements',
+)
+
+
+def _compact_yyyymmdd_to_iso(raw: str) -> str:
+    """Convert UPSSSC API YYYYMMDD listing dates to validated YYYY-MM-DD."""
+    text = str(raw or '').strip()
+    if not re.fullmatch(r'\d{8}', text):
+        return ''
+    try:
+        return datetime.strptime(text, '%Y%m%d').date().isoformat()
+    except ValueError:
+        return ''
+
+
+def _post_upsssc_json(url: str, timeout: int = 15) -> tuple[int, str]:
+    """POST {} to an official UPSSSC PageMethods JSON endpoint with strict TLS/host checks."""
+    try:
+        parts = urllib.parse.urlsplit(url)
+    except ValueError:
+        return 0, ''
+    host = (parts.hostname or '').lower().rstrip('.')
+    if (
+        parts.scheme != 'https'
+        or host != UPSSSC_HOST
+        or parts.username
+        or parts.password
+        or not parts.path.startswith('/Default.aspx/')
+    ):
+        return 0, ''
+    ctx = _build_ssl_context(url)
+    req = urllib.request.Request(
+        url,
+        data=b'{}',
+        headers={
+            'User-Agent': UA,
+            'Accept': 'application/json, text/plain, */*',
+            'Content-Type': 'application/json; charset=utf-8',
+            'X-Requested-With': 'XMLHttpRequest',
+            'Referer': UPSSSC_API_BASE,
+        },
+        method='POST',
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
+            final_url = resp.geturl() if hasattr(resp, 'geturl') else url
+            final_host = (urllib.parse.urlsplit(str(final_url or url)).hostname or '').lower().rstrip('.')
+            if final_host != UPSSSC_HOST:
+                return 0, ''
+            raw = resp.read(1_500_000)
+            enc = (resp.headers.get('Content-Encoding') or '').lower() if getattr(resp, 'headers', None) else ''
+            if 'gzip' in enc or raw[:2] == b'\x1f\x8b':
+                with contextlib.suppress(OSError):
+                    raw = gzip.decompress(raw)
+            return resp.status, raw.decode('utf-8', errors='replace')
+    except (urllib.error.URLError, TimeoutError, OSError, ssl.SSLError):
+        return 0, ''
+
+
+def fetch_upsssc_api_links() -> list[tuple[str, str, str]]:
+    """Fetch UPSSSC's real ASP.NET PageMethods JSON notices (POST {} endpoints)."""
+    out: list[tuple[str, str, str]] = []
+    for method in UPSSSC_API_METHODS:
+        st, body = _post_upsssc_json(f'{UPSSSC_API_BASE}/{method}')
+        if st != 200 or not body:
+            continue
+        try:
+            payload = json.loads(body)
+        except json.JSONDecodeError:
+            continue
+        d = payload.get('d') if isinstance(payload, dict) else None
+        if not isinstance(d, dict) or d.get('status') is not True or not isinstance(d.get('data'), list):
+            continue
+        for it in d['data'][:30]:
+            if not isinstance(it, dict):
+                continue
+            if method == 'GetLiveAdvertisements':
+                name = str(it.get('exam_Name_Other') or it.get('name') or it.get('notice_Caption') or '').strip()
+                adv_no = str(it.get('advertisement_number') or '').strip()
+                adv_date = str(it.get('advertisement_Date') or '').strip()
+                parts = [name]
+                if adv_no:
+                    parts.append(f'Advt No {adv_no}')
+                if adv_date:
+                    parts.append(f'({adv_date})')
+                raw_title = ' '.join(p for p in parts if p)
+            else:
+                raw_title = str(it.get('notice_Caption') or it.get('notice_Description') or '').strip()
+            title = re.sub(
+                r'\s+', ' ', html.unescape(re.sub(r'<[^>]+>', ' ', raw_title))
+            ).strip()[:220]
+            href = str(it.get('href_URL') or it.get('pathurl') or '').strip()
+            if not title or not href:
+                continue
+            abs_url = _resolve_official_link(UPSSSC_API_BASE, href)
+            if not abs_url:
+                continue
+            host = (urllib.parse.urlsplit(abs_url).hostname or '').lower().rstrip('.')
+            if host != UPSSSC_HOST:
+                continue
+            listed_date = (
+                _compact_yyyymmdd_to_iso(str(it.get('entry_Date') or ''))
+                or _compact_yyyymmdd_to_iso(str(it.get('advertisement_Date') or ''))
+                or _compact_yyyymmdd_to_iso(str(it.get('display_FromDate') or ''))
+                or extract_listing_date_iso(str(it.get('advertisement_Date') or ''))
+            )
+            out.append((title, abs_url, listed_date))
+    return out
+
+
 def fetch_http_links(url: str, *, follow_pagination: bool = True) -> tuple[int, list[tuple[str, str, str]]]:
     status, body = _fetch_single_http_page(url)
     if not body:
@@ -759,8 +919,7 @@ def main() -> int:
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True)
         try:
-            portals_order = list(HYBRID_PORTALS)
-            random.shuffle(portals_order)
+            portals_order = order_portals_for_scan(list(HYBRID_PORTALS))
             for portal in portals_order:
                 if time.monotonic() >= deadline:
                     print(f'HYBRID_BUDGET_EXHAUSTED after {processed_portals} portals; deferring remaining to next run.')
@@ -773,7 +932,7 @@ def main() -> int:
                 raw_links: list[tuple[str, ...]] = []
                 best_status = 0
                 is_js = bool(portal['js'])
-                settle_ms = 1200 if pid in ('ssc', 'aai', 'fssai', 'nvs', 'up_essc') else 900
+                settle_ms = 1800 if pid == 'up_essc' else (1200 if pid in ('ssc', 'aai', 'fssai', 'nvs') else 900)
 
                 for u in urls:
                     if time.monotonic() >= deadline:
@@ -799,6 +958,14 @@ def main() -> int:
                         raw_links.extend(api_links)
                         if best_status == 0:
                             best_status = 200
+
+                # UPSSSC loads real notices via ASP.NET PageMethods JSON APIs (static HTML is nav-only).
+                if pid == 'up_sssc' and time.monotonic() < deadline:
+                    api_links = fetch_upsssc_api_links()
+                    if api_links:
+                        raw_links[:0] = api_links
+                        best_status = 200
+                        print(f'[{pid}] Official API links={len(api_links)}')
 
                 if raw_links and not portal.get('extra_urls'):
                     base_host = urllib.parse.urlsplit(portal['url']).netloc.lower().removeprefix('www.')

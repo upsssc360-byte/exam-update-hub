@@ -6,6 +6,7 @@ import os
 import sqlite3
 import ssl
 import unittest
+import urllib.request
 from pathlib import Path
 from unittest import mock
 
@@ -267,6 +268,149 @@ class HybridScannerRegressionTests(unittest.TestCase):
                 '2026-12-23',  # 20:00 UTC = 01:30 IST next day
             )],
         )
+
+    def test_priority_order_scans_five_up_portals_first(self) -> None:
+        portals = list(hbs.HYBRID_PORTALS)
+        with mock.patch('scripts.hybrid_blocked_scanner.random.shuffle', side_effect=lambda xs: None):
+            normal = hbs.order_portals_for_scan(portals)
+        with mock.patch('scripts.hybrid_blocked_scanner.random.shuffle', side_effect=lambda xs: xs.reverse()):
+            reversed_tail = hbs.order_portals_for_scan(portals)
+
+        expected_prefix = ['up_essc', 'up_sssc', 'up_psc', 'up_prpb', 'up_deled']
+        self.assertEqual([p['id'] for p in normal[:5]], expected_prefix)
+        self.assertEqual([p['id'] for p in reversed_tail[:5]], expected_prefix)
+        self.assertEqual(len(normal), len(portals))
+        self.assertEqual({p['id'] for p in normal}, {p['id'] for p in portals})
+        self.assertEqual(
+            [p['id'] for p in normal[5:]],
+            list(reversed([p['id'] for p in reversed_tail[5:]])),
+        )
+
+        by_id = {p['id']: p for p in portals}
+        self.assertEqual(by_id['up_sssc']['url'], 'https://upsssc.gov.in/Default.aspx')
+        self.assertEqual(by_id['up_psc']['url'], 'https://uppsc.up.nic.in/')
+        self.assertIn(
+            'https://uppsc.up.nic.in/CandidatePages/Notifications.aspx',
+            by_id['up_psc']['extra_urls'],
+        )
+        self.assertEqual(by_id['up_essc']['url'], 'https://apply.upessc.org/')
+
+    def test_upsssc_page_methods_json_api_parsing_and_post_contract(self) -> None:
+        class FakeJsonResp:
+            status = 200
+
+            def __init__(self, url: str, payload: dict):
+                self.headers = {'Content-Type': 'application/json'}
+                self._raw = json.dumps(payload).encode('utf-8')
+                self._url = url
+
+            def read(self, _n: int = -1) -> bytes:
+                return self._raw
+
+            def geturl(self) -> str:
+                return self._url
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        payloads = {
+            'GetNotice': {'d': {'status': True, 'data': [
+                {
+                    'notice_Caption': 'विज्ञापन संख्या-02-परीक्षा/2025, लेखपाल मुख्य परीक्षा (प्रा०अ०प०-2025)/01 का अंतिम चयन परिणाम ।',
+                    'entry_Date': '20261222',
+                    'href_URL': 'ViewPdf.aspx?/3sHgvd3RA8299SeuofZvErTlP9KtbMWmIq/GIcsoOo=',
+                },
+                {
+                    'notice_Caption': 'Old notice with invalid date',
+                    'entry_Date': '20261399',
+                    'href_URL': 'https://upsssc.gov.in/ViewPdf.aspx?old=1',
+                },
+                {
+                    'notice_Caption': 'Offsite notice should be rejected',
+                    'entry_Date': '20261222',
+                    'href_URL': 'https://evil.example/notice.pdf',
+                },
+            ]}},
+            'GetAnnouncement': {'d': {'status': True, 'data': [
+                {
+                    'notice_Caption': 'विज्ञापन संख्या-01-परीक्षा/2026 परीक्षा परिणाम देखने हेतु यहां क्लिक करें',
+                    'entry_Date': '20261222',
+                    'href_URL': 'https://upsssc.gov.in/ResultsDire.aspx',
+                },
+            ]}},
+            'GetImportantResultDeclaration': {'d': {'status': True, 'data': [
+                {
+                    'notice_Caption': 'वन टाइम रजिस्ट्रेशन (O.T.R.) हेतु आवेदन के लिए यहां क्लिक करें ।',
+                    'entry_Date': '20260714',
+                    'href_URL': 'https://upsssc.gov.in/otr/',
+                },
+            ]}},
+            'GetLiveAdvertisements': {'d': {'status': True, 'data': [
+                {
+                    'exam_Name_Other': 'UPSSSC Junior Assistant Recruitment',
+                    'advertisement_number': '01/2026',
+                    'advertisement_Date': '20261222',
+                    'pathurl': 'https://upsssc.gov.in/AllNotifications.aspx',
+                },
+            ]}},
+        }
+        requests: list[urllib.request.Request] = []
+
+        def fake_urlopen(req, timeout=0, context=None):
+            requests.append(req)
+            method = req.full_url.rsplit('/', 1)[-1]
+            return FakeJsonResp(req.full_url, payloads[method])
+
+        with mock.patch('scripts.hybrid_blocked_scanner.urllib.request.urlopen', side_effect=fake_urlopen):
+            links = hbs.fetch_upsssc_api_links()
+
+        self.assertEqual(links, [
+            (
+                'विज्ञापन संख्या-02-परीक्षा/2025, लेखपाल मुख्य परीक्षा (प्रा०अ०प०-2025)/01 का अंतिम चयन परिणाम ।',
+                'https://upsssc.gov.in/ViewPdf.aspx?/3sHgvd3RA8299SeuofZvErTlP9KtbMWmIq/GIcsoOo=',
+                '2026-12-22',
+            ),
+            (
+                'Old notice with invalid date',
+                'https://upsssc.gov.in/ViewPdf.aspx?old=1',
+                '',
+            ),
+            (
+                'विज्ञापन संख्या-01-परीक्षा/2026 परीक्षा परिणाम देखने हेतु यहां क्लिक करें',
+                'https://upsssc.gov.in/ResultsDire.aspx',
+                '2026-12-22',
+            ),
+            (
+                'वन टाइम रजिस्ट्रेशन (O.T.R.) हेतु आवेदन के लिए यहां क्लिक करें ।',
+                'https://upsssc.gov.in/otr/',
+                '2026-07-14',
+            ),
+            (
+                'UPSSSC Junior Assistant Recruitment Advt No 01/2026 (20261222)',
+                'https://upsssc.gov.in/AllNotifications.aspx',
+                '2026-12-22',
+            ),
+        ])
+        self.assertEqual(
+            [req.full_url for req in requests],
+            [f'{hbs.UPSSSC_API_BASE}/{m}' for m in hbs.UPSSSC_API_METHODS],
+        )
+        for req in requests:
+            headers = {k.lower(): v for k, v in req.header_items()}
+            self.assertEqual(req.get_method(), 'POST')
+            self.assertEqual(req.data, b'{}')
+            self.assertIn('application/json', headers.get('content-type', ''))
+            self.assertEqual(headers.get('x-requested-with'), 'XMLHttpRequest')
+            self.assertEqual(headers.get('referer'), 'https://upsssc.gov.in/Default.aspx')
+
+        # Fail-closed: official POST helper must refuse non-UPSSSC/non-https targets.
+        with mock.patch('scripts.hybrid_blocked_scanner.urllib.request.urlopen') as denied:
+            self.assertEqual(hbs._post_upsssc_json('https://evil.example/Default.aspx/GetNotice'), (0, ''))
+            self.assertEqual(hbs._post_upsssc_json('http://upsssc.gov.in/Default.aspx/GetNotice'), (0, ''))
+            denied.assert_not_called()
 
     def test_relay_transient_5xx_retries_once_and_logs_error_body(self) -> None:
         import io

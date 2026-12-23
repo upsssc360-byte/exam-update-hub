@@ -200,6 +200,17 @@ export function canonicalizeNoticeUrl(rawUrl: string): string {
   try {
     const parsed = new URL(rawUrl);
     parsed.hash = '';
+    const rawSearch = parsed.search;
+    if (!rawSearch || rawSearch === '?') return parsed.toString();
+    const segments = rawSearch.slice(1).split('&').filter((seg) => seg.length > 0);
+    const simpleKeyValue =
+      segments.length > 0 &&
+      segments.every((seg) => /^[A-Za-z0-9_.-]+=[A-Za-z0-9_.~-]*$/.test(seg));
+    if (!simpleKeyValue) {
+      // Preserve opaque/signed query strings (e.g. UPSSSC ViewPdf.aspx?<token>)
+      // verbatim; URLSearchParams reserialization rewrites token characters.
+      return parsed.toString();
+    }
     const kept: Array<[string, string]> = [];
     parsed.searchParams.forEach((value, key) => {
       if (!TRACKING_PARAMS.has(key.toLowerCase())) {

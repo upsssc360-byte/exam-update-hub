@@ -648,6 +648,37 @@ async function fetchWithTimeout(url: string, timeoutMs = 12000): Promise<Respons
   return null;
 }
 
+async function postJsonWithTimeout(
+  url: string,
+  timeoutMs = 8000,
+  referer = 'https://upsssc.gov.in/Default.aspx',
+): Promise<Response | null> {
+  if (!isOfficialUrl(url)) return null;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const resp = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'User-Agent': UA,
+        Accept: 'application/json, text/plain, */*',
+        'Content-Type': 'application/json; charset=utf-8',
+        'X-Requested-With': 'XMLHttpRequest',
+        Referer: referer,
+      },
+      body: '{}',
+      redirect: 'follow',
+      signal: ctrl.signal,
+    });
+    if (resp.ok && isOfficialUrl(resp.url || url)) return resp;
+  } catch {
+    // Direct official POST API failed/timed out.
+  } finally {
+    clearTimeout(timer);
+  }
+  return null;
+}
+
 function findEmbeddedPdfUrl(htmlText: string, pageUrl: string): string | null {
   LINK_RE.lastIndex = 0;
   let m: RegExpExecArray | null;
@@ -1094,8 +1125,35 @@ export function sscApiAttachmentUrl(rawPath: string): string | null {
   }
 }
 
-export async function fetchExtraApiLinks(portal: ExamPortal): Promise<Array<{ title: string; absUrl: string }>> {
-  const out: Array<{ title: string; absUrl: string }> = [];
+export function normalizeCompactIsoDate(raw: unknown): string {
+  const text = String(raw ?? '').trim();
+  if (!text) return '';
+  const compact = /^(\d{4})(\d{2})(\d{2})$/.exec(text);
+  if (compact) {
+    const year = Number(compact[1]);
+    const month = Number(compact[2]);
+    const day = Number(compact[3]);
+    const dt = new Date(Date.UTC(year, month - 1, day));
+    if (
+      dt.getUTCFullYear() !== year ||
+      dt.getUTCMonth() + 1 !== month ||
+      dt.getUTCDate() !== day
+    ) {
+      return '';
+    }
+    return `${compact[1]}-${compact[2]}-${compact[3]}`;
+  }
+  return parseFlexibleNoticeDate(text) ?? '';
+}
+
+export interface ExtraApiLink {
+  title: string;
+  absUrl: string;
+  listedDate?: string;
+}
+
+export async function fetchExtraApiLinks(portal: ExamPortal): Promise<ExtraApiLink[]> {
+  const out: ExtraApiLink[] = [];
   if (portal.id === 'ibps') {
     const wpUrls = [
       'https://www.ibps.in/wp-json/wp/v2/posts?per_page=15',
@@ -1147,6 +1205,57 @@ export async function fetchExtraApiLinks(portal: ExamPortal): Promise<Array<{ ti
             const abs = sscApiAttachmentUrl(String(att.path ?? att.url ?? ''));
             if (abs && isOfficialUrl(abs)) out.push({ title, absUrl: abs });
           }
+        }
+      } catch {
+        continue;
+      }
+    }
+  } else if (portal.id === 'up_sssc') {
+    // UPSSSC loads its real notice board via ASP.NET PageMethods JSON endpoints (POST {}).
+    // Static HTML only contains navigation links; these APIs return the actual notices.
+    const upssscMethods = ['GetNotice', 'GetAnnouncement', 'GetImportantResultDeclaration', 'GetLiveAdvertisements'];
+    for (const method of upssscMethods) {
+      const apiUrl = `https://upsssc.gov.in/Default.aspx/${method}`;
+      const resp = await postJsonWithTimeout(apiUrl, 8000);
+      if (!resp) continue;
+      try {
+        const body = (await resp.json()) as { d?: { status?: unknown; data?: unknown } };
+        const d = body?.d;
+        if (!d || d.status !== true || !Array.isArray(d.data)) continue;
+        for (const raw of d.data.slice(0, 30)) {
+          if (!raw || typeof raw !== 'object') continue;
+          const it = raw as Record<string, unknown>;
+          let rawTitle = '';
+          if (method === 'GetLiveAdvertisements') {
+            const name = String(it.exam_Name_Other ?? it.name ?? it.notice_Caption ?? '').trim();
+            const advNo = String(it.advertisement_number ?? '').trim();
+            const advDate = String(it.advertisement_Date ?? '').trim();
+            const parts = [name];
+            if (advNo) parts.push(`Advt No ${advNo}`);
+            if (advDate) parts.push(`(${advDate})`);
+            rawTitle = parts.filter(Boolean).join(' ');
+          } else {
+            rawTitle = String(it.notice_Caption ?? it.notice_Description ?? '').trim();
+          }
+          const title = decodeBasicEntities(rawTitle.replace(/<[^>]+>/g, ' '))
+            .replace(/\s+/g, ' ')
+            .trim();
+          const href = String(it.href_URL ?? it.pathurl ?? '').trim();
+          if (!title || !href) continue;
+          let absUrl = '';
+          try {
+            const resolved = new URL(href, 'https://upsssc.gov.in/Default.aspx').toString();
+            if (isOfficialUrl(resolved)) absUrl = resolved;
+          } catch {
+            absUrl = '';
+          }
+          if (!absUrl) continue;
+          const listedDate = normalizeCompactIsoDate(
+            it.entry_Date ?? it.advertisement_Date ?? it.display_FromDate,
+          );
+          const item: ExtraApiLink = { title, absUrl };
+          if (listedDate) item.listedDate = listedDate;
+          out.push(item);
         }
       } catch {
         continue;
@@ -1669,11 +1778,11 @@ export async function runModelAScheduledTick(
       }
     }
 
-    // Native API/feed links for JS-heavy portals (IBPS WP API, SSC JSON API) — prepend so never truncated by slice(0, 25)
-    if (portal.id === 'ibps' || portal.id === 'ssc') {
+    // Native API/feed links for JS-heavy portals (IBPS WP API, SSC JSON API, UPSSSC PageMethods API) — prepend so never truncated by slice(0, 25)
+    if (portal.id === 'ibps' || portal.id === 'ssc' || portal.id === 'up_sssc') {
       const beforeLen = candidates.length;
       const extra = await fetchExtraApiLinks(portal);
-      for (const ex of extra) considerLink(ex.title, ex.absUrl);
+      for (const ex of extra) considerLink(ex.title, ex.absUrl, ex.listedDate ?? '');
       if (candidates.length > beforeLen) {
         const apiAdded = candidates.splice(beforeLen);
         candidates.unshift(...apiAdded);

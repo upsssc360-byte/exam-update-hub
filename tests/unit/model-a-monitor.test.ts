@@ -158,6 +158,17 @@ describe('Model A Cloudflare Real-Time Monitor', () => {
     expect(canonicalizeNoticeUrl('https://ssc.gov.in/notice.pdf?utm_source=x&id=42#top')).toBe(
       'https://ssc.gov.in/notice.pdf?id=42',
     );
+    // Opaque/signed query tokens must stay byte-for-byte intact (UPSSSC ViewPdf API links).
+    expect(
+      canonicalizeNoticeUrl(
+        'https://upsssc.gov.in/ViewPdf.aspx?/3sHgvd3RA8299SeuofZvErTlP9KtbMWmIq/GIcsoOo=#frag',
+      ),
+    ).toBe('https://upsssc.gov.in/ViewPdf.aspx?/3sHgvd3RA8299SeuofZvErTlP9KtbMWmIq/GIcsoOo=');
+    expect(
+      canonicalizeNoticeUrl(
+        'https://upsssc.gov.in/ViewPdf.aspx?MDU0wk1bqaoX7q9X1ptAlugR++SBudayAMDf5Wu66NY=',
+      ),
+    ).toBe('https://upsssc.gov.in/ViewPdf.aspx?MDU0wk1bqaoX7q9X1ptAlugR++SBudayAMDf5Wu66NY=');
   });
 
   it('accepts AAI official SPA host and normalizes SSC API attachment paths', () => {
@@ -212,6 +223,128 @@ describe('Model A Cloudflare Real-Time Monitor', () => {
       expect(requested.some((u) => u.includes('/portal/notice-boards?') && !u.includes('contentType='))).toBe(true);
       expect(requested.some((u) => u.includes('contentType=results'))).toBe(true);
       expect(requested.some((u) => u.includes('/api/general-website/notice-board?'))).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('fetches UPSSSC PageMethods JSON notices via POST and preserves listing dates', async () => {
+    const calls: Array<{
+      url: string;
+      method: string;
+      body: string;
+      contentType: string;
+      xrw: string;
+    }> = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const headers = new Headers(init?.headers);
+      calls.push({
+        url,
+        method: String(init?.method ?? 'GET'),
+        body: String(init?.body ?? ''),
+        contentType: headers.get('content-type') ?? '',
+        xrw: headers.get('x-requested-with') ?? '',
+      });
+      let data: unknown[] = [];
+      if (url.endsWith('/GetNotice')) {
+        data = [
+          {
+            notice_Caption:
+              'विज्ञापन संख्या-02-परीक्षा/2025, लेखपाल मुख्य परीक्षा (प्रा०अ०प०-2025)/01 का अंतिम चयन परिणाम ।',
+            entry_Date: '20261222',
+            href_URL: 'ViewPdf.aspx?/3sHgvd3RA8299SeuofZvErTlP9KtbMWmIq/GIcsoOo=',
+          },
+          {
+            notice_Caption: 'Old notice with invalid date',
+            entry_Date: '20261399',
+            href_URL: 'https://upsssc.gov.in/ViewPdf.aspx?old=1',
+          },
+          {
+            notice_Caption: 'Offsite notice should be rejected',
+            entry_Date: '20261222',
+            href_URL: 'https://evil.example/notice.pdf',
+          },
+        ];
+      } else if (url.endsWith('/GetAnnouncement')) {
+        data = [
+          {
+            notice_Caption: 'विज्ञापन संख्या-01-परीक्षा/2026 परीक्षा परिणाम देखने हेतु यहां क्लिक करें',
+            entry_Date: '20261222',
+            href_URL: 'https://upsssc.gov.in/ResultsDire.aspx',
+          },
+        ];
+      } else if (url.endsWith('/GetImportantResultDeclaration')) {
+        data = [
+          {
+            notice_Caption: 'वन टाइम रजिस्ट्रेशन (O.T.R.) हेतु आवेदन के लिए यहां क्लिक करें ।',
+            entry_Date: '20260714',
+            href_URL: 'https://upsssc.gov.in/otr/',
+          },
+        ];
+      } else if (url.endsWith('/GetLiveAdvertisements')) {
+        data = [
+          {
+            exam_Name_Other: 'UPSSSC Junior Assistant Recruitment',
+            advertisement_number: '01/2026',
+            advertisement_Date: '20261222',
+            pathurl: 'https://upsssc.gov.in/AllNotifications.aspx',
+          },
+        ];
+      }
+      return new Response(JSON.stringify({ d: { status: true, data } }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const out = await fetchExtraApiLinks({
+        id: 'up_sssc',
+        org: 'UPSSSC',
+        url: 'https://upsssc.gov.in/Default.aspx',
+        tier: 1,
+      });
+      expect(out).toEqual([
+        {
+          title:
+            'विज्ञापन संख्या-02-परीक्षा/2025, लेखपाल मुख्य परीक्षा (प्रा०अ०प०-2025)/01 का अंतिम चयन परिणाम ।',
+          absUrl:
+            'https://upsssc.gov.in/ViewPdf.aspx?/3sHgvd3RA8299SeuofZvErTlP9KtbMWmIq/GIcsoOo=',
+          listedDate: '2026-12-22',
+        },
+        {
+          title: 'Old notice with invalid date',
+          absUrl: 'https://upsssc.gov.in/ViewPdf.aspx?old=1',
+        },
+        {
+          title: 'विज्ञापन संख्या-01-परीक्षा/2026 परीक्षा परिणाम देखने हेतु यहां क्लिक करें',
+          absUrl: 'https://upsssc.gov.in/ResultsDire.aspx',
+          listedDate: '2026-12-22',
+        },
+        {
+          title: 'वन टाइम रजिस्ट्रेशन (O.T.R.) हेतु आवेदन के लिए यहां क्लिक करें ।',
+          absUrl: 'https://upsssc.gov.in/otr/',
+          listedDate: '2026-07-14',
+        },
+        {
+          title: 'UPSSSC Junior Assistant Recruitment Advt No 01/2026 (20261222)',
+          absUrl: 'https://upsssc.gov.in/AllNotifications.aspx',
+          listedDate: '2026-12-22',
+        },
+      ]);
+      expect(calls.map((c) => c.url)).toEqual([
+        'https://upsssc.gov.in/Default.aspx/GetNotice',
+        'https://upsssc.gov.in/Default.aspx/GetAnnouncement',
+        'https://upsssc.gov.in/Default.aspx/GetImportantResultDeclaration',
+        'https://upsssc.gov.in/Default.aspx/GetLiveAdvertisements',
+      ]);
+      for (const call of calls) {
+        expect(call.method).toBe('POST');
+        expect(call.body).toBe('{}');
+        expect(call.contentType).toContain('application/json');
+        expect(call.xrw).toBe('XMLHttpRequest');
+      }
     } finally {
       vi.unstubAllGlobals();
     }
