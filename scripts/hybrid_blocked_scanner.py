@@ -363,6 +363,42 @@ def extract_next_page_urls(html_body: str, base_url: str, max_pages: int = MAX_P
     return out
 
 
+def _fetch_via_relay(url: str) -> tuple[int, str]:
+    relay_base = os.environ.get('INDIA_RELAY_URL', '').strip().rstrip('/')
+    relay_tok = (os.environ.get('INDIA_RELAY_TOKEN') or os.environ.get('ADMIN_API_TOKEN') or '').strip()
+    if not relay_base or not relay_tok:
+        return 0, ''
+    relay_url = f'{relay_base}/fetch?url={urllib.parse.quote(url, safe="")}'
+    last_err = ''
+    for attempt in range(2):
+        try:
+            r_req = urllib.request.Request(
+                relay_url,
+                headers={'Authorization': f'Bearer {relay_tok}', 'Accept-Encoding': 'gzip', 'User-Agent': UA},
+            )
+            with urllib.request.urlopen(r_req, timeout=22) as r_resp:
+                raw_b = r_resp.read(1_500_000)
+                if 'gzip' in (r_resp.headers.get('Content-Encoding') or '').lower() or raw_b[:2] == b'\x1f\x8b':
+                    with contextlib.suppress(OSError):
+                        raw_b = gzip.decompress(raw_b)
+                return r_resp.status, raw_b.decode('utf-8', errors='replace')
+        except urllib.error.HTTPError as r_err:
+            snippet = ''
+            with contextlib.suppress(Exception):
+                snippet = r_err.read(200).decode('utf-8', errors='replace').replace('\n', ' ').strip()
+            last_err = f'{r_err} body={snippet[:200]}'
+            if r_err.code < 500 or r_err.code == 501 or attempt == 1:
+                break
+            time.sleep(1.0)
+        except (urllib.error.URLError, TimeoutError, OSError) as r_err:
+            last_err = str(r_err)
+            if attempt == 1:
+                break
+            time.sleep(1.0)
+    print(f'RELAY_FAIL url={url} err={last_err}')
+    return 0, ''
+
+
 def _fetch_single_http_page(url: str) -> tuple[int, str]:
     ctx = _build_ssl_context(url)
     req = urllib.request.Request(
@@ -385,26 +421,7 @@ def _fetch_single_http_page(url: str) -> tuple[int, str]:
                     pass
             return resp.status, raw.decode('utf-8', errors='replace')
     except (urllib.error.URLError, TimeoutError, OSError, ssl.SSLError):
-        relay_base = os.environ.get('INDIA_RELAY_URL', '').strip().rstrip('/')
-        relay_tok = (os.environ.get('INDIA_RELAY_TOKEN') or os.environ.get('ADMIN_API_TOKEN') or '').strip()
-        if relay_base and relay_tok:
-            try:
-                r_req = urllib.request.Request(
-                    f'{relay_base}/fetch?url={urllib.parse.quote(url, safe="")}',
-                    headers={'Authorization': f'Bearer {relay_tok}', 'Accept-Encoding': 'gzip', 'User-Agent': UA},
-                )
-                with urllib.request.urlopen(r_req, timeout=22) as r_resp:
-                    raw_b = r_resp.read(1_500_000)
-                    if 'gzip' in (r_resp.headers.get('Content-Encoding') or '').lower() or raw_b[:2] == b'\x1f\x8b':
-                        try:
-                            raw_b = gzip.decompress(raw_b)
-                        except OSError:
-                            pass
-                    return r_resp.status, raw_b.decode('utf-8', errors='replace')
-            except (urllib.error.URLError, TimeoutError, OSError) as r_err:
-                print(f'RELAY_FAIL url={url} err={r_err}')
-                return 0, ''
-        return 0, ''
+        return _fetch_via_relay(url)
 
 
 def _extract_links_from_html(body: str, page_url: str) -> list[tuple[str, str, str]]:

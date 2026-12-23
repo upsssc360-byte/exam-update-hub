@@ -268,6 +268,58 @@ class HybridScannerRegressionTests(unittest.TestCase):
             )],
         )
 
+    def test_relay_transient_5xx_retries_once_and_logs_error_body(self) -> None:
+        import io
+        import urllib.error
+
+        class FakeResp:
+            status = 200
+            headers = {'Content-Type': 'text/html'}
+
+            def read(self, _n: int = -1) -> bytes:
+                return b'<html>ok</html>'
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        calls = {'n': 0}
+
+        def flaky_urlopen(req, timeout=0, context=None):  # noqa: ANN001, ARG001
+            calls['n'] += 1
+            if calls['n'] == 1:
+                raise urllib.error.HTTPError(
+                    req.full_url, 503, 'Service Unavailable', {}, io.BytesIO(b'{"error":"upstream_busy"}')
+                )
+            return FakeResp()
+
+        env = {'INDIA_RELAY_URL': 'https://relay.example', 'INDIA_RELAY_TOKEN': 'tok'}
+        with (
+            mock.patch.dict(os.environ, env),
+            mock.patch('scripts.hybrid_blocked_scanner.urllib.request.urlopen', side_effect=flaky_urlopen),
+        ):
+            self.assertEqual(hbs._fetch_via_relay('https://ssc.gov.in/x'), (200, '<html>ok</html>'))
+            self.assertEqual(calls['n'], 2)
+
+        def always_503(req, timeout=0, context=None):  # noqa: ANN001, ARG001
+            raise urllib.error.HTTPError(
+                req.full_url, 503, 'Service Unavailable', {}, io.BytesIO(b'{"error":"upstream_busy"}')
+            )
+
+        out = io.StringIO()
+        with (
+            mock.patch.dict(os.environ, env),
+            mock.patch('scripts.hybrid_blocked_scanner.urllib.request.urlopen', side_effect=always_503),
+            mock.patch('scripts.hybrid_blocked_scanner.time.sleep'),
+            mock.patch('sys.stdout', new=out),
+        ):
+            self.assertEqual(hbs._fetch_via_relay('https://ssc.gov.in/x'), (0, ''))
+        logged = out.getvalue()
+        self.assertIn('RELAY_FAIL url=https://ssc.gov.in/x', logged)
+        self.assertIn('upstream_busy', logged)
+
 
 class PublishPdfNoticeHardeningTests(unittest.TestCase):
     def test_html_safe_caption_truncation_never_breaks_tags(self) -> None:
