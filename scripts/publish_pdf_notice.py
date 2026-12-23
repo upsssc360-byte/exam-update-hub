@@ -179,6 +179,9 @@ WORKER_OFFICIAL_FETCH_URL = (
     'https://exam-update-hub-prod-worker.ahs864260.workers.dev/api/internal/official-fetch'
 )
 
+# Hard cap for official PDF bytes. Read one byte past the cap to detect truncation.
+OFFICIAL_PDF_MAX_BYTES = 15 * 1024 * 1024
+
 
 def _fetch_via_worker_official(
     url: str,
@@ -202,11 +205,15 @@ def _fetch_via_worker_official(
             stale_lm, lm_iso = _is_last_modified_stale(w_resp.headers.get('Last-Modified'))
             if stale_lm:
                 return None, lm_iso
-            raw = w_resp.read(15 * 1024 * 1024)
+            raw = w_resp.read(OFFICIAL_PDF_MAX_BYTES + 1)
+            if len(raw) > OFFICIAL_PDF_MAX_BYTES:
+                return None, ''
             if 'gzip' in (w_resp.headers.get('Content-Encoding') or '').lower() or raw[:2] == b'\x1f\x8b':
                 try:
                     raw = gzip.decompress(raw)
                 except (OSError, EOFError):
+                    return None, ''
+                if len(raw) > OFFICIAL_PDF_MAX_BYTES:
                     return None, ''
             return (raw if raw.startswith(b'%PDF') else None), ''
     except (urllib.error.URLError, TimeoutError, OSError, ValueError):
@@ -241,7 +248,9 @@ def _download_official_pdf(
             stale_lm, lm_iso = _is_last_modified_stale(resp.headers.get('Last-Modified'))
             if stale_lm:
                 return None, lm_iso
-            data = resp.read(15 * 1024 * 1024)
+            data = resp.read(OFFICIAL_PDF_MAX_BYTES + 1)
+            if len(data) > OFFICIAL_PDF_MAX_BYTES:
+                return None, ''
             return (data if data.startswith(b'%PDF') else None), ''
     except (urllib.error.URLError, TimeoutError, OSError, ssl.SSLError):
         relay_base = (os.environ.get('INDIA_RELAY_URL') or 'https://test-8182.onvoroa.com').strip().rstrip('/')
@@ -259,12 +268,16 @@ def _download_official_pdf(
                     stale_lm, lm_iso = _is_last_modified_stale(r_resp.headers.get('Last-Modified'))
                     if stale_lm:
                         return None, lm_iso
-                    raw = r_resp.read(15 * 1024 * 1024)
+                    raw = r_resp.read(OFFICIAL_PDF_MAX_BYTES + 1)
+                    if len(raw) > OFFICIAL_PDF_MAX_BYTES:
+                        return None, ''
                     if 'gzip' in (r_resp.headers.get('Content-Encoding') or '').lower() or raw[:2] == b'\x1f\x8b':
                         try:
                             raw = gzip.decompress(raw)
                         except (OSError, EOFError):
                             raw = b''
+                        if len(raw) > OFFICIAL_PDF_MAX_BYTES:
+                            return None, ''
                     if raw.startswith(b'%PDF'):
                         return raw, ''
             except (urllib.error.URLError, TimeoutError, OSError):

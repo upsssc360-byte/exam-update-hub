@@ -604,6 +604,38 @@ class PublishPdfNoticeHardeningTests(unittest.TestCase):
         self.assertEqual(stale[0], None)
         self.assertIn('2020-01-01', stale[1])
 
+    def test_worker_official_fetch_rejects_oversized_pdf(self) -> None:
+        target = 'https://upsssc.gov.in/ViewPdf.aspx?/abc=='
+
+        class WorkerResp:
+            def __init__(self) -> None:
+                self.headers = {
+                    'Content-Type': 'application/pdf',
+                    'X-Final-URL': target,
+                    'Last-Modified': 'Wed, 23 Dec 2026 08:00:00 GMT',
+                }
+
+            def read(self, _n: int = -1) -> bytes:
+                return b'%PDF-1.4\n' + b'x' * ppn.OFFICIAL_PDF_MAX_BYTES
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        env = {
+            'ADMIN_API_TOKEN': 'worker-token',
+            'WORKER_OFFICIAL_FETCH_URL': 'https://worker.example/api/internal/official-fetch',
+        }
+        with (
+            mock.patch.dict(os.environ, env, clear=True),
+            mock.patch('scripts.publish_pdf_notice.urllib.request.urlopen', return_value=WorkerResp()),
+        ):
+            data, stale = ppn._fetch_via_worker_official(target, frozenset())
+        self.assertIsNone(data)
+        self.assertEqual(stale, '')
+
     def test_workflow_hardening_and_branding_alignment(self) -> None:
         prod_wf = (ROOT / '.github' / 'workflows' / 'deploy-production.yml').read_text(encoding='utf-8')
         self.assertIn('1-min cron', prod_wf)
