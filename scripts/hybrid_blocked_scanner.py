@@ -16,6 +16,7 @@ Key Guarantees:
 """
 from __future__ import annotations
 
+import contextlib
 import gzip
 import html
 import json
@@ -428,7 +429,7 @@ def build_ssc_attachment_url(raw_path: str) -> str:
         return ''
     if any(seg == '..' for seg in normalized.split('/')):
         return ''
-    candidate = normalized if re.match(r'^https?://', normalized, re.I) else f'https://ssc.gov.in/api/attachment/{normalized}'
+    candidate = normalized if re.match(r'^https?://', normalized, re.IGNORECASE) else f'https://ssc.gov.in/api/attachment/{normalized}'
     try:
         parts = urllib.parse.urlsplit(candidate)
     except ValueError:
@@ -458,7 +459,7 @@ def _ist_date_from_iso(ts: str) -> str:
     if not ts:
         return ''
     try:
-        dt = datetime.fromisoformat(str(ts).replace('Z', '+00:00'))
+        dt = datetime.fromisoformat(str(ts))
         if dt.tzinfo is None:
             dt = dt.replace(tzinfo=UTC)
         return (dt.astimezone(UTC) + timedelta(hours=5, minutes=30)).date().isoformat()
@@ -525,13 +526,12 @@ def fetch_playwright_links(
     page = browser.new_page(user_agent=UA, ignore_https_errors=allow_insecure)
 
     def _route_handler(route) -> None:
-        try:
+        # Page may close while an aborted/filtered request is still being routed.
+        with contextlib.suppress(Exception):
             if route.request.resource_type in ('image', 'media', 'font'):
                 route.abort()
             else:
                 route.continue_()
-        except Exception:  # noqa: BLE001
-            pass
 
     try:
         page.route('**/*', _route_handler)
