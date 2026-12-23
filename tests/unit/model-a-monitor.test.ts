@@ -1,9 +1,10 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   buildTelegramCaption,
   canonicalTopicKey,
   cleanRawTitle,
   fetchExtraApiLinks,
+  handleOfficialFetchRequest,
   isGenericAnchor,
   isOfficialUrl,
   isSleepHoursIst,
@@ -378,5 +379,143 @@ describe('Model A Cloudflare Real-Time Monitor', () => {
     const protectedPortal = await evaluatePortalAuthorization(undefined, 'ssc');
     expect(protectedPortal.authorized).toBe(true);
     expect(protectedPortal.authorizationStatus).toBe('protected_approved');
+  });
+});
+
+describe('Worker official-fetch internal endpoint', () => {
+  const endpoint = 'https://exam-update-hub-prod-worker.ahs864260.workers.dev/api/internal/official-fetch';
+  const env = { ADMIN_API_TOKEN: 'test-admin-token' };
+  const auth = { Authorization: 'Bearer test-admin-token' };
+  const officialPdf = 'https://upsssc.gov.in/ViewPdf.aspx?/abc==';
+  const makeReq = (target: string, init: RequestInit = {}) =>
+    new Request(`${endpoint}?url=${encodeURIComponent(target)}`, {
+      ...init,
+      headers: { ...auth, ...((init.headers as Record<string, string> | undefined) ?? {}) },
+    });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('enforces GET-only and Bearer ADMIN_API_TOKEN auth', async () => {
+    const post = await handleOfficialFetchRequest(
+      new Request(endpoint, { method: 'POST', headers: auth }),
+      env,
+    );
+    expect(post.status).toBe(405);
+
+    const missing = await handleOfficialFetchRequest(
+      new Request(`${endpoint}?url=${encodeURIComponent(officialPdf)}`),
+      env,
+    );
+    expect(missing.status).toBe(401);
+
+    const wrong = await handleOfficialFetchRequest(
+      new Request(`${endpoint}?url=${encodeURIComponent(officialPdf)}`, {
+        headers: { Authorization: 'Bearer wrong-token' },
+      }),
+      env,
+    );
+    expect(wrong.status).toBe(401);
+
+    const noSecret = await handleOfficialFetchRequest(makeReq(officialPdf), {});
+    expect(noSecret.status).toBe(401);
+  });
+
+  it('rejects non-official URLs, credentials, and custom ports without calling fetch', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    for (const bad of [
+      'https://evil.example/notice.pdf',
+      'https://user:pass@upsssc.gov.in/a.pdf',
+      'https://upsssc.gov.in:8443/a.pdf',
+      'ftp://upsssc.gov.in/a.pdf',
+      '',
+    ]) {
+      const resp = await handleOfficialFetchRequest(makeReq(bad), env);
+      expect(resp.status).toBe(400);
+      expect((await resp.json()).error).toBe('URL_NOT_ALLOWED');
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('returns official PDF bytes with final URL and no-store headers', async () => {
+    const bytes = new TextEncoder().encode('%PDF-1.4\n%fake official pdf\n');
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(bytes, {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/pdf',
+          'Last-Modified': 'Wed, 23 Dec 2026 08:00:00 GMT',
+        },
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const resp = await handleOfficialFetchRequest(makeReq(officialPdf), env);
+    expect(resp.status).toBe(200);
+    expect(resp.headers.get('X-Final-URL')).toBe(officialPdf);
+    expect(resp.headers.get('Content-Type')).toBe('application/pdf');
+    expect(resp.headers.get('Last-Modified')).toBe('Wed, 23 Dec 2026 08:00:00 GMT');
+    expect(resp.headers.get('Cache-Control')).toBe('no-store');
+    expect(resp.headers.get('X-Content-Type-Options')).toBe('nosniff');
+    expect(new Uint8Array(await resp.arrayBuffer())).toEqual(bytes);
+
+    const [calledUrl, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(calledUrl).toBe(officialPdf);
+    expect(init.method).toBe('GET');
+    expect(init.redirect).toBe('follow');
+  });
+
+  it('fails closed on offsite redirects, oversized responses, and upstream failures', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        url: 'https://evil.example/redirected.pdf',
+        headers: new Headers({ 'Content-Type': 'application/pdf' }),
+        arrayBuffer: async () => new TextEncoder().encode('%PDF-1.4').buffer,
+      }),
+    );
+    const offsite = await handleOfficialFetchRequest(makeReq(officialPdf), env);
+    expect(offsite.status).toBe(502);
+    expect((await offsite.json()).error).toBe('UPSTREAM_REJECTED');
+
+    const arrayBufferSpy = vi.fn();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        url: officialPdf,
+        headers: new Headers({ 'Content-Length': String(15 * 1024 * 1024 + 1) }),
+        arrayBuffer: arrayBufferSpy,
+      }),
+    );
+    const tooLarge = await handleOfficialFetchRequest(makeReq(officialPdf), env);
+    expect(tooLarge.status).toBe(413);
+    expect((await tooLarge.json()).error).toBe('TOO_LARGE');
+    expect(arrayBufferSpy).not.toHaveBeenCalled();
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: false,
+        status: 404,
+        url: officialPdf,
+        headers: new Headers(),
+        arrayBuffer: async () => new ArrayBuffer(0),
+      }),
+    );
+    const notFound = await handleOfficialFetchRequest(makeReq(officialPdf), env);
+    expect(notFound.status).toBe(502);
+    expect((await notFound.json()).error).toBe('UPSTREAM_REJECTED');
+
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('network down')));
+    const failed = await handleOfficialFetchRequest(makeReq(officialPdf), env);
+    expect(failed.status).toBe(502);
+    expect((await failed.json()).error).toBe('UPSTREAM_FETCH_FAILED');
   });
 });

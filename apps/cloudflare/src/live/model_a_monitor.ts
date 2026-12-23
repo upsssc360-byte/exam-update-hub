@@ -1410,6 +1410,94 @@ export async function handleHybridSyncRequest(request: Request, env: ModelAEnv &
   return Response.json({ ok: false, error: 'UNKNOWN_ACTION' }, { status: 400 });
 }
 
+const OFFICIAL_FETCH_MAX_BYTES = 15 * 1024 * 1024;
+
+/**
+ * Authenticated official-only egress fetch for the publisher workflow.
+ * GitHub Actions runners are geo/WAF-blocked by some official portals (e.g. upsssc.gov.in)
+ * while the Cloudflare Worker can reach them. Fail-closed: Bearer ADMIN_API_TOKEN,
+ * GET only, strict official-host allowlist, no credentials/custom ports,
+ * redirects must stay on official hosts, bounded 15 MB response.
+ */
+export async function handleOfficialFetchRequest(
+  request: Request,
+  env: { ADMIN_API_TOKEN?: string },
+): Promise<Response> {
+  if (request.method !== 'GET') {
+    return new Response('Method not allowed', { status: 405, headers: { Allow: 'GET' } });
+  }
+  const expected = (env.ADMIN_API_TOKEN ?? '').trim();
+  const auth = (request.headers.get('Authorization') ?? '').trim();
+  if (!expected || !constantTimeEquals(auth, `Bearer ${expected}`)) {
+    return new Response('Unauthorized', { status: 401 });
+  }
+  let target = '';
+  try {
+    target = String(new URL(request.url).searchParams.get('url') ?? '').trim();
+  } catch {
+    return Response.json({ ok: false, error: 'INVALID_REQUEST' }, { status: 400 });
+  }
+  if (!target || target.length > 2048 || !isOfficialUrl(target)) {
+    return Response.json({ ok: false, error: 'URL_NOT_ALLOWED' }, { status: 400 });
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(target);
+    if (
+      (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
+      parsed.username ||
+      parsed.password ||
+      (parsed.port && parsed.port !== '80' && parsed.port !== '443')
+    ) {
+      return Response.json({ ok: false, error: 'URL_NOT_ALLOWED' }, { status: 400 });
+    }
+  } catch {
+    return Response.json({ ok: false, error: 'URL_NOT_ALLOWED' }, { status: 400 });
+  }
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 20_000);
+  try {
+    const resp = await fetch(parsed.toString(), {
+      method: 'GET',
+      redirect: 'follow',
+      headers: {
+        'User-Agent': UA,
+        Accept: 'application/pdf,text/html,application/xhtml+xml,*/*;q=0.8',
+        'Accept-Language': 'en-IN,en;q=0.9,hi;q=0.8',
+      },
+      signal: ctrl.signal,
+    });
+    const finalUrl = resp.url || parsed.toString();
+    if (!resp.ok || !isOfficialUrl(finalUrl)) {
+      return Response.json(
+        { ok: false, error: 'UPSTREAM_REJECTED', upstream_status: resp.status },
+        { status: 502 },
+      );
+    }
+    const declaredLen = Number(resp.headers.get('content-length') ?? '0');
+    if (Number.isFinite(declaredLen) && declaredLen > OFFICIAL_FETCH_MAX_BYTES) {
+      return Response.json({ ok: false, error: 'TOO_LARGE' }, { status: 413 });
+    }
+    const buf = await resp.arrayBuffer();
+    if (buf.byteLength > OFFICIAL_FETCH_MAX_BYTES) {
+      return Response.json({ ok: false, error: 'TOO_LARGE' }, { status: 413 });
+    }
+    const headers = new Headers();
+    const ct = resp.headers.get('content-type');
+    if (ct) headers.set('Content-Type', ct);
+    const lm = resp.headers.get('last-modified');
+    if (lm) headers.set('Last-Modified', lm);
+    headers.set('X-Final-URL', finalUrl);
+    headers.set('Cache-Control', 'no-store');
+    headers.set('X-Content-Type-Options', 'nosniff');
+    return new Response(buf, { status: 200, headers });
+  } catch {
+    return Response.json({ ok: false, error: 'UPSTREAM_FETCH_FAILED' }, { status: 502 });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function getLiveObservabilityResponse(request: Request, env: ModelAEnv): Promise<Response> {
   const expected = (env.ADMIN_API_TOKEN ?? '').trim();
   const auth = (request.headers.get('Authorization') ?? '').trim();
@@ -1762,6 +1850,8 @@ export async function runModelAScheduledTick(
       let match: RegExpExecArray | null;
       while ((match = LINK_RE.exec(htmlText)) !== null) {
         const href = decodeBasicEntities(match[1] || match[2] || match[3] || '').trim();
+        // Skip hash-only / javascript anchors and self-links (menu "Examination" href="#").
+        if (!href || href.startsWith('#') || /^javascript:/i.test(href)) continue;
         const title = decodeBasicEntities((match[4] || '').replace(/<[^>]+>/g, ' '));
         const ctxStart = Math.max(0, match.index - 220);
         const ctxEnd = Math.min(htmlText.length, match.index + match[0].length + 220);
@@ -1770,6 +1860,7 @@ export async function runModelAScheduledTick(
         const listedDate = rowDates.length > 0 ? rowDates.sort().at(-1)! : '';
         try {
           const abs = new URL(href, pageUrl).toString();
+          if (abs.split('#')[0] === pageUrl.split('#')[0]) continue;
           considerLink(title, abs, listedDate);
           if (isPageUnseeded) seedOnlyUrls.add(abs);
         } catch {

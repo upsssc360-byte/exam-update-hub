@@ -175,6 +175,44 @@ def _is_last_modified_stale(last_mod: str | None) -> tuple[bool, str]:
     return False, ''
 
 
+WORKER_OFFICIAL_FETCH_URL = (
+    'https://exam-update-hub-prod-worker.ahs864260.workers.dev/api/internal/official-fetch'
+)
+
+
+def _fetch_via_worker_official(
+    url: str,
+    allowed_hosts: frozenset[str],
+    timeout: int = 30,
+) -> tuple[bytes | None, str]:
+    """Authenticated Worker egress fallback for official hosts blocked on GitHub runners."""
+    token = (os.environ.get('ADMIN_API_TOKEN') or '').strip()
+    endpoint = (os.environ.get('WORKER_OFFICIAL_FETCH_URL') or WORKER_OFFICIAL_FETCH_URL).strip().rstrip('/')
+    if not token or not endpoint or not is_official(url, allowed_hosts):
+        return None, ''
+    try:
+        w_req = urllib.request.Request(
+            f'{endpoint}?url={urllib.parse.quote(url, safe="")}',
+            headers={'Authorization': f'Bearer {token}', 'User-Agent': UA},
+        )
+        with urllib.request.urlopen(w_req, timeout=timeout) as w_resp:
+            final_u = (w_resp.headers.get('X-Final-URL') or '').strip()
+            if not final_u or not is_official(final_u, allowed_hosts):
+                return None, ''
+            stale_lm, lm_iso = _is_last_modified_stale(w_resp.headers.get('Last-Modified'))
+            if stale_lm:
+                return None, lm_iso
+            raw = w_resp.read(15 * 1024 * 1024)
+            if 'gzip' in (w_resp.headers.get('Content-Encoding') or '').lower() or raw[:2] == b'\x1f\x8b':
+                try:
+                    raw = gzip.decompress(raw)
+                except (OSError, EOFError):
+                    return None, ''
+            return (raw if raw.startswith(b'%PDF') else None), ''
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+        return None, ''
+
+
 def _download_official_pdf(
     url: str,
     allowed_hosts: frozenset[str],
@@ -226,11 +264,12 @@ def _download_official_pdf(
                         try:
                             raw = gzip.decompress(raw)
                         except (OSError, EOFError):
-                            return None, ''
-                    return (raw if raw.startswith(b'%PDF') else None), ''
+                            raw = b''
+                    if raw.startswith(b'%PDF'):
+                        return raw, ''
             except (urllib.error.URLError, TimeoutError, OSError):
-                return None, ''
-        return None, ''
+                pass
+        return _fetch_via_worker_official(url, allowed_hosts)
 
 
 def _capture_webpage_screenshot(

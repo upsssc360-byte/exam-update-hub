@@ -498,6 +498,112 @@ class PublishPdfNoticeHardeningTests(unittest.TestCase):
         self.assertIn('--notice-id', pub_src)
         self.assertEqual(ppn._strip_html_tags('<b>Hello</b> <a href="x">World</a>'), 'Hello World')
 
+    def test_download_falls_back_to_worker_official_fetch_after_direct_and_relay_fail(self) -> None:
+        import io
+        import time as _time
+        import urllib.error
+        from email.utils import formatdate
+
+        target = 'https://upsssc.gov.in/ViewPdf.aspx?/abc=='
+        pdf_bytes = b'%PDF-1.4\n%fake official pdf\n'
+
+        class WorkerResp:
+            def __init__(self, body: bytes, final_url: str, lm: str) -> None:
+                self.headers = {
+                    'Content-Type': 'application/pdf',
+                    'X-Final-URL': final_url,
+                    'Last-Modified': lm,
+                }
+                self._body = body
+
+            def read(self, _n: int = -1) -> bytes:
+                return self._body
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        calls: list[tuple[str, str]] = []
+
+        def fake_urlopen(req, timeout=0, context=None):
+            url = req.full_url
+            auth = req.get_header('Authorization') or ''
+            calls.append((url, auth))
+            if url == target:
+                raise urllib.error.URLError('geo blocked on runner')
+            if url.startswith('https://relay.example/fetch?'):
+                raise urllib.error.HTTPError(url, 503, 'Service Unavailable', {}, io.BytesIO(b''))
+            if url.startswith('https://worker.example/api/internal/official-fetch?'):
+                return WorkerResp(pdf_bytes, target, formatdate(_time.time(), usegmt=True))
+            raise AssertionError(f'unexpected url {url}')
+
+        env = {
+            'ADMIN_API_TOKEN': 'worker-token',
+            'INDIA_RELAY_URL': 'https://relay.example',
+            'INDIA_RELAY_TOKEN': 'relay-token',
+            'WORKER_OFFICIAL_FETCH_URL': 'https://worker.example/api/internal/official-fetch',
+        }
+        with (
+            mock.patch.dict(os.environ, env, clear=True),
+            mock.patch('scripts.publish_pdf_notice.ssl.create_default_context', return_value=mock.MagicMock()),
+            mock.patch('scripts.publish_pdf_notice.urllib.request.urlopen', side_effect=fake_urlopen),
+        ):
+            data, stale = ppn._download_official_pdf(target, frozenset())
+        self.assertEqual(data, pdf_bytes)
+        self.assertEqual(stale, '')
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(calls[2][1], 'Bearer worker-token')
+
+    def test_worker_official_fetch_fails_closed_on_offsite_final_url_and_stale_lm(self) -> None:
+        import urllib.error
+
+        target = 'https://upsssc.gov.in/ViewPdf.aspx?/abc=='
+        pdf_bytes = b'%PDF-1.4\n%fake\n'
+
+        class WorkerResp:
+            def __init__(self, final_url: str, lm: str) -> None:
+                self.headers = {'X-Final-URL': final_url, 'Last-Modified': lm}
+                self._body = pdf_bytes
+
+            def read(self, _n: int = -1) -> bytes:
+                return self._body
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        def run_with(worker_final: str, lm: str) -> tuple[bytes | None, str]:
+            def fake_urlopen(req, timeout=0, context=None):
+                url = req.full_url
+                if url == target or url.startswith('https://relay.example/'):
+                    raise urllib.error.URLError('blocked')
+                if url.startswith('https://worker.example/'):
+                    return WorkerResp(worker_final, lm)
+                raise AssertionError(f'unexpected url {url}')
+
+            env = {
+                'ADMIN_API_TOKEN': 'worker-token',
+                'INDIA_RELAY_URL': 'https://relay.example',
+                'INDIA_RELAY_TOKEN': 'relay-token',
+                'WORKER_OFFICIAL_FETCH_URL': 'https://worker.example/api/internal/official-fetch',
+            }
+            with (
+                mock.patch.dict(os.environ, env, clear=True),
+                mock.patch('scripts.publish_pdf_notice.ssl.create_default_context', return_value=mock.MagicMock()),
+                mock.patch('scripts.publish_pdf_notice.urllib.request.urlopen', side_effect=fake_urlopen),
+            ):
+                return ppn._download_official_pdf(target, frozenset())
+
+        offsite = run_with('https://evil.example/fake.pdf', 'Wed, 23 Dec 2026 08:00:00 GMT')
+        self.assertEqual(offsite, (None, ''))
+        stale = run_with(target, 'Wed, 01 Jan 2020 00:00:00 GMT')
+        self.assertEqual(stale[0], None)
+        self.assertIn('2020-01-01', stale[1])
+
     def test_workflow_hardening_and_branding_alignment(self) -> None:
         prod_wf = (ROOT / '.github' / 'workflows' / 'deploy-production.yml').read_text(encoding='utf-8')
         self.assertIn('1-min cron', prod_wf)
