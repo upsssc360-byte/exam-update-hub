@@ -44,7 +44,12 @@ export const ALL_EXAM_PORTALS: readonly ExamPortal[] = [
     "url": "https://www.rrbcdg.gov.in/",
     "tier": 1,
     "sections": [
-      "https://www.rrbapply.gov.in/"
+      "https://rrb.indianrailways.gov.in/",
+      "https://www.rrbpatna.gov.in/",
+      "https://www.rrbbnc.gov.in/",
+      "https://www.rrbsecunderabad.gov.in/",
+      "https://www.rrbkolkata.gov.in/",
+      "https://www.rrcb.gov.in/"
     ]
   },
   {
@@ -102,7 +107,8 @@ export const ALL_EXAM_PORTALS: readonly ExamPortal[] = [
     "url": "https://www.asrb.org.in/",
     "tier": 2,
     "sections": [
-      "https://www.asrb.org.in/"
+      "https://www.asrb.org.in/notice",
+      "https://www.asrb.org.in/vacancies"
     ]
   },
   {
@@ -130,6 +136,7 @@ export const ALL_EXAM_PORTALS: readonly ExamPortal[] = [
     "url": "https://hpsc.gov.in/",
     "tier": 2,
     "sections": [
+      "https://hpsc.gov.in/en-us/Instructions",
       "https://hpsc.gov.in/en-us/Examination/Results"
     ]
   },

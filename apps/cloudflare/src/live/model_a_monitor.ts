@@ -608,8 +608,60 @@ export function buildFallbackSummary(org: string, rawTitle: string, label: strin
   };
 }
 
-async function fetchWithTimeout(url: string, timeoutMs = 12000): Promise<Response | null> {
-  if (!isOfficialUrl(url)) return null;
+// Indian gov hosts that consistently geo-block Cloudflare datacenter IPs;
+// route them via Mumbai India Relay first to avoid wasting 12s on edge timeout.
+const INDIA_RELAY_FIRST_HOSTS = new Set<string>([
+  'www.rrbcdg.gov.in',
+  'rrbcdg.gov.in',
+  'hpsc.gov.in',
+  'www.hpsc.gov.in',
+  'www.asrb.org.in',
+  'asrb.org.in',
+  'sssb.punjab.gov.in',
+  'rac.gov.in',
+  'www.rac.gov.in',
+  'fci.gov.in',
+  'www.fci.gov.in',
+  'uppbpb.gov.in',
+  'www.uppbpb.gov.in',
+]);
+
+// JS-rendered / SPA portals whose notice boards are populated by Layer-2 Playwright scanner.
+// When the 1-min static Worker gets HTTP 200 with 0 links, preserve any prior non-zero link count
+// so the Worker does not overwrite Playwright's healthy link count back to 0.
+const JS_SPA_PORTAL_IDS = new Set<string>([
+  'up_essc',
+  'fci',
+  'aai',
+  'fssai',
+  'mpesb',
+  'nvs',
+  'rbi',
+  'rssb',
+  'lic',
+]);
+
+async function fetchViaRelay(url: string): Promise<Response | null> {
+  if (!activeRelayUrl || !activeRelayToken) return null;
+  const rCtrl = new AbortController();
+  // Relay upstream timeout is 20s; keep the Worker abort slightly above it so
+  // the relay can return a structured error/response instead of being cut off.
+  const rTimer = setTimeout(() => rCtrl.abort(), 21_000);
+  try {
+    const rResp = await fetch(`${activeRelayUrl}/fetch?url=${encodeURIComponent(url)}`, {
+      headers: { Authorization: `Bearer ${activeRelayToken}`, 'User-Agent': UA },
+      signal: rCtrl.signal,
+    });
+    if (rResp.ok) return rResp;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(rTimer);
+  }
+  return null;
+}
+
+async function fetchDirectWithTimeout(url: string, timeoutMs: number): Promise<Response | null> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
@@ -624,28 +676,29 @@ async function fetchWithTimeout(url: string, timeoutMs = 12000): Promise<Respons
     });
     if (resp.ok && isOfficialUrl(resp.url || url)) return resp;
   } catch {
-    // Direct fetch from Cloudflare edge failed/timed out; fall through to Mumbai India Relay
+    // Direct fetch from Cloudflare edge failed/timed out
   } finally {
     clearTimeout(timer);
   }
-  if (activeRelayUrl && activeRelayToken) {
-    const rCtrl = new AbortController();
-    // Relay upstream timeout is 20s; keep the Worker abort slightly above it so
-    // the relay can return a structured error/response instead of being cut off.
-    const rTimer = setTimeout(() => rCtrl.abort(), 21_000);
-    try {
-      const rResp = await fetch(`${activeRelayUrl}/fetch?url=${encodeURIComponent(url)}`, {
-        headers: { Authorization: `Bearer ${activeRelayToken}`, 'User-Agent': UA },
-        signal: rCtrl.signal,
-      });
-      if (rResp.ok) return rResp;
-    } catch {
-      return null;
-    } finally {
-      clearTimeout(rTimer);
-    }
-  }
   return null;
+}
+
+async function fetchWithTimeout(url: string, timeoutMs = 12000): Promise<Response | null> {
+  if (!isOfficialUrl(url)) return null;
+  let host = '';
+  try {
+    host = new URL(url).hostname.toLowerCase();
+  } catch {
+    return null;
+  }
+  if (INDIA_RELAY_FIRST_HOSTS.has(host) && activeRelayUrl && activeRelayToken) {
+    const relayResp = await fetchViaRelay(url);
+    if (relayResp) return relayResp;
+    return await fetchDirectWithTimeout(url, Math.min(timeoutMs, 8000));
+  }
+  const directResp = await fetchDirectWithTimeout(url, timeoutMs);
+  if (directResp) return directResp;
+  return await fetchViaRelay(url);
 }
 
 async function postJsonWithTimeout(
@@ -950,6 +1003,7 @@ async function recordPortalHealth(
   errorMsg: string,
 ): Promise<void> {
   const ok = status >= 200 && status < 400 && !errorMsg;
+  const preserveSpaLinks = ok && linksFound === 0 && JS_SPA_PORTAL_IDS.has(portal.id) ? 1 : 0;
   await db
     .prepare(
       `INSERT INTO live_portal_health (
@@ -959,7 +1013,7 @@ async function recordPortalHealth(
         org = excluded.org,
         url = excluded.url,
         last_status = excluded.last_status,
-        links_found = excluded.links_found,
+        links_found = CASE WHEN ? = 1 AND live_portal_health.links_found > 0 THEN live_portal_health.links_found ELSE excluded.links_found END,
         last_error = excluded.last_error,
         consecutive_failures = CASE WHEN ? = 1 THEN 0 ELSE live_portal_health.consecutive_failures + 1 END,
         last_checked_at = excluded.last_checked_at,
@@ -974,6 +1028,7 @@ async function recordPortalHealth(
       errorMsg.slice(0, 120),
       ok ? 0 : 1,
       ok ? 1 : 0,
+      preserveSpaLinks,
       ok ? 1 : 0,
       ok ? 1 : 0,
     )

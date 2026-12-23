@@ -989,3 +989,56 @@ class IndiaRelayHardenedSecurityTests(unittest.TestCase):
             ctx2 = relay_py._build_ssl_context_for_host('upsssc.gov.in')
             self.assertFalse(ctx2.check_hostname)
             self.assertEqual(ctx2.verify_mode, ssl.CERT_NONE)
+
+
+class ProductionGapsRegressionTests(unittest.TestCase):
+    def test_rrb_official_mirrors_and_protected_url_preserved(self) -> None:
+        portals_ts = (ROOT / 'apps' / 'cloudflare' / 'src' / 'live' / 'portals.ts').read_text(encoding='utf-8')
+        self.assertIn('"url": "https://www.rrbcdg.gov.in/"', portals_ts)
+        self.assertNotIn('rrbapply.gov.in', portals_ts)
+        for mirror in (
+            'https://rrb.indianrailways.gov.in/',
+            'https://www.rrbpatna.gov.in/',
+            'https://www.rrbbnc.gov.in/',
+            'https://www.rrbsecunderabad.gov.in/',
+            'https://www.rrbkolkata.gov.in/',
+            'https://www.rrcb.gov.in/',
+        ):
+            self.assertIn(mirror, portals_ts)
+
+        rrb_hybrid = next(p for p in hbs.HYBRID_PORTALS if p['id'] == 'rrb')
+        self.assertEqual(rrb_hybrid['url'], 'https://www.rrbcdg.gov.in/')
+        self.assertNotIn('https://www.rrbapply.gov.in/', rrb_hybrid.get('extra_urls', []))
+        self.assertIn('https://rrb.indianrailways.gov.in/', rrb_hybrid.get('extra_urls', []))
+
+    def test_relay_first_hosts_and_spa_link_preservation_in_worker(self) -> None:
+        mon_ts = (ROOT / 'apps' / 'cloudflare' / 'src' / 'live' / 'model_a_monitor.ts').read_text(encoding='utf-8')
+        self.assertIn('INDIA_RELAY_FIRST_HOSTS', mon_ts)
+        for host in (
+            'www.rrbcdg.gov.in',
+            'hpsc.gov.in',
+            'www.asrb.org.in',
+            'sssb.punjab.gov.in',
+            'rac.gov.in',
+            'fci.gov.in',
+            'uppbpb.gov.in',
+        ):
+            self.assertIn(f"'{host}'", mon_ts)
+        self.assertIn('JS_SPA_PORTAL_IDS', mon_ts)
+        self.assertIn('preserveSpaLinks', mon_ts)
+        self.assertIn('live_portal_health.links_found > 0', mon_ts)
+
+    def test_hybrid_scanner_js_flags_and_spa_playwright_extraction(self) -> None:
+        by_id = {p['id']: p for p in hbs.HYBRID_PORTALS}
+        self.assertTrue(by_id['mpesb']['js'])
+        self.assertTrue(by_id['rssb']['js'])
+        self.assertTrue(by_id['up_essc']['js'])
+        self.assertTrue(by_id['aai']['js'])
+        self.assertTrue(by_id['fssai']['js'])
+        self.assertTrue(by_id['nvs']['js'])
+        self.assertTrue(by_id['rbi']['js'])
+        hbs_src = (ROOT / 'scripts' / 'hybrid_blocked_scanner.py').read_text(encoding='utf-8')
+        self.assertIn('networkidle', hbs_src)
+        self.assertIn('[data-href], [data-url]', hbs_src)
+        self.assertIn('[onclick]', hbs_src)
+        self.assertIn("getattr(page, 'frames'", hbs_src)

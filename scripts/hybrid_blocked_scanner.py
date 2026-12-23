@@ -122,7 +122,14 @@ HYBRID_PORTALS: list[dict] = [
         'id': 'rrb',
         'org': 'RRB',
         'url': 'https://www.rrbcdg.gov.in/',
-        'extra_urls': ['https://www.rrbapply.gov.in/'],
+        'extra_urls': [
+            'https://rrb.indianrailways.gov.in/',
+            'https://www.rrbpatna.gov.in/',
+            'https://www.rrbbnc.gov.in/',
+            'https://www.rrbsecunderabad.gov.in/',
+            'https://www.rrbkolkata.gov.in/',
+            'https://www.rrcb.gov.in/',
+        ],
         'js': False,
     },
     {
@@ -180,18 +187,30 @@ HYBRID_PORTALS: list[dict] = [
         'id': 'hr_psc',
         'org': 'HPSC',
         'url': 'https://hpsc.gov.in/',
-        'extra_urls': ['https://hpsc.gov.in/en-us/Examination/Results'],
+        'extra_urls': [
+            'https://hpsc.gov.in/en-us/Examination/Results',
+            'https://hpsc.gov.in/en-us/Instructions/Announcements',
+        ],
         'js': False,
     },
     {'id': 'hr_sssc', 'org': 'HSSC', 'url': 'https://hssc.gov.in/', 'js': False},
-    {'id': 'asrb', 'org': 'ASRB', 'url': 'https://www.asrb.org.in/', 'js': False},
+    {
+        'id': 'asrb',
+        'org': 'ASRB',
+        'url': 'https://www.asrb.org.in/',
+        'extra_urls': [
+            'https://www.asrb.org.in/vacancy',
+            'https://www.asrb.org.in/result',
+        ],
+        'js': False,
+    },
     {'id': 'cg_psc', 'org': 'CGPSC', 'url': 'https://psc.cg.gov.in/', 'js': False},
     {'id': 'hp_psc', 'org': 'HPPSC', 'url': 'https://hppsc.hp.gov.in/', 'js': False},
     {'id': 'patna_high_court', 'org': 'Patna High Court', 'url': 'https://patnahighcourt.gov.in/', 'js': False},
     # Verified National Expansion Portals (exact notice-board & careers sections)
     {'id': 'bssc', 'org': 'BSSC', 'url': 'https://bssc.bihar.gov.in/NoticeBoard.htm', 'extra_urls': ['https://bssc.bihar.gov.in/'], 'js': False},
-    {'id': 'mpesb', 'org': 'MPESB', 'url': 'https://esb.mp.gov.in/', 'js': False},
-    {'id': 'rssb', 'org': 'RSMSSB', 'url': 'https://rsmssb.rajasthan.gov.in/page?menuName=Home', 'extra_urls': ['https://rsmssb.rajasthan.gov.in/page?menuName=xSUMQBu0V74='], 'js': False},
+    {'id': 'mpesb', 'org': 'MPESB', 'url': 'https://esb.mp.gov.in/', 'js': True},
+    {'id': 'rssb', 'org': 'RSMSSB', 'url': 'https://rsmssb.rajasthan.gov.in/page?menuName=Home', 'extra_urls': ['https://rsmssb.rajasthan.gov.in/page?menuName=xSUMQBu0V74='], 'js': True},
     {'id': 'jkssb', 'org': 'JKSSB', 'url': 'https://jkssb.nic.in/WhatsNew.html', 'js': False},
     {'id': 'wbpsc', 'org': 'WBPSC', 'url': 'https://psc.wb.gov.in/notification_announcement.jsp', 'extra_urls': ['https://psc.wb.gov.in/advertisement.jsp', 'https://psc.wb.gov.in/results.jsp'], 'js': False},
     {'id': 'psssb', 'org': 'PSSSB', 'url': 'https://sssb.punjab.gov.in/rules-notifications/', 'extra_urls': ['https://sssb.punjab.gov.in/previous-results/'], 'js': False},
@@ -695,7 +714,7 @@ def fetch_playwright_links(
     browser,
     url: str,
     timeout_ms: int = 12000,
-    settle_ms: int = 1200,
+    settle_ms: int = 2200,
 ) -> tuple[int, list[tuple[str, str, str]]]:
     allow_insecure = _is_insecure_tls_allowed(url)
     if allow_insecure:
@@ -710,26 +729,61 @@ def fetch_playwright_links(
             else:
                 route.continue_()
 
+    extract_js = r'''() => {
+      const out = [];
+      const rowText = (el) => {
+        const row = el.closest("tr, li, article, .notice-item, .list-group-item, .card") || el.parentElement;
+        return ((row && row.innerText) || "").replace(/\s+/g, " ").trim().slice(0, 400);
+      };
+      const labelText = (el) => (el.innerText || el.getAttribute("title") || el.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim();
+      for (const a of document.querySelectorAll("a[href]")) {
+        out.push({ text: labelText(a), href: a.getAttribute("href") || a.href || "", row: rowText(a) });
+      }
+      for (const el of document.querySelectorAll("[data-href], [data-url]")) {
+        const href = el.getAttribute("data-href") || el.getAttribute("data-url") || "";
+        if (href) out.push({ text: labelText(el), href, row: rowText(el) });
+      }
+      for (const el of document.querySelectorAll("[onclick]")) {
+        const oc = el.getAttribute("onclick") || "";
+        const m = oc.match(/(?:window\.open|location\.href\s*=|window\.location\s*=)\s*\(?\s*['"]([^'"]+)['"]/i);
+        if (m && m[1]) out.push({ text: labelText(el), href: m[1], row: rowText(el) });
+      }
+      return out;
+    }'''
+
     try:
         page.route('**/*', _route_handler)
         resp = page.goto(url, wait_until='domcontentloaded', timeout=timeout_ms)
+        with contextlib.suppress(Exception):
+            page.wait_for_load_state('networkidle', timeout=3500)
         page.wait_for_timeout(settle_ms)
         status = resp.status if resp else 200
-        raw = page.eval_on_selector_all(
-            'a[href]',
-            'els => els.map(e => { const row = e.closest("tr, li, article, .notice-item, .list-group-item") || e.parentElement; return { text: (e.innerText || e.getAttribute("title") || "").replace(/\\s+/g, " ").trim(), href: e.href || "", row: ((row && row.innerText) || "").replace(/\\s+/g, " ").trim().slice(0, 400) }; })',
-        )
         links: list[tuple[str, str, str]] = []
-        for it in raw:
-            raw_href = str(it.get('href', '')).strip()
-            abs_url = _resolve_official_link(url, raw_href) if raw_href else ''
-            if not abs_url:
+        seen_urls: set[str] = set()
+        frames = list(getattr(page, 'frames', []) or []) or [page]
+        for frame in frames:
+            frame_url = getattr(frame, 'url', '') or url
+            if frame_url.startswith('about:'):
+                frame_url = url
+            try:
+                raw = frame.evaluate(extract_js)
+            except Exception:  # noqa: BLE001
                 continue
-            links.append((
-                str(it.get('text', '')).strip(),
-                abs_url,
-                extract_listing_date_iso(str(it.get('row', ''))),
-            ))
+            if not isinstance(raw, list):
+                continue
+            for it in raw:
+                if not isinstance(it, dict):
+                    continue
+                raw_href = str(it.get('href', '')).strip()
+                abs_url = _resolve_official_link(frame_url, raw_href) if raw_href else ''
+                if not abs_url or abs_url in seen_urls:
+                    continue
+                seen_urls.add(abs_url)
+                links.append((
+                    str(it.get('text', '')).strip(),
+                    abs_url,
+                    extract_listing_date_iso(str(it.get('row', ''))),
+                ))
         return status, links
     except Exception as e:  # noqa: BLE001
         print(f'Playwright fetch failed for {url}: {e}')
