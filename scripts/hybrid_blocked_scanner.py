@@ -765,10 +765,9 @@ def fetch_playwright_links(
             frame_url = getattr(frame, 'url', '') or url
             if frame_url.startswith('about:'):
                 frame_url = url
-            try:
+            raw = None
+            with contextlib.suppress(Exception):
                 raw = frame.evaluate(extract_js)
-            except Exception:  # noqa: BLE001
-                continue
             if not isinstance(raw, list):
                 continue
             for it in raw:
