@@ -88,39 +88,39 @@ export const EXPANSION_REGISTRY_METADATA = {
   "version": 1,
   "expansion_id": "national_portal_expansion_2026_12",
   "status": "REGISTRY_ONLY_DISABLED_PENDING_AUTHORIZATION",
-  "verified_on": "2026-12-21",
-  "source_count": 33,
-  "candidate_authority_count": 25,
+  "verified_on": "2026-12-24",
+  "source_count": 39,
+  "candidate_authority_count": 31,
   "supplementary_endpoint_count": 8,
   "group_counts": {
     "hindi_belt": 8,
     "other_state": 7,
-    "banking_psu": 6,
-    "teaching_national": 4,
+    "banking_psu": 8,
+    "teaching_national": 8,
     "supplementary": 8
   },
   "record_type_counts": {
-    "candidate_authority": 25,
+    "candidate_authority": 31,
     "supplementary_endpoint": 8
   },
   "verification_status_counts": {
-    "VERIFIED": 22,
-    "BLOCKED": 4,
-    "PARTIALLY_VERIFIED": 7
+    "VERIFIED": 25,
+    "PARTIALLY_VERIFIED": 10,
+    "BLOCKED": 4
   },
   "operational_status_counts": {
-    "DISABLED": 33
+    "DISABLED": 39
   },
   "collection_status_counts": {
-    "BLOCKED_PENDING_RIGHTS_AND_EGRESS_REVIEW": 33
+    "BLOCKED_PENDING_RIGHTS_AND_EGRESS_REVIEW": 39
   },
   "tier_counts": {
-    "1": 14,
-    "2": 16,
+    "1": 17,
+    "2": 19,
     "3": 3
   },
   "rights_review_status_counts": {
-    "pending_independent_review": 33
+    "pending_independent_review": 39
   },
   "protected_runtime_portal_count": 30,
   "protected_runtime_portal_source": "apps/cloudflare/src/live/portals.ts",
@@ -3691,6 +3691,622 @@ export const EXPANSION_SOURCES: readonly ExpansionSource[] = [
       "notes": "No existing planning/intelligence/runtime/collector ID collision; new unverified authorization-register entry added."
     },
     "notes": "Registration subdomain returned HTTP 200 with 324 bytes, no title and 0 links (JS shell; verified via curl HTTP 200). Supplementary endpoint under existing parent ibps; protected /index.php/crp-updates/ URL remains untouched."
+  },
+  {
+    "id": "ugc",
+    "short_name": "UGC",
+    "record_type": "candidate_authority",
+    "group": "teaching_national",
+    "parent_authority_id": null,
+    "organization": "University Grants Commission",
+    "source_category": "central_higher_education",
+    "categories": [
+      "recruitment_announcement",
+      "new_recruitment",
+      "admit_card",
+      "result",
+      "answer_key",
+      "exam_schedule",
+      "corrigendum",
+      "other_important_update"
+    ],
+    "jurisdiction": "central",
+    "official_domain": "ugc.gov.in",
+    "allowed_subdomains": [
+      "www.ugc.gov.in"
+    ],
+    "homepage_url": "https://www.ugc.gov.in/",
+    "verification_status": "PARTIALLY_VERIFIED",
+    "verification_reason": "HOMEPAGE_HTTP_200_STATIC_LINKS_PDFS_RECRUITMENT_PAGE_REDIRECTS_TO_RECRUITMENT_UGC_AC_IN",
+    "verification_date": "2026-12-24",
+    "verified_at": "2026-12-24T00:00:00Z",
+    "evidence_url": "https://www.ugc.gov.in/",
+    "verification_method": "live_https_get",
+    "verification_client": "python_urllib",
+    "http_status": 200,
+    "page_title": "Welcome to UGC, New Delhi, India",
+    "access_restrictions": [
+      "redirect_to_official_domain_official_recruitment_ugc_ac_in"
+    ],
+    "rights_review_status": "pending_independent_review",
+    "operational_status": "DISABLED",
+    "collection_status": "BLOCKED_PENDING_RIGHTS_AND_EGRESS_REVIEW",
+    "parser_status": "existing_anchor_parser_candidate_unbound",
+    "adapter_status": "not_registered_collection_blocked",
+    "parser_adapter": "parse_anchor_notices",
+    "tier": 2,
+    "page_render_mode": "static_html",
+    "endpoints": {
+      "recruitment": {
+        "url": null,
+        "status": "UNVERIFIED",
+        "reason": "REDIRECT_TO_OFFICIAL_DOMAIN_RECRUITMENT_RECRUITMENT_UGC_AC_IN"
+      },
+      "notice": {
+        "url": "https://www.ugc.gov.in/Tenders/Jobs",
+        "status": "VERIFIED",
+        "reason": null
+      },
+      "admit_card": {
+        "url": null,
+        "status": "UNVERIFIED",
+        "reason": "NOT_VERIFIED_IN_2026_12_24"
+      },
+      "exam_city": {
+        "url": null,
+        "status": "UNVERIFIED",
+        "reason": "NOT_VERIFIED_IN_2026_12_24"
+      },
+      "answer_key": {
+        "url": null,
+        "status": "UNVERIFIED",
+        "reason": "NOT_VERIFIED_IN_2026_12_24"
+      },
+      "result": {
+        "url": null,
+        "status": "UNVERIFIED",
+        "reason": "NOT_VERIFIED_IN_2026_12_24"
+      },
+      "calendar": {
+        "url": null,
+        "status": "UNVERIFIED",
+        "reason": "NOT_VERIFIED_IN_2026_12_24"
+      },
+      "corrigendum": {
+        "url": null,
+        "status": "UNVERIFIED",
+        "reason": "NOT_VERIFIED_IN_2026_12_24"
+      },
+      "candidate": {
+        "url": null,
+        "status": "UNVERIFIED",
+        "reason": "NOT_VERIFIED_IN_2026_12_24"
+      }
+    },
+    "verified_auxiliary_urls": [],
+    "observed_redirect_url": "https://recruitment.ugc.ac.in/",
+    "duplicate_reconciliation": {
+      "existing_planning_ids": [],
+      "existing_intelligence_ids": [],
+      "existing_runtime_portal_ids": [],
+      "existing_collector_spec_ids": [],
+      "existing_auth_register_entry": false,
+      "action": "new_id",
+      "notes": "No existing planning/intelligence/runtime/collector ID collision; new unverified authorization-register entry added."
+    },
+    "notes": "Homepage HTTP 200 with static links and PDFs; /recruitment redirects to the off-domain recruitment.ugc.ac.in; /Tenders/Jobs verified HTTP 200."
+  },
+  {
+    "id": "nios",
+    "short_name": "NIOS",
+    "record_type": "candidate_authority",
+    "group": "teaching_national",
+    "parent_authority_id": null,
+    "organization": "National Institute of Open Schooling",
+    "source_category": "central_open_schooling",
+    "categories": [
+      "recruitment_announcement",
+      "new_recruitment",
+      "admit_card",
+      "result",
+      "answer_key",
+      "exam_schedule",
+      "corrigendum",
+      "other_important_update"
+    ],
+    "jurisdiction": "central",
+    "official_domain": "nios.ac.in",
+    "allowed_subdomains": [
+      "www.nios.ac.in"
+    ],
+    "homepage_url": "https://www.nios.ac.in/",
+    "verification_status": "VERIFIED",
+    "verification_reason": null,
+    "verification_date": "2026-12-24",
+    "verified_at": "2026-12-24T00:00:00Z",
+    "evidence_url": "https://www.nios.ac.in/",
+    "verification_method": "live_https_get",
+    "verification_client": "python_urllib",
+    "http_status": 200,
+    "page_title": "Home: The National Institute of Open Schooling (NIOS)",
+    "access_restrictions": [],
+    "rights_review_status": "pending_independent_review",
+    "operational_status": "DISABLED",
+    "collection_status": "BLOCKED_PENDING_RIGHTS_AND_EGRESS_REVIEW",
+    "parser_status": "existing_anchor_parser_candidate_unbound",
+    "adapter_status": "not_registered_collection_blocked",
+    "parser_adapter": "parse_anchor_notices",
+    "tier": 1,
+    "page_render_mode": "static_html",
+    "endpoints": {
+      "recruitment": {
+        "url": null,
+        "status": "UNVERIFIED",
+        "reason": "NOT_VERIFIED_IN_2026_12_24"
+      },
+      "notice": {
+        "url": "https://www.nios.ac.in/notice-boardoffice-order.aspx",
+        "status": "VERIFIED",
+        "reason": null
+      },
+      "admit_card": {
+        "url": null,
+        "status": "UNVERIFIED",
+        "reason": "NOT_VERIFIED_IN_2026_12_24"
+      },
+      "exam_city": {
+        "url": null,
+        "status": "UNVERIFIED",
+        "reason": "NOT_VERIFIED_IN_2026_12_24"
+      },
+      "answer_key": {
+        "url": null,
+        "status": "UNVERIFIED",
+        "reason": "NOT_VERIFIED_IN_2026_12_24"
+      },
+      "result": {
+        "url": null,
+        "status": "UNVERIFIED",
+        "reason": "NOT_VERIFIED_IN_2026_12_24"
+      },
+      "calendar": {
+        "url": null,
+        "status": "UNVERIFIED",
+        "reason": "NOT_VERIFIED_IN_2026_12_24"
+      },
+      "corrigendum": {
+        "url": null,
+        "status": "UNVERIFIED",
+        "reason": "NOT_VERIFIED_IN_2026_12_24"
+      },
+      "candidate": {
+        "url": null,
+        "status": "UNVERIFIED",
+        "reason": "NOT_VERIFIED_IN_2026_12_24"
+      }
+    },
+    "verified_auxiliary_urls": [],
+    "observed_redirect_url": null,
+    "duplicate_reconciliation": {
+      "existing_planning_ids": [],
+      "existing_intelligence_ids": [],
+      "existing_runtime_portal_ids": [],
+      "existing_collector_spec_ids": [],
+      "existing_auth_register_entry": false,
+      "action": "new_id",
+      "notes": "No existing planning/intelligence/runtime/collector ID collision; new unverified authorization-register entry added."
+    },
+    "notes": "Homepage HTTP 200 with static links; notice board page verified HTTP 200."
+  },
+  {
+    "id": "ignou",
+    "short_name": "IGNOU",
+    "record_type": "candidate_authority",
+    "group": "teaching_national",
+    "parent_authority_id": null,
+    "organization": "Indira Gandhi National Open University",
+    "source_category": "central_open_and_distance_learning",
+    "categories": [
+      "recruitment_announcement",
+      "new_recruitment",
+      "admit_card",
+      "result",
+      "answer_key",
+      "exam_schedule",
+      "corrigendum",
+      "other_important_update"
+    ],
+    "jurisdiction": "central",
+    "official_domain": "ignou.ac.in",
+    "allowed_subdomains": [
+      "www.ignou.ac.in"
+    ],
+    "homepage_url": "https://www.ignou.ac.in/",
+    "verification_status": "PARTIALLY_VERIFIED",
+    "verification_reason": "HOMEPAGE_HTTP_200_DYNAMIC_PAGE_MULTI_OFFICIAL_DOMAIN_SUBDOMAINS",
+    "verification_date": "2026-12-24",
+    "verified_at": "2026-12-24T00:00:00Z",
+    "evidence_url": "https://www.ignou.ac.in/",
+    "verification_method": "live_https_get",
+    "verification_client": "python_urllib",
+    "http_status": 200,
+    "page_title": "IGNOU",
+    "access_restrictions": [],
+    "rights_review_status": "pending_independent_review",
+    "operational_status": "DISABLED",
+    "collection_status": "BLOCKED_PENDING_RIGHTS_AND_EGRESS_REVIEW",
+    "parser_status": "not_selected_pending_review",
+    "adapter_status": "not_registered_collection_blocked",
+    "parser_adapter": null,
+    "tier": 2,
+    "page_render_mode": "dynamic_server",
+    "endpoints": {
+      "recruitment": {
+        "url": null,
+        "status": "UNVERIFIED",
+        "reason": "MULTI_OFFICIAL_DOMAIN_SUBDOMAINS_NOT_ALLOWED"
+      },
+      "notice": {
+        "url": null,
+        "status": "UNVERIFIED",
+        "reason": "MULTI_OFFICIAL_DOMAIN_SUBDOMAINS_NOT_ALLOWED"
+      },
+      "admit_card": {
+        "url": null,
+        "status": "UNVERIFIED",
+        "reason": "MULTI_OFFICIAL_DOMAIN_SUBDOMAINS_NOT_ALLOWED"
+      },
+      "exam_city": {
+        "url": null,
+        "status": "UNVERIFIED",
+        "reason": "MULTI_OFFICIAL_DOMAIN_SUBDOMAINS_NOT_ALLOWED"
+      },
+      "answer_key": {
+        "url": null,
+        "status": "UNVERIFIED",
+        "reason": "MULTI_OFFICIAL_DOMAIN_SUBDOMAINS_NOT_ALLOWED"
+      },
+      "result": {
+        "url": null,
+        "status": "UNVERIFIED",
+        "reason": "MULTI_OFFICIAL_DOMAIN_SUBDOMAINS_NOT_ALLOWED"
+      },
+      "calendar": {
+        "url": null,
+        "status": "UNVERIFIED",
+        "reason": "MULTI_OFFICIAL_DOMAIN_SUBDOMAINS_NOT_ALLOWED"
+      },
+      "corrigendum": {
+        "url": null,
+        "status": "UNVERIFIED",
+        "reason": "MULTI_OFFICIAL_DOMAIN_SUBDOMAINS_NOT_ALLOWED"
+      },
+      "candidate": {
+        "url": null,
+        "status": "UNVERIFIED",
+        "reason": "MULTI_OFFICIAL_DOMAIN_SUBDOMAINS_NOT_ALLOWED"
+      }
+    },
+    "verified_auxiliary_urls": [],
+    "observed_redirect_url": null,
+    "duplicate_reconciliation": {
+      "existing_planning_ids": [],
+      "existing_intelligence_ids": [],
+      "existing_runtime_portal_ids": [],
+      "existing_collector_spec_ids": [],
+      "existing_auth_register_entry": false,
+      "action": "new_id",
+      "notes": "No existing planning/intelligence/runtime/collector ID collision; new unverified authorization-register entry added."
+    },
+    "notes": "Homepage HTTP 200 (dynamic page); off-domain subdomains observed but not allowlisted."
+  },
+  {
+    "id": "sebi",
+    "short_name": "SEBI",
+    "record_type": "candidate_authority",
+    "group": "banking_psu",
+    "parent_authority_id": null,
+    "organization": "Securities and Exchange Board of India",
+    "source_category": "securities_and_exchange_board",
+    "categories": [
+      "recruitment_announcement",
+      "new_recruitment",
+      "admit_card",
+      "result",
+      "answer_key",
+      "exam_schedule",
+      "corrigendum",
+      "other_important_update"
+    ],
+    "jurisdiction": "central",
+    "official_domain": "sebi.gov.in",
+    "allowed_subdomains": [
+      "www.sebi.gov.in"
+    ],
+    "homepage_url": "https://www.sebi.gov.in/",
+    "verification_status": "VERIFIED",
+    "verification_reason": null,
+    "verification_date": "2026-12-24",
+    "verified_at": "2026-12-24T00:00:00Z",
+    "evidence_url": "https://www.sebi.gov.in/",
+    "verification_method": "live_https_get",
+    "verification_client": "python_urllib",
+    "http_status": 200,
+    "page_title": "Securities and Exchange Board of India",
+    "access_restrictions": [],
+    "rights_review_status": "pending_independent_review",
+    "operational_status": "DISABLED",
+    "collection_status": "BLOCKED_PENDING_RIGHTS_AND_EGRESS_REVIEW",
+    "parser_status": "existing_anchor_parser_candidate_unbound",
+    "adapter_status": "not_registered_collection_blocked",
+    "parser_adapter": "parse_anchor_notices",
+    "tier": 1,
+    "page_render_mode": "static_html",
+    "endpoints": {
+      "recruitment": {
+        "url": "https://www.sebi.gov.in/sebiweb/about/AboutAction.do?doVacancies=yes",
+        "status": "VERIFIED",
+        "reason": null
+      },
+      "notice": {
+        "url": null,
+        "status": "UNVERIFIED",
+        "reason": "NOT_VERIFIED_IN_2026_12_24"
+      },
+      "admit_card": {
+        "url": null,
+        "status": "UNVERIFIED",
+        "reason": "NOT_VERIFIED_IN_2026_12_24"
+      },
+      "exam_city": {
+        "url": null,
+        "status": "UNVERIFIED",
+        "reason": "NOT_VERIFIED_IN_2026_12_24"
+      },
+      "answer_key": {
+        "url": null,
+        "status": "UNVERIFIED",
+        "reason": "NOT_VERIFIED_IN_2026_12_24"
+      },
+      "result": {
+        "url": null,
+        "status": "UNVERIFIED",
+        "reason": "NOT_VERIFIED_IN_2026_12_24"
+      },
+      "calendar": {
+        "url": null,
+        "status": "UNVERIFIED",
+        "reason": "NOT_VERIFIED_IN_2026_12_24"
+      },
+      "corrigendum": {
+        "url": null,
+        "status": "UNVERIFIED",
+        "reason": "NOT_VERIFIED_IN_2026_12_24"
+      },
+      "candidate": {
+        "url": null,
+        "status": "UNVERIFIED",
+        "reason": "NOT_VERIFIED_IN_2026_12_24"
+      }
+    },
+    "verified_auxiliary_urls": [],
+    "observed_redirect_url": null,
+    "duplicate_reconciliation": {
+      "existing_planning_ids": [],
+      "existing_intelligence_ids": [],
+      "existing_runtime_portal_ids": [],
+      "existing_collector_spec_ids": [],
+      "existing_auth_register_entry": false,
+      "action": "new_id",
+      "notes": "No existing planning/intelligence/runtime/collector ID collision; new unverified authorization-register entry added."
+    },
+    "notes": "Homepage HTTP 200 with static links; vacancies page verified HTTP 200."
+  },
+  {
+    "id": "niacl",
+    "short_name": "NIACL",
+    "record_type": "candidate_authority",
+    "group": "banking_psu",
+    "parent_authority_id": null,
+    "organization": "New India Assurance",
+    "source_category": "public_sector_insurance",
+    "categories": [
+      "recruitment_announcement",
+      "new_recruitment",
+      "admit_card",
+      "result",
+      "answer_key",
+      "exam_schedule",
+      "corrigendum",
+      "other_important_update"
+    ],
+    "jurisdiction": "central",
+    "official_domain": "newindia.co.in",
+    "allowed_subdomains": [
+      "www.newindia.co.in"
+    ],
+    "homepage_url": "https://www.newindia.co.in/",
+    "verification_status": "VERIFIED",
+    "verification_reason": null,
+    "verification_date": "2026-12-24",
+    "verified_at": "2026-12-24T00:00:00Z",
+    "evidence_url": "https://www.newindia.co.in/",
+    "verification_method": "live_https_get",
+    "verification_client": "python_urllib",
+    "http_status": 200,
+    "page_title": "New India Assurance",
+    "access_restrictions": [],
+    "rights_review_status": "pending_independent_review",
+    "operational_status": "DISABLED",
+    "collection_status": "BLOCKED_PENDING_RIGHTS_AND_EGRESS_REVIEW",
+    "parser_status": "existing_anchor_parser_candidate_unbound",
+    "adapter_status": "not_registered_collection_blocked",
+    "parser_adapter": "parse_anchor_notices",
+    "tier": 1,
+    "page_render_mode": "static_html",
+    "endpoints": {
+      "recruitment": {
+        "url": "https://www.newindia.co.in/recruitment/list",
+        "status": "VERIFIED",
+        "reason": null
+      },
+      "notice": {
+        "url": null,
+        "status": "UNVERIFIED",
+        "reason": "NOT_VERIFIED_IN_2026_12_24"
+      },
+      "admit_card": {
+        "url": null,
+        "status": "UNVERIFIED",
+        "reason": "NOT_VERIFIED_IN_2026_12_24"
+      },
+      "exam_city": {
+        "url": null,
+        "status": "UNVERIFIED",
+        "reason": "NOT_VERIFIED_IN_2026_12_24"
+      },
+      "answer_key": {
+        "url": null,
+        "status": "UNVERIFIED",
+        "reason": "NOT_VERIFIED_IN_2026_12_24"
+      },
+      "result": {
+        "url": null,
+        "status": "UNVERIFIED",
+        "reason": "NOT_VERIFIED_IN_2026_12_24"
+      },
+      "calendar": {
+        "url": null,
+        "status": "UNVERIFIED",
+        "reason": "NOT_VERIFIED_IN_2026_12_24"
+      },
+      "corrigendum": {
+        "url": null,
+        "status": "UNVERIFIED",
+        "reason": "NOT_VERIFIED_IN_2026_12_24"
+      },
+      "candidate": {
+        "url": null,
+        "status": "UNVERIFIED",
+        "reason": "NOT_VERIFIED_IN_2026_12_24"
+      }
+    },
+    "verified_auxiliary_urls": [],
+    "observed_redirect_url": null,
+    "duplicate_reconciliation": {
+      "existing_planning_ids": [],
+      "existing_intelligence_ids": [],
+      "existing_runtime_portal_ids": [],
+      "existing_collector_spec_ids": [],
+      "existing_auth_register_entry": false,
+      "action": "new_id",
+      "notes": "No existing planning/intelligence/runtime/collector ID collision; new unverified authorization-register entry added."
+    },
+    "notes": "Homepage HTTP 200 with static links; recruitment list verified HTTP 200."
+  },
+  {
+    "id": "bsf",
+    "short_name": "BSF",
+    "record_type": "candidate_authority",
+    "group": "teaching_national",
+    "parent_authority_id": null,
+    "organization": "Border Security Force",
+    "source_category": "central_defence",
+    "categories": [
+      "recruitment_announcement",
+      "new_recruitment",
+      "admit_card",
+      "result",
+      "answer_key",
+      "exam_schedule",
+      "corrigendum",
+      "other_important_update"
+    ],
+    "jurisdiction": "central",
+    "official_domain": "bsf.gov.in",
+    "allowed_subdomains": [
+      "www.bsf.gov.in"
+    ],
+    "homepage_url": "https://www.bsf.gov.in/",
+    "verification_status": "PARTIALLY_VERIFIED",
+    "verification_reason": "HOMEPAGE_REDIRECTS_TO_OFFICIAL_DOMAIN_BSF_MHA",
+    "verification_date": "2026-12-24",
+    "verified_at": "2026-12-24T00:00:00Z",
+    "evidence_url": "https://www.bsf.gov.in/",
+    "verification_method": "live_https_get",
+    "verification_client": "python_urllib",
+    "http_status": 200,
+    "page_title": "Border Security Force || BSF",
+    "access_restrictions": [
+      "redirect_to_different_domain_bsf_mha"
+    ],
+    "rights_review_status": "pending_independent_review",
+    "operational_status": "DISABLED",
+    "collection_status": "BLOCKED_PENDING_RIGHTS_AND_EGRESS_REVIEW",
+    "parser_status": "not_selected_pending_review",
+    "adapter_status": "not_registered_collection_blocked",
+    "parser_adapter": null,
+    "tier": 2,
+    "page_render_mode": "static_html",
+    "endpoints": {
+      "recruitment": {
+        "url": null,
+        "status": "UNVERIFIED",
+        "reason": "OFF_DOMAIN_REDIRECT_NOT_ALLOWED"
+      },
+      "notice": {
+        "url": null,
+        "status": "UNVERIFIED",
+        "reason": "OFF_DOMAIN_REDIRECT_NOT_ALLOWED"
+      },
+      "admit_card": {
+        "url": null,
+        "status": "UNVERIFIED",
+        "reason": "OFF_DOMAIN_REDIRECT_NOT_ALLOWED"
+      },
+      "exam_city": {
+        "url": null,
+        "status": "UNVERIFIED",
+        "reason": "OFF_DOMAIN_REDIRECT_NOT_ALLOWED"
+      },
+      "answer_key": {
+        "url": null,
+        "status": "UNVERIFIED",
+        "reason": "OFF_DOMAIN_REDIRECT_NOT_ALLOWED"
+      },
+      "result": {
+        "url": null,
+        "status": "UNVERIFIED",
+        "reason": "OFF_DOMAIN_REDIRECT_NOT_ALLOWED"
+      },
+      "calendar": {
+        "url": null,
+        "status": "UNVERIFIED",
+        "reason": "OFF_DOMAIN_REDIRECT_NOT_ALLOWED"
+      },
+      "corrigendum": {
+        "url": null,
+        "status": "UNVERIFIED",
+        "reason": "OFF_DOMAIN_REDIRECT_NOT_ALLOWED"
+      },
+      "candidate": {
+        "url": null,
+        "status": "UNVERIFIED",
+        "reason": "OFF_DOMAIN_REDIRECT_NOT_ALLOWED"
+      }
+    },
+    "verified_auxiliary_urls": [],
+    "observed_redirect_url": "https://bsf.mha.gov.in/",
+    "duplicate_reconciliation": {
+      "existing_planning_ids": [],
+      "existing_intelligence_ids": [],
+      "existing_runtime_portal_ids": [],
+      "existing_collector_spec_ids": [],
+      "existing_auth_register_entry": false,
+      "action": "new_id",
+      "notes": "No existing planning/intelligence/runtime/collector ID collision; new unverified authorization-register entry added."
+    },
+    "notes": "Homepage redirects to https://bsf.mha.gov.in/ (off-domain); no endpoint claimed."
   }
 ];
 
@@ -3896,6 +4512,48 @@ export const EXPANSION_LIVE_PORTALS: readonly ExpansionLivePortalSeed[] = [
     "org": "IBPS Registration",
     "url": "https://ibpsreg.ibps.in/",
     "tier": 1,
+    "enabled": false
+  },
+  {
+    "id": "ugc",
+    "org": "UGC",
+    "url": "https://www.ugc.gov.in/",
+    "tier": 2,
+    "enabled": false
+  },
+  {
+    "id": "nios",
+    "org": "NIOS",
+    "url": "https://www.nios.ac.in/",
+    "tier": 1,
+    "enabled": false
+  },
+  {
+    "id": "ignou",
+    "org": "IGNOU",
+    "url": "https://www.ignou.ac.in/",
+    "tier": 2,
+    "enabled": false
+  },
+  {
+    "id": "sebi",
+    "org": "SEBI",
+    "url": "https://www.sebi.gov.in/",
+    "tier": 1,
+    "enabled": false
+  },
+  {
+    "id": "niacl",
+    "org": "NIACL",
+    "url": "https://www.newindia.co.in/",
+    "tier": 1,
+    "enabled": false
+  },
+  {
+    "id": "bsf",
+    "org": "BSF",
+    "url": "https://www.bsf.gov.in/",
+    "tier": 2,
     "enabled": false
   }
 ];

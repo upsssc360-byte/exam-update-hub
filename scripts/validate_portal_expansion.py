@@ -171,12 +171,12 @@ def validate_registry(doc: dict[str, Any]) -> list[str]:
         errors.append('registry.version must be 1')
     if doc['status'] != 'REGISTRY_ONLY_DISABLED_PENDING_AUTHORIZATION':
         errors.append('registry.status must be REGISTRY_ONLY_DISABLED_PENDING_AUTHORIZATION')
-    if doc['verified_on'] != '2026-12-21':
-        errors.append('registry.verified_on must be 2026-12-21')
+    if doc['verified_on'] != '2026-12-24':
+        errors.append('registry.verified_on must be 2026-12-24')
     if doc['source_count'] != len(sources):
         errors.append(f'source_count mismatch: {doc["source_count"]} != {len(sources)}')
-    if len(sources) != 33:
-        errors.append(f'expected 33 sources, found {len(sources)}')
+    if len(sources) != 39:
+        errors.append(f'expected 39 sources, found {len(sources)}')
 
     ids = [s.get('id') for s in sources if isinstance(s, dict)]
     if len(ids) != len(set(ids)):
@@ -251,10 +251,11 @@ def validate_registry(doc: dict[str, Any]) -> list[str]:
             errors.append(f'{where}: parser_adapter must be string or null')
         if source['page_render_mode'] not in PAGE_RENDER_MODES:
             errors.append(f'{where}: invalid page_render_mode {source["page_render_mode"]}')
-        if source['verification_date'] != '2026-12-21':
-            errors.append(f'{where}: verification_date must be 2026-12-21')
-        if source['verified_at'] != '2026-12-21T00:00:00Z':
-            errors.append(f'{where}: verified_at must be 2026-12-21T00:00:00Z')
+        if source['verification_date'] not in ('2026-12-21', '2026-12-24'):
+            errors.append(f'{where}: verification_date must be 2026-12-21 or 2026-12-24')
+        expected_verified_at = f"{source['verification_date']}T00:00:00Z"
+        if source['verified_at'] != expected_verified_at:
+            errors.append(f'{where}: verified_at must match verification_date')
         if not isinstance(source['notes'], str) or not source['notes'].strip():
             errors.append(f'{where}: notes required for verification evidence context')
 
@@ -432,7 +433,7 @@ def validate_registry(doc: dict[str, Any]) -> list[str]:
             ):
                 errors.append(f'{where}: candidate parent_authority_id must be null or a valid parent id')
 
-    expected_candidate_count = 25
+    expected_candidate_count = 31
     expected_supplementary_count = 8
     actual_supplementary = sum(1 for s in sources if s.get('record_type') == 'supplementary_endpoint')
     actual_candidates = sum(1 for s in sources if s.get('record_type') == 'candidate_authority')
@@ -456,25 +457,25 @@ def validate_registry(doc: dict[str, Any]) -> list[str]:
         errors.append(f'rights_review_status_counts mismatch: declared={doc["rights_review_status_counts"]} actual={rights_counts}')
 
     # Expected summary values (explicit regression anchors).
-    if doc['candidate_authority_count'] != 25 or doc['supplementary_endpoint_count'] != 8:
-        errors.append('expected 25 candidate authorities + 8 supplementary endpoints')
+    if doc['candidate_authority_count'] != 31 or doc['supplementary_endpoint_count'] != 8:
+        errors.append('expected 31 candidate authorities + 8 supplementary endpoints')
     if doc['group_counts'] != {
-        'hindi_belt': 8, 'other_state': 7, 'banking_psu': 6,
-        'teaching_national': 4, 'supplementary': 8,
+        'hindi_belt': 8, 'other_state': 7, 'banking_psu': 8,
+        'teaching_national': 8, 'supplementary': 8,
     }:
         errors.append('group_counts differ from reviewed plan')
     if doc['verification_status_counts'] != {
-        'VERIFIED': 22, 'PARTIALLY_VERIFIED': 7, 'BLOCKED': 4,
+        'VERIFIED': 25, 'PARTIALLY_VERIFIED': 10, 'BLOCKED': 4,
     }:
         errors.append('verification_status_counts differ from reviewed plan')
-    if doc['operational_status_counts'] != {'DISABLED': 33}:
-        errors.append('all 33 expansion sources must be DISABLED')
-    if doc['collection_status_counts'] != {'BLOCKED_PENDING_RIGHTS_AND_EGRESS_REVIEW': 33}:
-        errors.append('all 33 expansion sources must be collection-blocked')
-    if doc['tier_counts'] != {'1': 14, '2': 16, '3': 3}:
+    if doc['operational_status_counts'] != {'DISABLED': 39}:
+        errors.append('all 39 expansion sources must be DISABLED')
+    if doc['collection_status_counts'] != {'BLOCKED_PENDING_RIGHTS_AND_EGRESS_REVIEW': 39}:
+        errors.append('all 39 expansion sources must be collection-blocked')
+    if doc['tier_counts'] != {'1': 17, '2': 19, '3': 3}:
         errors.append('tier_counts differ from reviewed plan')
-    if doc['rights_review_status_counts'] != {'pending_independent_review': 33}:
-        errors.append('all 33 expansion sources must be pending independent review')
+    if doc['rights_review_status_counts'] != {'pending_independent_review': 39}:
+        errors.append('all 39 expansion sources must be pending independent review')
 
     policy = doc['policy']
     if not isinstance(policy, dict):
@@ -606,16 +607,16 @@ def validate_generated(doc: dict[str, Any], errors: list[str]) -> None:
     if forbidden.search(body):
         errors.append('0031 migration contains a destructive/non-additive SQL keyword')
     statements = [s.strip() for s in body.split(';') if s.strip()]
-    if len(statements) != 62:
-        errors.append(f'0031 migration must contain exactly 62 INSERT OR IGNORE statements (33+29), found {len(statements)}')
+    if len(statements) != 74:
+        errors.append(f'0031 migration must contain exactly 74 INSERT OR IGNORE statements (39+35), found {len(statements)}')
     if any(not s.upper().startswith('INSERT OR IGNORE INTO ') for s in statements):
         errors.append('0031 migration statements must be INSERT OR IGNORE only')
     source_inserts = [s for s in statements if s.upper().startswith('INSERT OR IGNORE INTO SOURCE_PROFILES')]
     portal_inserts = [s for s in statements if s.upper().startswith('INSERT OR IGNORE INTO LIVE_PORTALS')]
-    if len(source_inserts) != 33:
-        errors.append(f'0031 migration must insert 33 source_profiles rows, found {len(source_inserts)}')
-    if len(portal_inserts) != 29:
-        errors.append(f'0031 migration must insert 29 disabled live_portals rows, found {len(portal_inserts)}')
+    if len(source_inserts) != 39:
+        errors.append(f'0031 migration must insert 39 source_profiles rows, found {len(source_inserts)}')
+    if len(portal_inserts) != 35:
+        errors.append(f'0031 migration must insert 35 disabled live_portals rows, found {len(portal_inserts)}')
     if 'crawlAllowed' in sql or 'expectedMarker' in sql or 'extractionMethod' in sql:
         errors.append('0031 sections_json must not grant collection permissions/markers')
 
@@ -638,8 +639,8 @@ def validate_authorization_register(errors: list[str]) -> None:
     ids = [e.get('id') for e in entries if isinstance(e, dict)]
     if len(ids) != len(set(ids)):
         errors.append('authorization register contains duplicate IDs')
-    if len(entries) != 73:
-        errors.append(f'authorization register must contain 46 existing + 27 new = 73 entries, found {len(entries)}')
+    if len(entries) != 79:
+        errors.append(f'authorization register must contain 46 existing + 33 new = 79 entries, found {len(entries)}')
     by_id = {e['id']: e for e in entries if isinstance(e, dict) and 'id' in e}
     doc = load_registry()
     expansion_ids = [s['id'] for s in doc['sources']]

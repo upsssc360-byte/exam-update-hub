@@ -1,37 +1,38 @@
-# Canonical portal-expansion registry (2026-12-21). Registry metadata only.
+# Canonical portal-expansion registry (2026-12-24). Registry metadata only.
 # Every source is DISABLED and collection is BLOCKED pending independent rights review,
 # controlled-egress enablement and separate activation approval. Do not infer rights
 # approval from official domain ownership or HTTP availability.
+
 version: 1
 expansion_id: national_portal_expansion_2026_12
 status: REGISTRY_ONLY_DISABLED_PENDING_AUTHORIZATION
-verified_on: '2026-12-21'
-source_count: 33
-candidate_authority_count: 25
+verified_on: '2026-12-24'
+source_count: 39
+candidate_authority_count: 31
 supplementary_endpoint_count: 8
 group_counts:
   hindi_belt: 8
   other_state: 7
-  banking_psu: 6
-  teaching_national: 4
+  banking_psu: 8
+  teaching_national: 8
   supplementary: 8
 record_type_counts:
-  candidate_authority: 25
+  candidate_authority: 31
   supplementary_endpoint: 8
 verification_status_counts:
-  VERIFIED: 22
+  VERIFIED: 25
+  PARTIALLY_VERIFIED: 10
   BLOCKED: 4
-  PARTIALLY_VERIFIED: 7
 operational_status_counts:
-  DISABLED: 33
+  DISABLED: 39
 collection_status_counts:
-  BLOCKED_PENDING_RIGHTS_AND_EGRESS_REVIEW: 33
+  BLOCKED_PENDING_RIGHTS_AND_EGRESS_REVIEW: 39
 tier_counts:
-  '1': 14
-  '2': 16
+  '1': 17
+  '2': 19
   '3': 3
 rights_review_status_counts:
-  pending_independent_review: 33
+  pending_independent_review: 39
 protected_runtime_portal_count: 30
 protected_runtime_portal_source: apps/cloudflare/src/live/portals.ts
 policy:
@@ -43,16 +44,15 @@ policy:
   public_telegram_publishing_enabled: false
   telegram:
     channel_username: '@examindiano1'
-    public_url: 'https://t.me/examindiano1'
+    public_url: https://t.me/examindiano1
     chat_id: '-1005639528588'
-    identity_verification: 'PENDING_LIVE_IDENTITY_VERIFICATION'
-    verification_status: 'awaiting_admin_confirmation'
-    verification_note: 'Admin must verify bot @examindiano1 has post permission in channel -1005639528588 before enabling publication'
-    verification_method: 'manual_telegram_check'
+    identity_verification: PENDING_LIVE_IDENTITY_VERIFICATION
+    verification_status: awaiting_admin_confirmation
+    verification_note: Admin must verify bot @examindiano1 has post permission in channel -1005639528588 before enabling publication
+    verification_method: manual_telegram_check
     verification_date: null
     verified_on: null
-  verification_evidence_policy: Only URLs actually probed on 2026-12-21 are recorded; blocked and JS-shell sources keep null
-    endpoints and explicit reasons.
+  verification_evidence_policy: Only URLs actually probed on 2026-12-21 are recorded; blocked and JS-shell sources keep null endpoints and explicit reasons.
 canonical_event_mapping:
   NEW_VACANCY: new_vacancy
   NEW_RECRUITMENT: new_recruitment
@@ -145,20 +145,13 @@ monitoring_policy:
     authorization_required: true
     independent_review_required: true
 activation_preconditions:
-- Independent rights review approval recorded in config/source_authorization_register.yaml with non-null canonical_domain,
-  evidence_location, allowed_method and future review_expiry for each source.
-- Controlled egress gateway reviewed and enabled with DNS/IP validation, public-unicast-only checks, rebinding protection,
-  TLS hostname verification, redirect revalidation, proxy denial and per-host allowlist.
-- Explicit independent security review sign-off and deployment gate change; this expansion registry does not alter deploymentVerified=false
-  or any fail-closed gate.
-- Parser/adapter binding approved per source with offline fixture tests and canonical event/category/lifecycle mapping; no
-  selectors or PDF patterns inferred from this registry.
-- Monitoring policy activated with tier intervals, rate limits, bounded retries/backoff, cache headers, content/document fingerprints,
-  last-success tracking and internal unhealthy-source alerts.
-- Database rows remain enabled=0 until a separate reviewed activation change updates each source explicitly; registry presence
-  never enables collection.
-- Dashboard continues to label these sources disabled/collection-blocked until live verified polling produces health telemetry
-  and independent review approves status display.
+- Independent rights review approval recorded in config/source_authorization_register.yaml with non-null canonical_domain, evidence_location, allowed_method and future review_expiry for each source.
+- Controlled egress gateway reviewed and enabled with DNS/IP validation, public-unicast-only checks, rebinding protection, TLS hostname verification, redirect revalidation, proxy denial and per-host allowlist.
+- Explicit independent security review sign-off and deployment gate change; this expansion registry does not alter deploymentVerified=false or any fail-closed gate.
+- Parser/adapter binding approved per source with offline fixture tests and canonical event/category/lifecycle mapping; no selectors or PDF patterns inferred from this registry.
+- Monitoring policy activated with tier intervals, rate limits, bounded retries/backoff, cache headers, content/document fingerprints, last-success tracking and internal unhealthy-source alerts.
+- Database rows remain enabled=0 until a separate reviewed activation change updates each source explicitly; registry presence never enables collection.
+- Dashboard continues to label these sources disabled/collection-blocked until live verified polling produces health telemetry and independent review approves status display.
 sources:
 - id: bssc
   short_name: BSSC
@@ -247,10 +240,8 @@ sources:
     - bssc
     existing_auth_register_entry: true
     action: reused_existing_id
-    notes: Reused existing canonical ID across planning/intelligence/authorization registries; auth entry remains unverified
-      and unmodified.
-  notes: 'NoticeBoard.htm verified HTTP 200 (Title: Notice Board, 1083 links, 965 PDFs); homepage verified separately. Reused
-    existing ID; rights review pending.'
+    notes: Reused existing canonical ID across planning/intelligence/authorization registries; auth entry remains unverified and unmodified.
+  notes: 'NoticeBoard.htm verified HTTP 200 (Title: Notice Board, 1083 links, 965 PDFs); homepage verified separately. Reused existing ID; rights review pending.'
 - id: bpssc
   short_name: BPSSC
   record_type: candidate_authority
@@ -339,10 +330,8 @@ sources:
     - bpssc
     existing_auth_register_entry: true
     action: reused_existing_id
-    notes: Reused existing canonical ID across planning/intelligence/authorization registries; auth entry remains unverified
-      and unmodified.
-  notes: Prior intelligence profile (2026-12-02) was PARTIAL; 2026-12-21 probe blocked by expired TLS certificate. Existing
-    ID reused; collector spec remains untouched.
+    notes: Reused existing canonical ID across planning/intelligence/authorization registries; auth entry remains unverified and unmodified.
+  notes: Prior intelligence profile (2026-12-02) was PARTIAL; 2026-12-21 probe blocked by expired TLS certificate. Existing ID reused; collector spec remains untouched.
 - id: csbc
   short_name: CSBC
   record_type: candidate_authority
@@ -431,10 +420,8 @@ sources:
     - csbc
     existing_auth_register_entry: true
     action: reused_existing_id
-    notes: Reused existing canonical ID across planning/intelligence/authorization registries; auth entry remains unverified
-      and unmodified.
-  notes: 'Homepage csbc.bihar.gov.in verified HTTP 200; csbc-bih.bihar.gov.in and section pages verified HTTP 200 (title:
-    Central Selection Board Of Constable :: CSBC). Reused existing ID; rights review pending.'
+    notes: Reused existing canonical ID across planning/intelligence/authorization registries; auth entry remains unverified and unmodified.
+  notes: 'Homepage csbc.bihar.gov.in verified HTTP 200; csbc-bih.bihar.gov.in and section pages verified HTTP 200 (title: Central Selection Board Of Constable :: CSBC). Reused existing ID; rights review pending.'
 - id: mpesb
   short_name: MPESB
   record_type: candidate_authority
@@ -521,8 +508,7 @@ sources:
     existing_auth_register_entry: false
     action: new_id
     notes: No existing planning/intelligence/runtime/collector ID collision; new unverified authorization-register entry added.
-  notes: Verified via curl with legacy TLS server connection enabled after Python urllib rejected unsafe legacy renegotiation.
-    No dedicated section URLs independently verified in this pass.
+  notes: Verified via curl with legacy TLS server connection enabled after Python urllib rejected unsafe legacy renegotiation. No dedicated section URLs independently verified in this pass.
 - id: rssb
   short_name: RSMSSB
   record_type: candidate_authority
@@ -610,8 +596,7 @@ sources:
     existing_auth_register_entry: false
     action: new_id
     notes: No existing planning/intelligence/runtime/collector ID collision; new unverified authorization-register entry added.
-  notes: Root redirected to /page?menuName=Home and verified HTTP 200 via curl. One observed result menu URL returned 134829
-    bytes; other dynamic menu URLs returned 1145-byte shells and are not claimed. No selectors invented.
+  notes: Root redirected to /page?menuName=Home and verified HTTP 200 via curl. One observed result menu URL returned 134829 bytes; other dynamic menu URLs returned 1145-byte shells and are not claimed. No selectors invented.
 - id: rajasthan_recruitment
   short_name: Rajasthan Recruitment
   record_type: candidate_authority
@@ -784,8 +769,7 @@ sources:
     existing_auth_register_entry: false
     action: new_id
     notes: No existing planning/intelligence/runtime/collector ID collision; new unverified authorization-register entry added.
-  notes: Python and curl probes timed out from the verification environment on 2026-12-21; recorded BLOCKED with no invented
-    endpoint URLs.
+  notes: Python and curl probes timed out from the verification environment on 2026-12-21; recorded BLOCKED with no invented endpoint URLs.
 - id: uksssc
   short_name: UKSSSC
   record_type: candidate_authority
@@ -814,8 +798,7 @@ sources:
   verification_method: live_https_get
   verification_client: python_urllib
   http_status: 200
-  page_title: Homepage | Uttarakhand Subordinate Service Selection Commission | Empowering Talent, Building Uttarakhand. |
-    India
+  page_title: Homepage | Uttarakhand Subordinate Service Selection Commission | Empowering Talent, Building Uttarakhand. | India
   access_restrictions: []
   rights_review_status: pending_independent_review
   operational_status: DISABLED
@@ -961,10 +944,8 @@ sources:
     existing_collector_spec_ids: []
     existing_auth_register_entry: true
     action: reused_existing_id
-    notes: Reused existing canonical ID across planning/intelligence/authorization registries; auth entry remains unverified
-      and unmodified.
-  notes: Root returned HTTP 200 maintenance page with 0 links; /Public/OPSC/Default.aspx returned HTTP 404. Prior intelligence
-    profile (2026-12-02) was not a verified live source; existing ID reused and blocked honestly.
+    notes: Reused existing canonical ID across planning/intelligence/authorization registries; auth entry remains unverified and unmodified.
+  notes: Root returned HTTP 200 maintenance page with 0 links; /Public/OPSC/Default.aspx returned HTTP 404. Prior intelligence profile (2026-12-02) was not a verified live source; existing ID reused and blocked honestly.
 - id: ossc
   short_name: OSSC
   record_type: candidate_authority
@@ -1051,8 +1032,7 @@ sources:
     existing_auth_register_entry: false
     action: new_id
     notes: No existing planning/intelligence/runtime/collector ID collision; new unverified authorization-register entry added.
-  notes: https://www.ossc.gov.in/ redirects to /Public/OSSC/Default.aspx (HTTP 200, 58 links). Observed section content URLs
-    redirect to default page; no stable per-section URL claimed.
+  notes: https://www.ossc.gov.in/ redirects to /Public/OSSC/Default.aspx (HTTP 200, 58 links). Observed section content URLs redirect to default page; no stable per-section URL claimed.
 - id: osssc
   short_name: OSSSC
   record_type: candidate_authority
@@ -1140,8 +1120,7 @@ sources:
     existing_auth_register_entry: false
     action: new_id
     notes: No existing planning/intelligence/runtime/collector ID collision; new unverified authorization-register entry added.
-  notes: Python urllib certificate verification failed against local trust store; curl reported HTTP 200 SSL verify result
-    0. Homepage title and 62 links captured; section URLs not stable and not claimed as endpoints.
+  notes: Python urllib certificate verification failed against local trust store; curl reported HTTP 200 SSL verify result 0. Homepage title and 62 links captured; section URLs not stable and not claimed as endpoints.
 - id: jkssb
   short_name: JKSSB
   record_type: candidate_authority
@@ -1228,8 +1207,7 @@ sources:
     existing_auth_register_entry: false
     action: new_id
     notes: No existing planning/intelligence/runtime/collector ID collision; new unverified authorization-register entry added.
-  notes: 'WhatsNew.html verified via curl HTTP 200 (Title: JKSSB, 1906 links, 1851 PDFs); root also HTTP 200 via curl. Python
-    urllib certificate verification failed; curl verify result 0. www host failed and is not listed.'
+  notes: 'WhatsNew.html verified via curl HTTP 200 (Title: JKSSB, 1906 links, 1851 PDFs); root also HTTP 200 via curl. Python urllib certificate verification failed; curl verify result 0. www host failed and is not listed.'
 - id: wbpsc
   short_name: WBPSC
   record_type: candidate_authority
@@ -1317,10 +1295,8 @@ sources:
     existing_collector_spec_ids: []
     existing_auth_register_entry: true
     action: reused_existing_id
-    notes: Reused existing canonical ID across planning/intelligence/authorization registries; auth entry remains unverified
-      and unmodified.
-  notes: Homepage verified via curl HTTP 200 after Python rejected legacy renegotiation (240 links, 174 PDFs); four JSP section
-    pages verified HTTP 200. Reused existing planning/intelligence/auth ID.
+    notes: Reused existing canonical ID across planning/intelligence/authorization registries; auth entry remains unverified and unmodified.
+  notes: Homepage verified via curl HTTP 200 after Python rejected legacy renegotiation (240 links, 174 PDFs); four JSP section pages verified HTTP 200. Reused existing planning/intelligence/auth ID.
 - id: psssb
   short_name: PSSSB
   record_type: candidate_authority
@@ -1427,8 +1403,7 @@ sources:
     existing_auth_register_entry: false
     action: new_id
     notes: No existing planning/intelligence/runtime/collector ID collision; new unverified authorization-register entry added.
-  notes: Homepage verified via curl HTTP 200 with legacy TLS renegotiation (104 links, 55 PDFs); notices, previous results,
-    vacancy groups B/C/D and previous advertisements pages verified HTTP 200.
+  notes: Homepage verified via curl HTTP 200 with legacy TLS renegotiation (104 links, 55 PDFs); notices, previous results, vacancy groups B/C/D and previous advertisements pages verified HTTP 200.
 - id: wbssc
   short_name: WBSSC
   record_type: candidate_authority
@@ -1516,9 +1491,7 @@ sources:
     existing_auth_register_entry: false
     action: new_id
     notes: No existing planning/intelligence/runtime/collector ID collision; new unverified authorization-register entry added.
-  notes: Homepage and /otr/recruitment/ verified HTTP 200 (75 links, 32 PDFs); /otr/answerkey/ verified HTTP 200. Domain is
-    .com, not a government suffix; ownership/allowlist review remains mandatory before any approval. /otr/downloads/notice/
-    returned HTTP 403 and is not claimed.
+  notes: Homepage and /otr/recruitment/ verified HTTP 200 (75 links, 32 PDFs); /otr/answerkey/ verified HTTP 200. Domain is .com, not a government suffix; ownership/allowlist review remains mandatory before any approval. /otr/downloads/notice/ returned HTTP 403 and is not claimed.
 - id: sbi_careers
   short_name: SBI Careers
   record_type: candidate_authority
@@ -1606,10 +1579,8 @@ sources:
     existing_collector_spec_ids: []
     existing_auth_register_entry: true
     action: reused_existing_id
-    notes: Reused existing canonical ID across planning/intelligence/authorization registries; auth entry remains unverified
-      and unmodified.
-  notes: Prior intelligence profile (2026-12-02) listed sbi.bank.in/web/careers as PARTIAL; 2026-12-21 probes to /web/careers
-    and /web/careers/Current-openings timed out. Existing ID reused; unverified authorization entry untouched.
+    notes: Reused existing canonical ID across planning/intelligence/authorization registries; auth entry remains unverified and unmodified.
+  notes: Prior intelligence profile (2026-12-02) listed sbi.bank.in/web/careers as PARTIAL; 2026-12-21 probes to /web/careers and /web/careers/Current-openings timed out. Existing ID reused; unverified authorization entry untouched.
 - id: rbi
   short_name: RBI Opportunities
   record_type: candidate_authority
@@ -1697,8 +1668,7 @@ sources:
     existing_auth_register_entry: false
     action: new_id
     notes: No existing planning/intelligence/runtime/collector ID collision; new unverified authorization-register entry added.
-  notes: Both https://opportunities.rbi.org.in/ and /Scripts/Vacancies.aspx returned HTTP 200 but only an anti-bot JavaScript
-    challenge shell (1 link, no title); recorded PARTIALLY_VERIFIED with no parsing claims.
+  notes: Both https://opportunities.rbi.org.in/ and /Scripts/Vacancies.aspx returned HTTP 200 but only an anti-bot JavaScript challenge shell (1 link, no title); recorded PARTIALLY_VERIFIED with no parsing claims.
 - id: lic
   short_name: LIC Careers
   record_type: candidate_authority
@@ -1727,8 +1697,7 @@ sources:
   verification_method: live_https_get
   verification_client: python_urllib
   http_status: 200
-  page_title: LIC Careers - Explore Exciting Job Opportunities in Insurance | Official website of Life Insurance Corporation
-    of India.
+  page_title: LIC Careers - Explore Exciting Job Opportunities in Insurance | Official website of Life Insurance Corporation of India.
   access_restrictions: []
   rights_review_status: pending_independent_review
   operational_status: DISABLED
@@ -1785,8 +1754,7 @@ sources:
     existing_auth_register_entry: false
     action: new_id
     notes: No existing planning/intelligence/runtime/collector ID collision; new unverified authorization-register entry added.
-  notes: Careers page verified HTTP 200 with canonical URL https://licindia.in/careers (200 links). /web/guest/notices returned
-    HTTP 200 but is a general corporate notices page; marked PARTIALLY_VERIFIED with scope caveat.
+  notes: Careers page verified HTTP 200 with canonical URL https://licindia.in/careers (200 links). /web/guest/notices returned HTTP 200 but is a general corporate notices page; marked PARTIALLY_VERIFIED with scope caveat.
 - id: india_post_gds
   short_name: India Post GDS
   record_type: candidate_authority
@@ -1871,10 +1839,8 @@ sources:
     existing_collector_spec_ids: []
     existing_auth_register_entry: false
     action: new_id
-    notes: New GDS-specific portal ID; parent authority id india_post already exists in planning/intelligence/auth registries
-      and is referenced rather than duplicated.
-  notes: GDS online engagement portal verified HTTP 200 (5 links); distinct from parent india_post authority (retained unchanged).
-    Parent authority is existing planning/intelligence/auth ID india_post.
+    notes: New GDS-specific portal ID; parent authority id india_post already exists in planning/intelligence/auth registries and is referenced rather than duplicated.
+  notes: GDS online engagement portal verified HTTP 200 (5 links); distinct from parent india_post authority (retained unchanged). Parent authority is existing planning/intelligence/auth ID india_post.
 - id: aai
   short_name: AAI
   record_type: candidate_authority
@@ -1962,9 +1928,7 @@ sources:
     existing_auth_register_entry: false
     action: new_id
     notes: No existing planning/intelligence/runtime/collector ID collision; new unverified authorization-register entry added.
-  notes: 'Python urllib failed local trust/certificate verification. curl -L reported HTTP 200 but redirected https://www.aai.aero/
-    to a different domain https://aai.aero.in/ (title: Airports Authority of India). Redirect destination is recorded only
-    as observed_redirect_url and requires explicit ownership/allowlist review before endpoint approval.'
+  notes: 'Python urllib failed local trust/certificate verification. curl -L reported HTTP 200 but redirected https://www.aai.aero/ to a different domain https://aai.aero.in/ (title: Airports Authority of India). Redirect destination is recorded only as observed_redirect_url and requires explicit ownership/allowlist review before endpoint approval.'
 - id: fssai
   short_name: FSSAI
   record_type: candidate_authority
@@ -2137,8 +2101,7 @@ sources:
     existing_auth_register_entry: false
     action: new_id
     notes: No existing planning/intelligence/runtime/collector ID collision; new unverified authorization-register entry added.
-  notes: Root redirected to /index.php?lang=en&id=0 (HTTP 200, 58 links, 21 PDFs); content.php id=39 (Recruitment) and id=62
-    (Direct Recruitment) verified HTTP 200 and HTTP 200 respectively.
+  notes: Root redirected to /index.php?lang=en&id=0 (HTTP 200, 58 links, 21 PDFs); content.php id=39 (Recruitment) and id=62 (Direct Recruitment) verified HTTP 200 and HTTP 200 respectively.
 - id: isro
   short_name: ISRO
   record_type: candidate_authority
@@ -2229,8 +2192,7 @@ sources:
     existing_auth_register_entry: false
     action: new_id
     notes: No existing planning/intelligence/runtime/collector ID collision; new unverified authorization-register entry added.
-  notes: 'Homepage HTTP 200 (331 links, 15 PDFs); CurrentOpportunities.html HTTP 200 (title: Current Opportunities, 97 links);
-    Careers.html and ViewAllOpportunities.html verified HTTP 200.'
+  notes: 'Homepage HTTP 200 (331 links, 15 PDFs); CurrentOpportunities.html HTTP 200 (title: Current Opportunities, 97 links); Careers.html and ViewAllOpportunities.html verified HTTP 200.'
 - id: kvs
   short_name: KVS
   record_type: candidate_authority
@@ -2321,8 +2283,7 @@ sources:
     existing_auth_register_entry: false
     action: new_id
     notes: No existing planning/intelligence/runtime/collector ID collision; new unverified authorization-register entry added.
-  notes: Homepage HTTP 200 (269 links, 35 PDFs); recruitment, notification, admit-cards, interview-notice and results-misc-answer-keys
-    pages verified HTTP 200. Combined results/answer-keys page mapped to both result and answer_key endpoints.
+  notes: Homepage HTTP 200 (269 links, 35 PDFs); recruitment, notification, admit-cards, interview-notice and results-misc-answer-keys pages verified HTTP 200. Combined results/answer-keys page mapped to both result and answer_key endpoints.
 - id: nvs
   short_name: NVS
   record_type: candidate_authority
@@ -2410,8 +2371,7 @@ sources:
     existing_auth_register_entry: false
     action: new_id
     notes: No existing planning/intelligence/runtime/collector ID collision; new unverified authorization-register entry added.
-  notes: https://navodaya.gov.in/ redirected to https://navodaya.gov.in/nvs/ returning HTTP 200 with 884 bytes, 0 links and
-    0 PDFs; title observed. JS shell only; marked PARTIALLY_VERIFIED.
+  notes: https://navodaya.gov.in/ redirected to https://navodaya.gov.in/nvs/ returning HTTP 200 with 884 bytes, 0 links and 0 PDFs; title observed. JS shell only; marked PARTIALLY_VERIFIED.
 - id: upsc_online
   short_name: UPSC Online
   record_type: supplementary_endpoint
@@ -2498,8 +2458,7 @@ sources:
     existing_auth_register_entry: false
     action: new_supplementary_endpoint_id
     notes: No existing planning/intelligence/runtime/collector ID collision; new unverified authorization-register entry added.
-  notes: https://upsconline.nic.in/ returned HTTP 200 via redirect to a long Keycloak login URL with query parameters; query
-    URL intentionally not recorded. Supplementary endpoint under parent authority upsc; no public notice endpoints claimed.
+  notes: https://upsconline.nic.in/ returned HTTP 200 via redirect to a long Keycloak login URL with query parameters; query URL intentionally not recorded. Supplementary endpoint under parent authority upsc; no public notice endpoints claimed.
 - id: rrb_unified
   short_name: RRB Unified
   record_type: supplementary_endpoint
@@ -2586,8 +2545,7 @@ sources:
     existing_auth_register_entry: false
     action: new_supplementary_endpoint_id
     notes: No existing planning/intelligence/runtime/collector ID collision; new unverified authorization-register entry added.
-  notes: 'Unified RRB portal verified HTTP 200 (title: RRB, 107 links, 2 PDFs). Observed /offrings/vacancy/news-updates path
-    returned a 246-byte shell and is NOT claimed as an endpoint. Supplementary endpoint under existing parent authority rrb.'
+  notes: 'Unified RRB portal verified HTTP 200 (title: RRB, 107 links, 2 PDFs). Observed /offrings/vacancy/news-updates path returned a 246-byte shell and is NOT claimed as an endpoint. Supplementary endpoint under existing parent authority rrb.'
 - id: rrb_apply
   short_name: RRB Apply
   record_type: supplementary_endpoint
@@ -2674,8 +2632,7 @@ sources:
     existing_auth_register_entry: false
     action: new_supplementary_endpoint_id
     notes: No existing planning/intelligence/runtime/collector ID collision; new unverified authorization-register entry added.
-  notes: 'Landing page verified HTTP 200 with title but 0 static links (JS shell); fragment route #/auth/landing observed
-    in unified portal links is not recorded as a separate path. Supplementary endpoint under parent rrb.'
+  notes: 'Landing page verified HTTP 200 with title but 0 static links (JS shell); fragment route #/auth/landing observed in unified portal links is not recorded as a separate path. Supplementary endpoint under parent rrb.'
 - id: nta_home
   short_name: NTA Home
   record_type: supplementary_endpoint
@@ -2761,9 +2718,7 @@ sources:
     existing_auth_register_entry: false
     action: new_supplementary_endpoint_id
     notes: No existing planning/intelligence/runtime/collector ID collision; new unverified authorization-register entry added.
-  notes: 'Primary NTA homepage verified HTTP 200 (title: National Testing Agency; 662 links and 594 PDFs observed within 500KB
-    read bound). Supplementary endpoint under existing parent nta; protected /NoticeBoardArchive URL remains untouched in
-    runtime portals.'
+  notes: 'Primary NTA homepage verified HTTP 200 (title: National Testing Agency; 662 links and 594 PDFs observed within 500KB read bound). Supplementary endpoint under existing parent nta; protected /NoticeBoardArchive URL remains untouched in runtime portals.'
 - id: nta_exams
   short_name: NTA Exams
   record_type: supplementary_endpoint
@@ -2850,8 +2805,7 @@ sources:
     existing_auth_register_entry: false
     action: new_supplementary_endpoint_id
     notes: No existing planning/intelligence/runtime/collector ID collision; new unverified authorization-register entry added.
-  notes: 'Exam-specific NTA subdomain verified HTTP 200 (title: NTA Exam | India, 54 links). Supplementary endpoint under
-    parent nta.'
+  notes: 'Exam-specific NTA subdomain verified HTTP 200 (title: NTA Exam | India, 54 links). Supplementary endpoint under parent nta.'
 - id: ctet_home
   short_name: CTET Home
   record_type: supplementary_endpoint
@@ -2937,8 +2891,7 @@ sources:
     existing_auth_register_entry: false
     action: new_supplementary_endpoint_id
     notes: No existing planning/intelligence/runtime/collector ID collision; new unverified authorization-register entry added.
-  notes: 'CTET homepage verified HTTP 200 (title: Central Teacher Eligibility Test | CTET | India; 83 links, 13 PDFs). previous-year-final-answer-key
-    page verified HTTP 200. Supplementary endpoint under existing parent ctet; protected public-notices URL remains untouched.'
+  notes: 'CTET homepage verified HTTP 200 (title: Central Teacher Eligibility Test | CTET | India; 83 links, 13 PDFs). previous-year-final-answer-key page verified HTTP 200. Supplementary endpoint under existing parent ctet; protected public-notices URL remains untouched.'
 - id: ctet_latest_news
   short_name: CTET Latest News
   record_type: supplementary_endpoint
@@ -3024,8 +2977,7 @@ sources:
     existing_auth_register_entry: false
     action: new_supplementary_endpoint_id
     notes: No existing planning/intelligence/runtime/collector ID collision; new unverified authorization-register entry added.
-  notes: 'Latest news listing verified HTTP 200 (title: Latest News | Central Teacher Eligibility Test | India, 66 links).
-    Supplementary endpoint under parent ctet.'
+  notes: 'Latest news listing verified HTTP 200 (title: Latest News | Central Teacher Eligibility Test | India, 66 links). Supplementary endpoint under parent ctet.'
 - id: ibps_reg
   short_name: IBPS Registration
   record_type: supplementary_endpoint
@@ -3113,5 +3065,489 @@ sources:
     existing_auth_register_entry: false
     action: new_supplementary_endpoint_id
     notes: No existing planning/intelligence/runtime/collector ID collision; new unverified authorization-register entry added.
-  notes: Registration subdomain returned HTTP 200 with 324 bytes, no title and 0 links (JS shell; verified via curl HTTP 200).
-    Supplementary endpoint under existing parent ibps; protected /index.php/crp-updates/ URL remains untouched.
+  notes: Registration subdomain returned HTTP 200 with 324 bytes, no title and 0 links (JS shell; verified via curl HTTP 200). Supplementary endpoint under existing parent ibps; protected /index.php/crp-updates/ URL remains untouched.
+- id: ugc
+  short_name: UGC
+  record_type: candidate_authority
+  group: teaching_national
+  parent_authority_id: null
+  organization: University Grants Commission
+  source_category: central_higher_education
+  categories: &id001
+  - recruitment_announcement
+  - new_recruitment
+  - admit_card
+  - result
+  - answer_key
+  - exam_schedule
+  - corrigendum
+  - other_important_update
+  jurisdiction: central
+  official_domain: ugc.gov.in
+  allowed_subdomains:
+  - www.ugc.gov.in
+  homepage_url: https://www.ugc.gov.in/
+  verification_status: PARTIALLY_VERIFIED
+  verification_reason: HOMEPAGE_HTTP_200_STATIC_LINKS_PDFS_RECRUITMENT_PAGE_REDIRECTS_TO_RECRUITMENT_UGC_AC_IN
+  verification_date: '2026-12-24'
+  verified_at: '2026-12-24T00:00:00Z'
+  evidence_url: https://www.ugc.gov.in/
+  verification_method: live_https_get
+  verification_client: python_urllib
+  http_status: 200
+  page_title: Welcome to UGC, New Delhi, India
+  access_restrictions:
+  - redirect_to_official_domain_official_recruitment_ugc_ac_in
+  rights_review_status: pending_independent_review
+  operational_status: DISABLED
+  collection_status: BLOCKED_PENDING_RIGHTS_AND_EGRESS_REVIEW
+  parser_status: existing_anchor_parser_candidate_unbound
+  adapter_status: not_registered_collection_blocked
+  parser_adapter: parse_anchor_notices
+  tier: 2
+  page_render_mode: static_html
+  endpoints:
+    recruitment:
+      url: null
+      status: UNVERIFIED
+      reason: REDIRECT_TO_OFFICIAL_DOMAIN_RECRUITMENT_RECRUITMENT_UGC_AC_IN
+    notice:
+      url: https://www.ugc.gov.in/Tenders/Jobs
+      status: VERIFIED
+      reason: null
+    admit_card:
+      url: null
+      status: UNVERIFIED
+      reason: NOT_VERIFIED_IN_2026_12_24
+    exam_city:
+      url: null
+      status: UNVERIFIED
+      reason: NOT_VERIFIED_IN_2026_12_24
+    answer_key:
+      url: null
+      status: UNVERIFIED
+      reason: NOT_VERIFIED_IN_2026_12_24
+    result:
+      url: null
+      status: UNVERIFIED
+      reason: NOT_VERIFIED_IN_2026_12_24
+    calendar:
+      url: null
+      status: UNVERIFIED
+      reason: NOT_VERIFIED_IN_2026_12_24
+    corrigendum:
+      url: null
+      status: UNVERIFIED
+      reason: NOT_VERIFIED_IN_2026_12_24
+    candidate:
+      url: null
+      status: UNVERIFIED
+      reason: NOT_VERIFIED_IN_2026_12_24
+  verified_auxiliary_urls: []
+  observed_redirect_url: https://recruitment.ugc.ac.in/
+  duplicate_reconciliation:
+    existing_planning_ids: []
+    existing_intelligence_ids: []
+    existing_runtime_portal_ids: []
+    existing_collector_spec_ids: []
+    existing_auth_register_entry: false
+    action: new_id
+    notes: No existing planning/intelligence/runtime/collector ID collision; new unverified authorization-register entry added.
+  notes: Homepage HTTP 200 with static links and PDFs; /recruitment redirects to the off-domain recruitment.ugc.ac.in; /Tenders/Jobs verified HTTP 200.
+- id: nios
+  short_name: NIOS
+  record_type: candidate_authority
+  group: teaching_national
+  parent_authority_id: null
+  organization: National Institute of Open Schooling
+  source_category: central_open_schooling
+  categories: *id001
+  jurisdiction: central
+  official_domain: nios.ac.in
+  allowed_subdomains:
+  - www.nios.ac.in
+  homepage_url: https://www.nios.ac.in/
+  verification_status: VERIFIED
+  verification_reason: null
+  verification_date: '2026-12-24'
+  verified_at: '2026-12-24T00:00:00Z'
+  evidence_url: https://www.nios.ac.in/
+  verification_method: live_https_get
+  verification_client: python_urllib
+  http_status: 200
+  page_title: 'Home: The National Institute of Open Schooling (NIOS)'
+  access_restrictions: []
+  rights_review_status: pending_independent_review
+  operational_status: DISABLED
+  collection_status: BLOCKED_PENDING_RIGHTS_AND_EGRESS_REVIEW
+  parser_status: existing_anchor_parser_candidate_unbound
+  adapter_status: not_registered_collection_blocked
+  parser_adapter: parse_anchor_notices
+  tier: 1
+  page_render_mode: static_html
+  endpoints:
+    recruitment:
+      url: null
+      status: UNVERIFIED
+      reason: NOT_VERIFIED_IN_2026_12_24
+    notice:
+      url: https://www.nios.ac.in/notice-boardoffice-order.aspx
+      status: VERIFIED
+      reason: null
+    admit_card:
+      url: null
+      status: UNVERIFIED
+      reason: NOT_VERIFIED_IN_2026_12_24
+    exam_city:
+      url: null
+      status: UNVERIFIED
+      reason: NOT_VERIFIED_IN_2026_12_24
+    answer_key:
+      url: null
+      status: UNVERIFIED
+      reason: NOT_VERIFIED_IN_2026_12_24
+    result:
+      url: null
+      status: UNVERIFIED
+      reason: NOT_VERIFIED_IN_2026_12_24
+    calendar:
+      url: null
+      status: UNVERIFIED
+      reason: NOT_VERIFIED_IN_2026_12_24
+    corrigendum:
+      url: null
+      status: UNVERIFIED
+      reason: NOT_VERIFIED_IN_2026_12_24
+    candidate:
+      url: null
+      status: UNVERIFIED
+      reason: NOT_VERIFIED_IN_2026_12_24
+  verified_auxiliary_urls: []
+  observed_redirect_url: null
+  duplicate_reconciliation:
+    existing_planning_ids: []
+    existing_intelligence_ids: []
+    existing_runtime_portal_ids: []
+    existing_collector_spec_ids: []
+    existing_auth_register_entry: false
+    action: new_id
+    notes: No existing planning/intelligence/runtime/collector ID collision; new unverified authorization-register entry added.
+  notes: Homepage HTTP 200 with static links; notice board page verified HTTP 200.
+- id: ignou
+  short_name: IGNOU
+  record_type: candidate_authority
+  group: teaching_national
+  parent_authority_id: null
+  organization: Indira Gandhi National Open University
+  source_category: central_open_and_distance_learning
+  categories: *id001
+  jurisdiction: central
+  official_domain: ignou.ac.in
+  allowed_subdomains:
+  - www.ignou.ac.in
+  homepage_url: https://www.ignou.ac.in/
+  verification_status: PARTIALLY_VERIFIED
+  verification_reason: HOMEPAGE_HTTP_200_DYNAMIC_PAGE_MULTI_OFFICIAL_DOMAIN_SUBDOMAINS
+  verification_date: '2026-12-24'
+  verified_at: '2026-12-24T00:00:00Z'
+  evidence_url: https://www.ignou.ac.in/
+  verification_method: live_https_get
+  verification_client: python_urllib
+  http_status: 200
+  page_title: IGNOU
+  access_restrictions: []
+  rights_review_status: pending_independent_review
+  operational_status: DISABLED
+  collection_status: BLOCKED_PENDING_RIGHTS_AND_EGRESS_REVIEW
+  parser_status: not_selected_pending_review
+  adapter_status: not_registered_collection_blocked
+  parser_adapter: null
+  tier: 2
+  page_render_mode: dynamic_server
+  endpoints:
+    recruitment:
+      url: null
+      status: UNVERIFIED
+      reason: MULTI_OFFICIAL_DOMAIN_SUBDOMAINS_NOT_ALLOWED
+    notice:
+      url: null
+      status: UNVERIFIED
+      reason: MULTI_OFFICIAL_DOMAIN_SUBDOMAINS_NOT_ALLOWED
+    admit_card:
+      url: null
+      status: UNVERIFIED
+      reason: MULTI_OFFICIAL_DOMAIN_SUBDOMAINS_NOT_ALLOWED
+    exam_city:
+      url: null
+      status: UNVERIFIED
+      reason: MULTI_OFFICIAL_DOMAIN_SUBDOMAINS_NOT_ALLOWED
+    answer_key:
+      url: null
+      status: UNVERIFIED
+      reason: MULTI_OFFICIAL_DOMAIN_SUBDOMAINS_NOT_ALLOWED
+    result:
+      url: null
+      status: UNVERIFIED
+      reason: MULTI_OFFICIAL_DOMAIN_SUBDOMAINS_NOT_ALLOWED
+    calendar:
+      url: null
+      status: UNVERIFIED
+      reason: MULTI_OFFICIAL_DOMAIN_SUBDOMAINS_NOT_ALLOWED
+    corrigendum:
+      url: null
+      status: UNVERIFIED
+      reason: MULTI_OFFICIAL_DOMAIN_SUBDOMAINS_NOT_ALLOWED
+    candidate:
+      url: null
+      status: UNVERIFIED
+      reason: MULTI_OFFICIAL_DOMAIN_SUBDOMAINS_NOT_ALLOWED
+  verified_auxiliary_urls: []
+  observed_redirect_url: null
+  duplicate_reconciliation:
+    existing_planning_ids: []
+    existing_intelligence_ids: []
+    existing_runtime_portal_ids: []
+    existing_collector_spec_ids: []
+    existing_auth_register_entry: false
+    action: new_id
+    notes: No existing planning/intelligence/runtime/collector ID collision; new unverified authorization-register entry added.
+  notes: Homepage HTTP 200 (dynamic page); off-domain subdomains observed but not allowlisted.
+- id: sebi
+  short_name: SEBI
+  record_type: candidate_authority
+  group: banking_psu
+  parent_authority_id: null
+  organization: Securities and Exchange Board of India
+  source_category: securities_and_exchange_board
+  categories: *id001
+  jurisdiction: central
+  official_domain: sebi.gov.in
+  allowed_subdomains:
+  - www.sebi.gov.in
+  homepage_url: https://www.sebi.gov.in/
+  verification_status: VERIFIED
+  verification_reason: null
+  verification_date: '2026-12-24'
+  verified_at: '2026-12-24T00:00:00Z'
+  evidence_url: https://www.sebi.gov.in/
+  verification_method: live_https_get
+  verification_client: python_urllib
+  http_status: 200
+  page_title: Securities and Exchange Board of India
+  access_restrictions: []
+  rights_review_status: pending_independent_review
+  operational_status: DISABLED
+  collection_status: BLOCKED_PENDING_RIGHTS_AND_EGRESS_REVIEW
+  parser_status: existing_anchor_parser_candidate_unbound
+  adapter_status: not_registered_collection_blocked
+  parser_adapter: parse_anchor_notices
+  tier: 1
+  page_render_mode: static_html
+  endpoints:
+    recruitment:
+      url: https://www.sebi.gov.in/sebiweb/about/AboutAction.do?doVacancies=yes
+      status: VERIFIED
+      reason: null
+    notice:
+      url: null
+      status: UNVERIFIED
+      reason: NOT_VERIFIED_IN_2026_12_24
+    admit_card:
+      url: null
+      status: UNVERIFIED
+      reason: NOT_VERIFIED_IN_2026_12_24
+    exam_city:
+      url: null
+      status: UNVERIFIED
+      reason: NOT_VERIFIED_IN_2026_12_24
+    answer_key:
+      url: null
+      status: UNVERIFIED
+      reason: NOT_VERIFIED_IN_2026_12_24
+    result:
+      url: null
+      status: UNVERIFIED
+      reason: NOT_VERIFIED_IN_2026_12_24
+    calendar:
+      url: null
+      status: UNVERIFIED
+      reason: NOT_VERIFIED_IN_2026_12_24
+    corrigendum:
+      url: null
+      status: UNVERIFIED
+      reason: NOT_VERIFIED_IN_2026_12_24
+    candidate:
+      url: null
+      status: UNVERIFIED
+      reason: NOT_VERIFIED_IN_2026_12_24
+  verified_auxiliary_urls: []
+  observed_redirect_url: null
+  duplicate_reconciliation:
+    existing_planning_ids: []
+    existing_intelligence_ids: []
+    existing_runtime_portal_ids: []
+    existing_collector_spec_ids: []
+    existing_auth_register_entry: false
+    action: new_id
+    notes: No existing planning/intelligence/runtime/collector ID collision; new unverified authorization-register entry added.
+  notes: Homepage HTTP 200 with static links; vacancies page verified HTTP 200.
+- id: niacl
+  short_name: NIACL
+  record_type: candidate_authority
+  group: banking_psu
+  parent_authority_id: null
+  organization: New India Assurance
+  source_category: public_sector_insurance
+  categories: *id001
+  jurisdiction: central
+  official_domain: newindia.co.in
+  allowed_subdomains:
+  - www.newindia.co.in
+  homepage_url: https://www.newindia.co.in/
+  verification_status: VERIFIED
+  verification_reason: null
+  verification_date: '2026-12-24'
+  verified_at: '2026-12-24T00:00:00Z'
+  evidence_url: https://www.newindia.co.in/
+  verification_method: live_https_get
+  verification_client: python_urllib
+  http_status: 200
+  page_title: New India Assurance
+  access_restrictions: []
+  rights_review_status: pending_independent_review
+  operational_status: DISABLED
+  collection_status: BLOCKED_PENDING_RIGHTS_AND_EGRESS_REVIEW
+  parser_status: existing_anchor_parser_candidate_unbound
+  adapter_status: not_registered_collection_blocked
+  parser_adapter: parse_anchor_notices
+  tier: 1
+  page_render_mode: static_html
+  endpoints:
+    recruitment:
+      url: https://www.newindia.co.in/recruitment/list
+      status: VERIFIED
+      reason: null
+    notice:
+      url: null
+      status: UNVERIFIED
+      reason: NOT_VERIFIED_IN_2026_12_24
+    admit_card:
+      url: null
+      status: UNVERIFIED
+      reason: NOT_VERIFIED_IN_2026_12_24
+    exam_city:
+      url: null
+      status: UNVERIFIED
+      reason: NOT_VERIFIED_IN_2026_12_24
+    answer_key:
+      url: null
+      status: UNVERIFIED
+      reason: NOT_VERIFIED_IN_2026_12_24
+    result:
+      url: null
+      status: UNVERIFIED
+      reason: NOT_VERIFIED_IN_2026_12_24
+    calendar:
+      url: null
+      status: UNVERIFIED
+      reason: NOT_VERIFIED_IN_2026_12_24
+    corrigendum:
+      url: null
+      status: UNVERIFIED
+      reason: NOT_VERIFIED_IN_2026_12_24
+    candidate:
+      url: null
+      status: UNVERIFIED
+      reason: NOT_VERIFIED_IN_2026_12_24
+  verified_auxiliary_urls: []
+  observed_redirect_url: null
+  duplicate_reconciliation:
+    existing_planning_ids: []
+    existing_intelligence_ids: []
+    existing_runtime_portal_ids: []
+    existing_collector_spec_ids: []
+    existing_auth_register_entry: false
+    action: new_id
+    notes: No existing planning/intelligence/runtime/collector ID collision; new unverified authorization-register entry added.
+  notes: Homepage HTTP 200 with static links; recruitment list verified HTTP 200.
+- id: bsf
+  short_name: BSF
+  record_type: candidate_authority
+  group: teaching_national
+  parent_authority_id: null
+  organization: Border Security Force
+  source_category: central_defence
+  categories: *id001
+  jurisdiction: central
+  official_domain: bsf.gov.in
+  allowed_subdomains:
+  - www.bsf.gov.in
+  homepage_url: https://www.bsf.gov.in/
+  verification_status: PARTIALLY_VERIFIED
+  verification_reason: HOMEPAGE_REDIRECTS_TO_OFFICIAL_DOMAIN_BSF_MHA
+  verification_date: '2026-12-24'
+  verified_at: '2026-12-24T00:00:00Z'
+  evidence_url: https://www.bsf.gov.in/
+  verification_method: live_https_get
+  verification_client: python_urllib
+  http_status: 200
+  page_title: Border Security Force || BSF
+  access_restrictions:
+  - redirect_to_different_domain_bsf_mha
+  rights_review_status: pending_independent_review
+  operational_status: DISABLED
+  collection_status: BLOCKED_PENDING_RIGHTS_AND_EGRESS_REVIEW
+  parser_status: not_selected_pending_review
+  adapter_status: not_registered_collection_blocked
+  parser_adapter: null
+  tier: 2
+  page_render_mode: static_html
+  endpoints:
+    recruitment:
+      url: null
+      status: UNVERIFIED
+      reason: OFF_DOMAIN_REDIRECT_NOT_ALLOWED
+    notice:
+      url: null
+      status: UNVERIFIED
+      reason: OFF_DOMAIN_REDIRECT_NOT_ALLOWED
+    admit_card:
+      url: null
+      status: UNVERIFIED
+      reason: OFF_DOMAIN_REDIRECT_NOT_ALLOWED
+    exam_city:
+      url: null
+      status: UNVERIFIED
+      reason: OFF_DOMAIN_REDIRECT_NOT_ALLOWED
+    answer_key:
+      url: null
+      status: UNVERIFIED
+      reason: OFF_DOMAIN_REDIRECT_NOT_ALLOWED
+    result:
+      url: null
+      status: UNVERIFIED
+      reason: OFF_DOMAIN_REDIRECT_NOT_ALLOWED
+    calendar:
+      url: null
+      status: UNVERIFIED
+      reason: OFF_DOMAIN_REDIRECT_NOT_ALLOWED
+    corrigendum:
+      url: null
+      status: UNVERIFIED
+      reason: OFF_DOMAIN_REDIRECT_NOT_ALLOWED
+    candidate:
+      url: null
+      status: UNVERIFIED
+      reason: OFF_DOMAIN_REDIRECT_NOT_ALLOWED
+  verified_auxiliary_urls: []
+  observed_redirect_url: https://bsf.mha.gov.in/
+  duplicate_reconciliation:
+    existing_planning_ids: []
+    existing_intelligence_ids: []
+    existing_runtime_portal_ids: []
+    existing_collector_spec_ids: []
+    existing_auth_register_entry: false
+    action: new_id
+    notes: No existing planning/intelligence/runtime/collector ID collision; new unverified authorization-register entry added.
+  notes: Homepage redirects to https://bsf.mha.gov.in/ (off-domain); no endpoint claimed.
+

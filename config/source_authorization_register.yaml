@@ -1,14 +1,14 @@
 # Source authorization register — fail-closed. Generated from config/source_registry/*
 # and collector portal specs (Phase 19). All entries start approval_status: unverified.
 # Do not infer permission from public accessibility. Approve only with real rights evidence.
+# --- National & Hindi-belt official portal expansion (registry metadata only) ---
+# Appended 2026-12-24 from config/source_expansion/national_portal_expansion.yaml.
+# All entries are fail-closed: unverified, canonical_domain null, evidence_location null,
+# no allowed method and no review expiry; public ownership/availability is not permission.
+
 version: 1
 register_policy: fail_closed
-description: Source authorization register (Phase 19). Collection for a source is
-  authorized only when approval_status == approved AND canonical_domain is verified
-  AND matches the requested host AND allowed_method covers the method AND review_expiry
-  is in the future AND evidence_location is set. Every entry starts unverified; public
-  accessibility never implies permission. The non-configurable collection hard hold
-  (network_hold) applies independently and first.
+description: Source authorization register (Phase 19). Collection for a source is authorized only when approval_status == approved AND canonical_domain is verified AND matches the requested host AND allowed_method covers the method AND review_expiry is in the future AND evidence_location is set. Every entry starts unverified; public accessibility never implies permission. The non-configurable collection hard hold (network_hold) applies independently and first.
 sources:
 - id: pib_rss
   source_name: Press Information Bureau RSS (provider)
@@ -659,11 +659,6 @@ sources:
   approval_status: unverified
   registry_file: config/source_registry/future_states.yaml
   notes: Unverified planning entry; no collection permitted.
-
-# --- National & Hindi-belt official portal expansion (registry metadata only) ---
-# Appended 2026-12-21 from config/source_expansion/national_portal_expansion.yaml.
-# All entries are fail-closed: unverified, canonical_domain null, evidence_location null,
-# no allowed method and no review expiry; public ownership/availability is not permission.
 - id: mpesb
   source_name: Madhya Pradesh Employees Selection Board
   canonical_domain: null
@@ -1042,3 +1037,88 @@ sources:
   approval_status: unverified
   registry_file: config/source_expansion/national_portal_expansion.yaml
   notes: Unverified expansion registry entry; no collection permitted pending independent rights review, controlled-egress enablement and activation approval.
+- id: ugc
+  source_name: UGC
+  canonical_domain: null
+  candidate_homepage: ugc.gov.in
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_expansion/national_portal_expansion.yaml
+  notes: Unverified expansion registry entry; no collection permitted pending independent rights review, controlled-egress enablement and activation approval.
+- id: nios
+  source_name: NIOS
+  canonical_domain: null
+  candidate_homepage: nios.ac.in
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_expansion/national_portal_expansion.yaml
+  notes: Unverified expansion registry entry; no collection permitted pending independent rights review, controlled-egress enablement and activation approval.
+- id: ignou
+  source_name: IGNOU
+  canonical_domain: null
+  candidate_homepage: ignou.ac.in
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_expansion/national_portal_expansion.yaml
+  notes: Unverified expansion registry entry; no collection permitted pending independent rights review, controlled-egress enablement and activation approval.
+- id: sebi
+  source_name: SEBI
+  canonical_domain: null
+  candidate_homepage: sebi.gov.in
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_expansion/national_portal_expansion.yaml
+  notes: Unverified expansion registry entry; no collection permitted pending independent rights review, controlled-egress enablement and activation approval.
+- id: niacl
+  source_name: NIACL
+  canonical_domain: null
+  candidate_homepage: newindia.co.in
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_expansion/national_portal_expansion.yaml
+  notes: Unverified expansion registry entry; no collection permitted pending independent rights review, controlled-egress enablement and activation approval.
+- id: bsf
+  source_name: BSF
+  canonical_domain: null
+  candidate_homepage: bsf.gov.in
+  owner_publisher: null
+  permission_terms: null
+  allowed_method: null
+  attribution_requirements: null
+  restrictions: null
+  review_expiry: null
+  evidence_location: null
+  approval_status: unverified
+  registry_file: config/source_expansion/national_portal_expansion.yaml
+  notes: Unverified expansion registry entry; no collection permitted pending independent rights review, controlled-egress enablement and activation approval.
+

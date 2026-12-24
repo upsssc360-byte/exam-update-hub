@@ -44,6 +44,7 @@ EXPANSION_IDS = {
     'sbi_careers', 'rbi', 'lic', 'india_post_gds', 'aai', 'fssai', 'drdo_rac',
     'isro', 'kvs', 'nvs', 'upsc_online', 'rrb_unified', 'rrb_apply', 'nta_home',
     'nta_exams', 'ctet_home', 'ctet_latest_news', 'ibps_reg',
+'ugc', 'nios', 'ignou', 'sebi', 'niacl', 'bsf',
 }
 
 
@@ -75,28 +76,28 @@ class ExpansionRegistryTests(unittest.TestCase):
         self.assertEqual(validator.validate_all(), [])
         doc = validator.load_registry()
         self.assertEqual(doc['status'], 'REGISTRY_ONLY_DISABLED_PENDING_AUTHORIZATION')
-        self.assertEqual(doc['source_count'], 33)
-        self.assertEqual(doc['candidate_authority_count'], 25)
+        self.assertEqual(doc['source_count'], 39)
+        self.assertEqual(doc['candidate_authority_count'], 31)
         self.assertEqual(doc['supplementary_endpoint_count'], 8)
         self.assertEqual(
             doc['group_counts'],
-            {'hindi_belt': 8, 'other_state': 7, 'banking_psu': 6, 'teaching_national': 4, 'supplementary': 8},
+            {'hindi_belt': 8, 'other_state': 7, 'banking_psu': 8, 'teaching_national': 8, 'supplementary': 8},
         )
-        self.assertEqual(doc['tier_counts'], {'1': 14, '2': 16, '3': 3})
+        self.assertEqual(doc['tier_counts'], {'1': 17, '2': 19, '3': 3})
         self.assertEqual(
             doc['verification_status_counts'],
-            {'VERIFIED': 22, 'PARTIALLY_VERIFIED': 7, 'BLOCKED': 4},
+            {'VERIFIED': 25, 'PARTIALLY_VERIFIED': 10, 'BLOCKED': 4},
         )
-        self.assertEqual(doc['operational_status_counts'], {'DISABLED': 33})
-        self.assertEqual(doc['collection_status_counts'], {'BLOCKED_PENDING_RIGHTS_AND_EGRESS_REVIEW': 33})
-        self.assertEqual(doc['rights_review_status_counts'], {'pending_independent_review': 33})
+        self.assertEqual(doc['operational_status_counts'], {'DISABLED': 39})
+        self.assertEqual(doc['collection_status_counts'], {'BLOCKED_PENDING_RIGHTS_AND_EGRESS_REVIEW': 39})
+        self.assertEqual(doc['rights_review_status_counts'], {'pending_independent_review': 39})
 
     def test_registry_record_level_fail_closed_and_no_invented_selectors(self):
         doc = validator.load_registry()
         sources = doc['sources']
         ids = [s['id'] for s in sources]
-        self.assertEqual(len(ids), 33)
-        self.assertEqual(len(set(ids)), 33)
+        self.assertEqual(len(ids), 39)
+        self.assertEqual(len(set(ids)), 39)
         self.assertEqual(set(ids), EXPANSION_IDS)
         protected_ids = {row[0] for row in validator.parse_protected_portals(PORTALS_TS.read_text(encoding='utf-8'))}
         self.assertFalse(set(ids) & protected_ids)
@@ -137,7 +138,7 @@ class ExpansionRegistryTests(unittest.TestCase):
         blocked = {sid for sid, status in statuses.items() if status == 'BLOCKED'}
         self.assertEqual(blocked, {'bpssc', 'jssc', 'opsc', 'sbi_careers'})
         partial = {sid for sid, status in statuses.items() if status == 'PARTIALLY_VERIFIED'}
-        self.assertEqual(partial, {'rbi', 'nvs', 'aai', 'fssai', 'upsc_online', 'rrb_apply', 'ibps_reg'})
+        self.assertEqual(partial, {'rbi', 'nvs', 'aai', 'fssai', 'upsc_online', 'rrb_apply', 'ibps_reg', 'ugc', 'ignou', 'bsf'})
 
     def test_protected_runtime_30_snapshot_and_regression_detection(self):
         text = PORTALS_TS.read_text(encoding='utf-8')
@@ -180,14 +181,14 @@ class ExpansionRegistryTests(unittest.TestCase):
         intelligence_ids = _ids_from_yaml_dir('config/source_intelligence/*.yaml')
         register = yaml.safe_load(AUTH_REGISTER.read_text(encoding='utf-8'))
         entries = register['sources']
-        self.assertEqual(len(entries), 73)
-        self.assertEqual(len({e['id'] for e in entries}), 73)
+        self.assertEqual(len(entries), 79)
+        self.assertEqual(len({e['id'] for e in entries}), 79)
         by_id = {e['id']: e for e in entries}
         auth_expansion_ids = {
             e['id'] for e in entries
             if e.get('registry_file') == 'config/source_expansion/national_portal_expansion.yaml'
         }
-        self.assertEqual(len(auth_expansion_ids), 27)
+        self.assertEqual(len(auth_expansion_ids), 33)
         self.assertEqual(auth_expansion_ids, EXPANSION_IDS - REUSED_IDS)
 
         reused = [s for s in doc['sources'] if s['duplicate_reconciliation']['action'] == 'reused_existing_id']
@@ -202,7 +203,7 @@ class ExpansionRegistryTests(unittest.TestCase):
             self.assertNotIn(source['id'], auth_expansion_ids)
 
         new_sources = [s for s in doc['sources'] if s['duplicate_reconciliation']['action'] != 'reused_existing_id']
-        self.assertEqual(len(new_sources), 27)
+        self.assertEqual(len(new_sources), 33)
         for source in new_sources:
             recon = source['duplicate_reconciliation']
             self.assertFalse(recon['existing_auth_register_entry'])
@@ -250,7 +251,7 @@ class ExpansionRegistryTests(unittest.TestCase):
 
     def test_collector_registrations_are_disabled_and_collection_makes_no_requests(self):
         registrations = expansion_registry.expansion_collector_registrations()
-        self.assertEqual(len(registrations), 33)
+        self.assertEqual(len(registrations), 39)
         self.assertEqual({r.source_id for r in registrations}, EXPANSION_IDS)
         for reg in registrations:
             self.assertFalse(reg.collection_enabled)
@@ -271,7 +272,7 @@ class ExpansionRegistryTests(unittest.TestCase):
             result = expansion_registry.collect_expansion_portals(fetcher=forbidden_fetcher)
         self.assertEqual(result.notices, ())
         self.assertEqual(result.attempted_requests, 0)
-        self.assertEqual(len(result.blocks), 33)
+        self.assertEqual(len(result.blocks), 39)
         for block in result.blocks:
             self.assertEqual(block.status, 'BLOCKED_PENDING_RIGHTS_AND_EGRESS_REVIEW')
             self.assertIn('BLOCKED_PENDING_RIGHTS_AND_EGRESS_REVIEW', block.reason)
@@ -347,7 +348,7 @@ class ExpansionMigrationTests(unittest.TestCase):
             r'\b(DELETE|UPDATE|REPLACE|DROP|ALTER|TRUNCATE|CREATE|PRAGMA|ATTACH|DETACH|VACUUM)\b',
         )
         statements = [s.strip() for s in body.split(';') if s.strip()]
-        self.assertEqual(len(statements), 62)
+        self.assertEqual(len(statements), 74)
         self.assertTrue(all(s.upper().startswith('INSERT OR IGNORE INTO ') for s in statements))
         self.assertNotIn('crawlAllowed', sql)
         self.assertNotIn('expectedMarker', sql)
@@ -371,17 +372,17 @@ class ExpansionMigrationTests(unittest.TestCase):
             profiles = db.execute(
                 "SELECT id, jurisdiction, verification_status, enabled, last_verified_at FROM source_profiles"
             ).fetchall()
-            self.assertEqual(len(profiles), 33)
+            self.assertEqual(len(profiles), 39)
             self.assertEqual({row[0] for row in profiles}, EXPANSION_IDS)
             for _sid, _jur, verification, enabled, last_verified in profiles:
                 self.assertEqual(enabled, 0)
                 if verification == 'PENDING_ACCESS':
                     self.assertIsNone(last_verified)
                 else:
-                    self.assertEqual(last_verified, NOW)
+                    self.assertIn(last_verified, (NOW, '2026-12-24T00:00:00Z'))
 
             portals = db.execute('SELECT id, enabled, url FROM live_portals').fetchall()
-            self.assertEqual(len(portals), 31)
+            self.assertEqual(len(portals), 37)
             enabled_ids = {row[0] for row in portals if row[1] == 1}
             self.assertEqual(enabled_ids, {'up_essc', 'hr_sssc'})
             self.assertEqual(
@@ -389,7 +390,7 @@ class ExpansionMigrationTests(unittest.TestCase):
                 'https://apply.upessc.org/',
             )
             expansion_portals = {row[0]: row for row in portals if row[0] in EXPANSION_IDS}
-            self.assertEqual(len(expansion_portals), 29)
+            self.assertEqual(len(expansion_portals), 35)
             self.assertTrue(all(row[1] == 0 for row in expansion_portals.values()))
             for blocked in ('bpssc', 'jssc', 'opsc', 'sbi_careers'):
                 self.assertNotIn(blocked, expansion_portals)
@@ -404,7 +405,7 @@ class ExpansionMigrationTests(unittest.TestCase):
             db.executescript(MIGRATION_0031.read_text(encoding='utf-8'))
             after = db.execute('SELECT * FROM source_profiles ORDER BY id').fetchall()
             self.assertEqual(before, after)
-            self.assertEqual(db.execute('SELECT COUNT(*) FROM live_portals').fetchone()[0], 31)
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM live_portals').fetchone()[0], 37)
             self.assertEqual(db.execute('PRAGMA foreign_key_check').fetchall(), [])
         finally:
             db.close()
@@ -423,7 +424,7 @@ class ExpansionMigrationTests(unittest.TestCase):
             }
             # 2 from 0028/0030 (up_essc, hr_sssc) + 24 activated by 0032 = 26 enabled
             self.assertEqual(len(enabled), 26)
-            self.assertEqual(disabled, {'upsc_online', 'ibps_reg', 'rrb_apply', 'nta_home', 'ctet_home'})
+            self.assertEqual(disabled, {'upsc_online', 'ibps_reg', 'rrb_apply', 'nta_home', 'ctet_home', 'ugc', 'nios', 'ignou', 'sebi', 'niacl', 'bsf'})
         finally:
             db.close()
 
@@ -476,18 +477,18 @@ class ExpansionMigrationTests(unittest.TestCase):
                              ('Custom Existing BSSC', 3, 1))
 
             # New rows were added additively.
-            self.assertEqual(db.execute('SELECT COUNT(*) FROM source_profiles').fetchone()[0], 34)
-            self.assertEqual(db.execute('SELECT COUNT(*) FROM live_portals').fetchone()[0], 32)
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM source_profiles').fetchone()[0], 40)
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM live_portals').fetchone()[0], 38)
             new_expansion_profiles = db.execute(
-                f"SELECT COUNT(*) FROM source_profiles WHERE id IN ({','.join('?' * 32)})",
+                f"SELECT COUNT(*) FROM source_profiles WHERE id IN ({','.join('?' * 38)})",
                 tuple(EXPANSION_IDS - {'bssc'}),
             ).fetchone()[0]
-            self.assertEqual(new_expansion_profiles, 32)
+            self.assertEqual(new_expansion_profiles, 38)
             new_expansion_portals = db.execute(
-                f"SELECT id, enabled FROM live_portals WHERE id IN ({','.join('?' * 28)})",
+                f"SELECT id, enabled FROM live_portals WHERE id IN ({','.join('?' * 34)})",
                 tuple((EXPANSION_IDS - {'bssc'}) - {'bpssc', 'jssc', 'opsc', 'sbi_careers'}),
             ).fetchall()
-            self.assertEqual(len(new_expansion_portals), 28)
+            self.assertEqual(len(new_expansion_portals), 34)
             self.assertTrue(all(enabled == 0 for _id, enabled in new_expansion_portals))
             self.assertEqual(db.execute('PRAGMA foreign_key_check').fetchall(), [])
 

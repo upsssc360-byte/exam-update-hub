@@ -67,19 +67,19 @@ function statements(source: string): string[] {
 }
 
 describe('Portal expansion registry (metadata only, all disabled)', () => {
-  it('registers 33 sources: 25 candidate authorities + 8 supplementary endpoints, all disabled', () => {
-    expect(EXPANSION_SOURCES).toHaveLength(33);
-    expect(EXPANSION_REGISTRY_METADATA.source_count).toBe(33);
-    expect(EXPANSION_REGISTRY_METADATA.candidate_authority_count).toBe(25);
+  it('registers 39 sources: 31 candidate authorities + 8 supplementary endpoints, all disabled', () => {
+    expect(EXPANSION_SOURCES).toHaveLength(39);
+    expect(EXPANSION_REGISTRY_METADATA.source_count).toBe(39);
+    expect(EXPANSION_REGISTRY_METADATA.candidate_authority_count).toBe(31);
     expect(EXPANSION_REGISTRY_METADATA.supplementary_endpoint_count).toBe(8);
     expect(EXPANSION_REGISTRY_METADATA.protected_runtime_portal_count).toBe(30);
     expect(EXPANSION_REGISTRY_METADATA.status).toBe('REGISTRY_ONLY_DISABLED_PENDING_AUTHORIZATION');
     expect('monitoring_policy' in EXPANSION_REGISTRY_METADATA).toBe(false);
-    expect(EXPANSION_SOURCE_BY_ID.size).toBe(33);
+    expect(EXPANSION_SOURCE_BY_ID.size).toBe(39);
 
     const ids = EXPANSION_SOURCES.map((s) => s.id);
-    expect(new Set(ids).size).toBe(33);
-    expect(EXPANSION_SOURCES.filter((s) => s.record_type === 'candidate_authority')).toHaveLength(25);
+    expect(new Set(ids).size).toBe(39);
+    expect(EXPANSION_SOURCES.filter((s) => s.record_type === 'candidate_authority')).toHaveLength(31);
     const supplementary = EXPANSION_SOURCES.filter((s) => s.record_type === 'supplementary_endpoint');
     expect(supplementary).toHaveLength(8);
     const byId = new Map(EXPANSION_SOURCES.map((s) => [s.id, s]));
@@ -121,13 +121,13 @@ describe('Portal expansion registry (metadata only, all disabled)', () => {
 
     const counts = { VERIFIED: 0, PARTIALLY_VERIFIED: 0, BLOCKED: 0, UNVERIFIED: 0 };
     for (const s of EXPANSION_SOURCES) counts[s.verification_status] += 1;
-    expect(counts).toEqual({ VERIFIED: 22, PARTIALLY_VERIFIED: 7, BLOCKED: 4, UNVERIFIED: 0 });
-    expect(EXPANSION_SOURCES.filter((s) => s.tier === 1)).toHaveLength(14);
-    expect(EXPANSION_SOURCES.filter((s) => s.tier === 2)).toHaveLength(16);
+    expect(counts).toEqual({ VERIFIED: 25, PARTIALLY_VERIFIED: 10, BLOCKED: 4, UNVERIFIED: 0 });
+    expect(EXPANSION_SOURCES.filter((s) => s.tier === 1)).toHaveLength(17);
+    expect(EXPANSION_SOURCES.filter((s) => s.tier === 2)).toHaveLength(19);
     expect(EXPANSION_SOURCES.filter((s) => s.tier === 3)).toHaveLength(3);
 
     // Disabled DB seeds exist only for records with a verified homepage, never enabled.
-    expect(EXPANSION_LIVE_PORTALS).toHaveLength(29);
+    expect(EXPANSION_LIVE_PORTALS).toHaveLength(35);
     expect(EXPANSION_LIVE_PORTALS.every((p) => p.enabled === false)).toBe(true);
     const seedIds = new Set(EXPANSION_LIVE_PORTALS.map((p) => p.id));
     for (const blocked of ['bpssc', 'jssc', 'opsc', 'sbi_careers']) {
@@ -497,9 +497,9 @@ describe('Expansion DB migration + runtime/admin wiring (local D1)', () => {
     return Number(row?.n ?? 0);
   }
 
-  it('seeds 33 disabled expansion profiles/29 disabled portals on fresh migration and preserves partial 0028/0030 seed', async () => {
-    expect(await count('SELECT COUNT(*) AS n FROM source_profiles')).toBe(33);
-    expect(await count('SELECT COUNT(*) AS n FROM live_portals')).toBe(31);
+  it('seeds 39 disabled expansion profiles/35 disabled portals on fresh migration and preserves partial 0028/0030 seed', async () => {
+    expect(await count('SELECT COUNT(*) AS n FROM source_profiles')).toBe(39);
+    expect(await count('SELECT COUNT(*) AS n FROM live_portals')).toBe(37);
     expect(await count('SELECT COUNT(*) AS n FROM live_portals WHERE enabled = 1')).toBe(2);
     const partialSeed = await db.prepare("SELECT id, enabled FROM live_portals WHERE enabled = 1 ORDER BY id").all<{ id: string; enabled: number }>();
     expect(partialSeed.results).toEqual([
@@ -507,7 +507,7 @@ describe('Expansion DB migration + runtime/admin wiring (local D1)', () => {
       { id: 'up_essc', enabled: 1 },
     ]);
     expect(await count(`SELECT COUNT(*) AS n FROM source_profiles WHERE enabled = 1`)).toBe(0);
-    expect(await count(`SELECT COUNT(*) AS n FROM source_profiles WHERE verification_status IN ('VERIFIED','PARTIAL')`)).toBe(29);
+    expect(await count(`SELECT COUNT(*) AS n FROM source_profiles WHERE verification_status IN ('VERIFIED','PARTIAL')`)).toBe(35);
     expect(await count(`SELECT COUNT(*) AS n FROM source_profiles WHERE verification_status = 'PENDING_ACCESS'`)).toBe(4);
     expect(await count(`SELECT COUNT(*) AS n FROM source_profiles WHERE verification_status = 'VERIFIED'`)).toBe(0);
     expect(await count(`SELECT COUNT(*) AS n FROM live_portals WHERE enabled = 1 AND id IN (${EXPANSION_SOURCES.map((s) => `'${s.id}'`).join(',')})`)).toBe(0);
@@ -518,11 +518,11 @@ describe('Expansion DB migration + runtime/admin wiring (local D1)', () => {
     expect(portals).toHaveLength(30);
     expect(new Set(portals.map((p) => p.id))).toEqual(PROTECTED_IDS);
     expect(portals.some((p) => EXPANSION_SOURCE_BY_ID.has(p.id))).toBe(false);
-    expect(await count('SELECT COUNT(*) AS n FROM live_portals')).toBe(59);
+    expect(await count('SELECT COUNT(*) AS n FROM live_portals')).toBe(65);
     expect(await count('SELECT COUNT(*) AS n FROM live_portals WHERE enabled = 1')).toBe(30);
-    expect(await count('SELECT COUNT(*) AS n FROM live_portals WHERE enabled = 0')).toBe(29);
+    expect(await count('SELECT COUNT(*) AS n FROM live_portals WHERE enabled = 0')).toBe(35);
     expect(await count(`SELECT COUNT(*) AS n FROM live_portals WHERE enabled = 1 AND id IN (${EXPANSION_SOURCES.map((s) => `'${s.id}'`).join(',')})`)).toBe(0);
-    expect(await count(`SELECT COUNT(*) AS n FROM live_portals WHERE enabled = 0 AND id IN (${EXPANSION_SOURCES.map((s) => `'${s.id}'`).join(',')})`)).toBe(29);
+    expect(await count(`SELECT COUNT(*) AS n FROM live_portals WHERE enabled = 0 AND id IN (${EXPANSION_SOURCES.map((s) => `'${s.id}'`).join(',')})`)).toBe(35);
     expect(await count(`SELECT COUNT(*) AS n FROM source_profiles WHERE enabled = 1`)).toBe(0);
     // Scheduler candidates exclude all expansion sources (enabled=0, DB verification not VERIFIED).
     expect(await count(`SELECT COUNT(*) AS n FROM source_profiles WHERE enabled = 1 AND verification_status = 'VERIFIED'`)).toBe(0);
@@ -530,7 +530,7 @@ describe('Expansion DB migration + runtime/admin wiring (local D1)', () => {
     await seedDisabledExpansionPortals(db as unknown as Parameters<typeof seedDisabledExpansionPortals>[0]);
     const again = await loadDynamicPortals(db as unknown as Parameters<typeof loadDynamicPortals>[0]);
     expect(again).toHaveLength(30);
-    expect(await count('SELECT COUNT(*) AS n FROM live_portals')).toBe(59);
+    expect(await count('SELECT COUNT(*) AS n FROM live_portals')).toBe(65);
   });
 
   it('seeds disabled expansion rows from the empty-table branch without enabling any of them', async () => {
@@ -538,9 +538,9 @@ describe('Expansion DB migration + runtime/admin wiring (local D1)', () => {
     const portals = await loadDynamicPortals(db as unknown as Parameters<typeof loadDynamicPortals>[0]);
     expect(portals).toHaveLength(30);
     expect(new Set(portals.map((p) => p.id))).toEqual(PROTECTED_IDS);
-    expect(await count('SELECT COUNT(*) AS n FROM live_portals')).toBe(59);
+    expect(await count('SELECT COUNT(*) AS n FROM live_portals')).toBe(65);
     expect(await count('SELECT COUNT(*) AS n FROM live_portals WHERE enabled = 1')).toBe(30);
-    expect(await count('SELECT COUNT(*) AS n FROM live_portals WHERE enabled = 0')).toBe(29);
+    expect(await count('SELECT COUNT(*) AS n FROM live_portals WHERE enabled = 0')).toBe(35);
   });
 
   it('live status excludes expansion health telemetry and reports expansion as disabled/not polled', async () => {
@@ -567,8 +567,8 @@ describe('Expansion DB migration + runtime/admin wiring (local D1)', () => {
     expect(body.expansion).toMatchObject({
       registry_id: 'national_portal_expansion_2026_12',
       status: 'REGISTRY_ONLY_DISABLED_PENDING_AUTHORIZATION',
-      source_count: 33,
-      candidate_authority_count: 25,
+      source_count: 39,
+      candidate_authority_count: 31,
       supplementary_endpoint_count: 8,
       operational_status: 'DISABLED',
       collection_status: 'BLOCKED_PENDING_RIGHTS_AND_EGRESS_REVIEW',
@@ -589,19 +589,19 @@ describe('Expansion DB migration + runtime/admin wiring (local D1)', () => {
     const res = await get();
     expect(res.status).toBe(200);
     const body = await res.json() as { sources: Record<string, any>[]; source_inventory: Record<string, any> };
-    expect(body.sources).toHaveLength(33);
+    expect(body.sources).toHaveLength(39);
     expect(body.source_inventory.mode).toBe('expanded');
-    expect(body.source_inventory.total_returned).toBe(33);
+    expect(body.source_inventory.total_returned).toBe(39);
     expect(body.source_inventory.expansion_registry).toMatchObject({
-      registry_source_count: 33,
-      returned_in_db_inventory: 33,
+      registry_source_count: 39,
+      returned_in_db_inventory: 39,
       operational_status: 'DISABLED',
       collection_status: 'BLOCKED_PENDING_RIGHTS_AND_EGRESS_REVIEW',
       display_status: 'DISABLED_NOT_POLLED',
       enabled_for_polling: 0,
       healthy: 0,
       approved: 0,
-      verified_canonical_not_approved_for_collection: 22,
+      verified_canonical_not_approved_for_collection: 25,
     });
     expect(body.sources.every((s) => s.is_expansion === true)).toBe(true);
     expect(body.sources.every((s) => s.is_healthy === false && s.health_status === 'DISABLED_NOT_POLLED')).toBe(true);
@@ -636,8 +636,8 @@ describe('Expansion DB migration + runtime/admin wiring (local D1)', () => {
     const res2 = await get();
     expect(res2.status).toBe(200);
     const body2 = await res2.json() as { sources: Record<string, any>[]; source_inventory: Record<string, any> };
-    expect(body2.sources).toHaveLength(34);
-    expect(body2.source_inventory.expansion_registry.returned_in_db_inventory).toBe(33);
+    expect(body2.sources).toHaveLength(40);
+    expect(body2.source_inventory.expansion_registry.returned_in_db_inventory).toBe(39);
     const ssc = body2.sources.find((s) => s.id === 'ssc')!;
     expect(ssc).toMatchObject({
       is_expansion: false,
