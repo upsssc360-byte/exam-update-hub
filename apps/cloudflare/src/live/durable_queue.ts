@@ -51,6 +51,14 @@ export const PACING_CONFIG = {
    */
   DEFAULT_BASE_GAP_MS: 180_000,
   DEFAULT_JITTER_MAX_MS: 50_000,
+  /**
+   * Typical dispatch-to-Telegram lead time for GitHub workflow publishes.
+   * After a real publish callback the follow-up dispatch cooldown is reduced
+   * by this lead so the next actual send lands 3-5 min after the previous one.
+   */
+  WORKFLOW_DISPATCH_LEAD_MS: 90_000,
+  /** Follow-up jitter after a workflow publish callback (0..30s). */
+  WORKFLOW_FOLLOWUP_JITTER_MAX_MS: 30_000,
   /** Atomic in-flight dispatch lease TTL (120s) for fast direct send (F-04). */
   DISPATCH_LEASE_TTL_MS: 120_000,
   /** Extended workflow lease TTL (8 min) so active GitHub Actions runs never expire mid-flight. */

@@ -1587,9 +1587,12 @@ export async function handleHybridSyncRequest(request: Request, env: ModelAEnv &
     const noticeId = String(body.notice_id ?? '').trim();
     const telegramMessageId = body.telegram_message_id ? String(body.telegram_message_id).trim() : null;
     const nowDt = new Date();
-    await markGroupPublishTimestamp(db, nowDt);
     if (noticeId) {
+      // Actual workflow publish: anchor pacing to send time, compensated for workflow lead.
+      await markWorkflowPublishTimestamp(db, nowDt);
       await markPendingNoticePublished(db as unknown as D1Database, noticeId, nowDt, telegramMessageId).catch(() => false);
+    } else {
+      await markGroupPublishTimestamp(db, nowDt);
     }
     await recordDeliveryMetric(
       db as unknown as D1Database,
@@ -1830,8 +1833,35 @@ async function saveHash(
     .run();
 }
 
-const MIN_AUTOMATED_PUBLISH_GAP_MS = PACING_CONFIG.DEFAULT_BASE_GAP_MS; // 3 min base + 0..50s bounded jitter (3-5 min spacing)
+const MIN_AUTOMATED_PUBLISH_GAP_MS = PACING_CONFIG.DEFAULT_BASE_GAP_MS; // 3 min base + bounded jitter (3-5 min spacing)
 const LAST_PUBLISH_KEY = 'system:last_group_publish_at';
+const LAST_WORKFLOW_PUBLISH_KEY = 'system:last_workflow_publish_at';
+
+/**
+ * Cooldown threshold in ms from the anchor timestamp (last publish/dispatch).
+ * Regular dispatches wait the full 3-min base + 0..50s jitter. When the anchor
+ * is an actual workflow publish callback, the workflow's own dispatch-to-send
+ * lead is compensated so the next real Telegram send stays within 3-5 min.
+ */
+export function publishCooldownThresholdMs(
+  lastMs: number,
+  baseGapMs: number = MIN_AUTOMATED_PUBLISH_GAP_MS,
+  workflowPublish = false,
+): number {
+  const lastSec = Math.floor(lastMs / 1000);
+  if (workflowPublish) {
+    const leadCompensated = Math.max(0, baseGapMs - PACING_CONFIG.WORKFLOW_DISPATCH_LEAD_MS);
+    const followupJitterMaxSec = Math.floor(
+      Math.min(PACING_CONFIG.DEFAULT_JITTER_MAX_MS, PACING_CONFIG.WORKFLOW_FOLLOWUP_JITTER_MAX_MS) / 1000,
+    );
+    const jitterMs = (lastSec % (followupJitterMaxSec + 1)) * 1000;
+    return leadCompensated + jitterMs;
+  }
+  // Kept at the configured cap (0..50s) so the 1-minute cron tick never adds a 6th minute.
+  const jitterMaxSec = Math.floor(PACING_CONFIG.DEFAULT_JITTER_MAX_MS / 1000);
+  const jitterMs = (lastSec % (jitterMaxSec + 1)) * 1000;
+  return baseGapMs + jitterMs;
+}
 
 async function isPublishCooldownActive(db: LiveD1Database, now: Date, baseGapMs: number = MIN_AUTOMATED_PUBLISH_GAP_MS): Promise<boolean> {
   try {
@@ -1842,11 +1872,19 @@ async function isPublishCooldownActive(db: LiveD1Database, now: Date, baseGapMs:
     if (!row?.title) return false;
     const lastMs = Date.parse(row.title);
     if (Number.isNaN(lastMs)) return false;
-    // Bounded randomized jitter derived from last publish timestamp. Kept at the
-    // configured cap (0..50s) so the 1-minute cron tick never adds a 6th minute.
-    const jitterMaxSec = Math.floor(PACING_CONFIG.DEFAULT_JITTER_MAX_MS / 1000);
-    const jitterMs = (Math.floor(lastMs / 1000) % (jitterMaxSec + 1)) * 1000;
-    return now.getTime() - lastMs < baseGapMs + jitterMs;
+    let workflowPublish = false;
+    try {
+      const marker = await db
+        .prepare('SELECT title FROM live_seen_notices WHERE hash = ? LIMIT 1')
+        .bind(LAST_WORKFLOW_PUBLISH_KEY)
+        .first<{ title?: string }>();
+      // Only treat as a workflow publish while the marker matches the active anchor;
+      // a later dispatch overwrites last_group_publish_at and restores the full gap.
+      workflowPublish = Boolean(marker?.title && marker.title === row.title);
+    } catch {
+      workflowPublish = false;
+    }
+    return now.getTime() - lastMs < publishCooldownThresholdMs(lastMs, baseGapMs, workflowPublish);
   } catch {
     return false;
   }
@@ -1859,6 +1897,21 @@ async function markGroupPublishTimestamp(db: LiveD1Database, now: Date): Promise
         'INSERT OR REPLACE INTO live_seen_notices (hash, portal_id, kind, title, url) VALUES (?, ?, ?, ?, ?)',
       )
       .bind(LAST_PUBLISH_KEY, 'system', 'rate_limit', now.toISOString(), '')
+      .run();
+  } catch {
+    // Non-fatal
+  }
+}
+
+async function markWorkflowPublishTimestamp(db: LiveD1Database, now: Date): Promise<void> {
+  const nowIso = now.toISOString();
+  await markGroupPublishTimestamp(db, now);
+  try {
+    await db
+      .prepare(
+        'INSERT OR REPLACE INTO live_seen_notices (hash, portal_id, kind, title, url) VALUES (?, ?, ?, ?, ?)',
+      )
+      .bind(LAST_WORKFLOW_PUBLISH_KEY, 'system', 'rate_limit', nowIso, '')
       .run();
   } catch {
     // Non-fatal

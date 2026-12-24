@@ -10,6 +10,7 @@ import {
   isSleepHoursIst,
   isStalePreTodayNotice,
   parseSummaryJson,
+  publishCooldownThresholdMs,
   selectPortalsForMinute,
   sscApiAttachmentUrl,
 } from '../../apps/cloudflare/src/live/model_a_monitor';
@@ -383,6 +384,20 @@ describe('Model A Cloudflare Real-Time Monitor', () => {
     expect((PACING_CONFIG.DEFAULT_BASE_GAP_MS + PACING_CONFIG.DEFAULT_JITTER_MAX_MS + 60_000)).toBeLessThanOrEqual(300_000);
     expect(PACING_CONFIG.DISPATCH_LEASE_TTL_MS).toBeGreaterThanOrEqual(60_000);
     expect(PACING_CONFIG.GITHUB_WORKFLOW_LEASE_TTL_MS).toBeGreaterThanOrEqual(480_000);
+    // Workflow follow-up anchoring: publish callback + compensated cooldown
+    // (90..120s) + <60s tick wait + ~90s workflow lead gives a 3-4.5 min send gap.
+    const base = PACING_CONFIG.DEFAULT_BASE_GAP_MS;
+    for (let sec = 0; sec <= 240; sec += 1) {
+      const followup = publishCooldownThresholdMs(sec * 1000, base, true);
+      expect(followup).toBeGreaterThanOrEqual(90_000);
+      expect(followup).toBeLessThanOrEqual(120_000);
+      expect(followup + 60_000 + PACING_CONFIG.WORKFLOW_DISPATCH_LEAD_MS).toBeLessThanOrEqual(300_000);
+      expect(followup + PACING_CONFIG.WORKFLOW_DISPATCH_LEAD_MS).toBeGreaterThanOrEqual(180_000);
+      const regular = publishCooldownThresholdMs(sec * 1000, base, false);
+      expect(regular).toBeGreaterThanOrEqual(180_000);
+      expect(regular).toBeLessThanOrEqual(230_000);
+      expect(regular + 60_000).toBeLessThanOrEqual(300_000);
+    }
 
     const unverified = await evaluatePortalAuthorization(undefined, 'unverified_expansion_portal');
     expect(unverified.authorized).toBe(false);
