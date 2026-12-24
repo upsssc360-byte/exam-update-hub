@@ -662,6 +662,120 @@ class PublishPdfNoticeHardeningTests(unittest.TestCase):
         self.assertIsNone(data)
         self.assertEqual(stale, '')
 
+    def test_direct_200_html_non_pdf_still_falls_back_to_relay_and_worker(self) -> None:
+        import io
+        import time as _time
+        import urllib.error
+        from email.utils import formatdate
+
+        target = 'https://upsssc.gov.in/ViewPdf.aspx?/htmlchallenge=='
+        pdf_bytes = b'%PDF-1.4\n%official pdf via worker fallback\n'
+
+        class HttpResp:
+            def __init__(self, body: bytes, url: str, headers: dict[str, str] | None = None) -> None:
+                self.headers = headers or {'Content-Type': 'text/html'}
+                self._body = body
+                self._url = url
+                self.status = 200
+
+            def geturl(self) -> str:
+                return self._url
+
+            def read(self, _n: int = -1) -> bytes:
+                return self._body
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        calls: list[str] = []
+
+        def fake_urlopen(req, timeout=0, context=None):
+            url = req.full_url
+            calls.append(url)
+            if url == target:
+                # Geo/WAF challenge page: HTTP 200 but HTML instead of a PDF.
+                return HttpResp(b'<!DOCTYPE html><html><body>Access Denied</body></html>', target)
+            if url.startswith('https://relay.example/fetch?'):
+                raise urllib.error.HTTPError(url, 503, 'Service Unavailable', {}, io.BytesIO(b''))
+            if url.startswith('https://worker.example/api/internal/official-fetch?'):
+                return HttpResp(
+                    pdf_bytes,
+                    target,
+                    {
+                        'Content-Type': 'application/pdf',
+                        'X-Final-URL': target,
+                        'Last-Modified': formatdate(_time.time(), usegmt=True),
+                    },
+                )
+            raise AssertionError(f'unexpected url {url}')
+
+        env = {
+            'ADMIN_API_TOKEN': 'worker-token',
+            'INDIA_RELAY_URL': 'https://relay.example',
+            'INDIA_RELAY_TOKEN': 'relay-token',
+            'WORKER_OFFICIAL_FETCH_URL': 'https://worker.example/api/internal/official-fetch',
+        }
+        err_out = io.StringIO()
+        with (
+            mock.patch.dict(os.environ, env, clear=True),
+            mock.patch('scripts.publish_pdf_notice.ssl.create_default_context', return_value=mock.MagicMock()),
+            mock.patch('scripts.publish_pdf_notice.urllib.request.urlopen', side_effect=fake_urlopen),
+            mock.patch('sys.stderr', new=err_out),
+        ):
+            data, stale = ppn._download_official_pdf(target, frozenset())
+        self.assertEqual(data, pdf_bytes)
+        self.assertEqual(stale, '')
+        self.assertEqual(len(calls), 3)
+        self.assertTrue(calls[1].startswith('https://relay.example/fetch?'))
+        self.assertTrue(calls[2].startswith('https://worker.example/api/internal/official-fetch?'))
+        self.assertIn('DIRECT_NON_PDF host=upsssc.gov.in', err_out.getvalue())
+
+    def test_missing_render_sends_mark_skipped_render_failed_callback(self) -> None:
+        import io
+        import sys
+
+        env = {
+            'TELEGRAM_EXAM_ALERT_BOT_TOKEN': 'fake-token',
+            'TELEGRAM_EXAM_CHAT_ID': '-1005639528588',
+            'ADMIN_API_TOKEN': 'worker-token',
+        }
+        argv = [
+            'publish_pdf_notice.py',
+            '--org', 'UPSSSC',
+            '--title', 'UPSSSC Lekhpal Recruitment 2026 Main Exam Notice',
+            '--pdf-url', 'https://upsssc.gov.in/ViewPdf.aspx?/renderfail==',
+            '--listed-date', '2026-12-24',
+            '--notice-id', 'n_renderfail123',
+        ]
+        out = io.StringIO()
+        with (
+            mock.patch.dict(os.environ, env, clear=True),
+            mock.patch.object(sys, 'argv', argv),
+            mock.patch('scripts.publish_pdf_notice.build_allowed_hosts', return_value=frozenset({'upsssc.gov.in'})),
+            mock.patch('scripts.publish_pdf_notice.load_all_portals', return_value=[]),
+            mock.patch('scripts.publish_pdf_notice.is_listing_date_fresh', return_value=True),
+            mock.patch('scripts.publish_pdf_notice._download_official_pdf', return_value=(None, '')),
+            mock.patch(
+                'scripts.publish_pdf_notice._capture_webpage_screenshot',
+                return_value=(False, 'https://upsssc.gov.in/ViewPdf.aspx?/renderfail==', '', None),
+            ),
+            mock.patch('scripts.publish_pdf_notice._notify_worker_skipped', return_value=True) as skip_cb,
+            mock.patch('scripts.publish_pdf_notice._notify_worker_published') as pub_cb,
+            mock.patch('scripts.publish_pdf_notice.send_pdf_album') as album_cb,
+            mock.patch('scripts.publish_pdf_notice.send_photo') as photo_cb,
+            mock.patch('sys.stdout', new=out),
+        ):
+            rc = ppn.main()
+        self.assertEqual(rc, 0)
+        skip_cb.assert_called_once_with('UPSSSC', 'render_failed', notice_id='n_renderfail123')
+        pub_cb.assert_not_called()
+        album_cb.assert_not_called()
+        photo_cb.assert_not_called()
+        self.assertIn('SKIPPED_RENDER_FAILED org=UPSSSC', out.getvalue())
+
     def test_workflow_hardening_and_branding_alignment(self) -> None:
         prod_wf = (ROOT / '.github' / 'workflows' / 'deploy-production.yml').read_text(encoding='utf-8')
         self.assertIn('1-min cron', prod_wf)

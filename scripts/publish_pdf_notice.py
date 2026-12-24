@@ -241,6 +241,9 @@ def _download_official_pdf(
         print(f'TLS_EXCEPTION host={target_host}', file=sys.stderr)
         ctx.check_hostname = False
         ctx.verify_mode = ssl.CERT_NONE
+    # 1. Direct fetch; a 200 HTML/block page is not a PDF, so relay and Worker
+    # egress fallbacks must still run (GitHub runners are geo/WAF-blocked by
+    # several official portals that answer with 200 HTML challenge pages).
     try:
         with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
             if not is_official(resp.geturl(), allowed_hosts):
@@ -251,38 +254,38 @@ def _download_official_pdf(
             data = resp.read(OFFICIAL_PDF_MAX_BYTES + 1)
             if len(data) > OFFICIAL_PDF_MAX_BYTES:
                 return None, ''
-            return (data if data.startswith(b'%PDF') else None), ''
+            if data.startswith(b'%PDF'):
+                return data, ''
+            print(f'DIRECT_NON_PDF host={(urllib.parse.urlsplit(url).hostname or "").lower()} -> relay/worker fallback', file=sys.stderr)
     except (urllib.error.URLError, TimeoutError, OSError, ssl.SSLError):
-        relay_base = (os.environ.get('INDIA_RELAY_URL') or 'https://test-8182.onvoroa.com').strip().rstrip('/')
-        relay_tok = (os.environ.get('INDIA_RELAY_TOKEN') or os.environ.get('ADMIN_API_TOKEN') or '').strip()
-        if relay_base and relay_tok:
-            try:
-                r_req = urllib.request.Request(
-                    f'{relay_base}/fetch?url={urllib.parse.quote(url, safe="")}&raw=1',
-                    headers={'Authorization': f'Bearer {relay_tok}', 'Accept-Encoding': 'gzip', 'User-Agent': UA},
-                )
-                with urllib.request.urlopen(r_req, timeout=25) as r_resp:
-                    final_u = r_resp.headers.get('X-Final-URL') or url
-                    if not is_official(final_u, allowed_hosts):
-                        return None, ''
+        pass
+
+    relay_base = (os.environ.get('INDIA_RELAY_URL') or 'https://test-8182.onvoroa.com').strip().rstrip('/')
+    relay_tok = (os.environ.get('INDIA_RELAY_TOKEN') or os.environ.get('ADMIN_API_TOKEN') or '').strip()
+    if relay_base and relay_tok:
+        try:
+            r_req = urllib.request.Request(
+                f'{relay_base}/fetch?url={urllib.parse.quote(url, safe="")}&raw=1',
+                headers={'Authorization': f'Bearer {relay_tok}', 'Accept-Encoding': 'gzip', 'User-Agent': UA},
+            )
+            with urllib.request.urlopen(r_req, timeout=25) as r_resp:
+                final_u = r_resp.headers.get('X-Final-URL') or url
+                if is_official(final_u, allowed_hosts):
                     stale_lm, lm_iso = _is_last_modified_stale(r_resp.headers.get('Last-Modified'))
                     if stale_lm:
                         return None, lm_iso
                     raw = r_resp.read(OFFICIAL_PDF_MAX_BYTES + 1)
-                    if len(raw) > OFFICIAL_PDF_MAX_BYTES:
-                        return None, ''
-                    if 'gzip' in (r_resp.headers.get('Content-Encoding') or '').lower() or raw[:2] == b'\x1f\x8b':
-                        try:
-                            raw = gzip.decompress(raw)
-                        except (OSError, EOFError):
-                            raw = b''
-                        if len(raw) > OFFICIAL_PDF_MAX_BYTES:
-                            return None, ''
-                    if raw.startswith(b'%PDF'):
-                        return raw, ''
-            except (urllib.error.URLError, TimeoutError, OSError):
-                pass
-        return _fetch_via_worker_official(url, allowed_hosts)
+                    if len(raw) <= OFFICIAL_PDF_MAX_BYTES:
+                        if 'gzip' in (r_resp.headers.get('Content-Encoding') or '').lower() or raw[:2] == b'\x1f\x8b':
+                            try:
+                                raw = gzip.decompress(raw)
+                            except (OSError, EOFError):
+                                raw = b''
+                        if len(raw) <= OFFICIAL_PDF_MAX_BYTES and raw.startswith(b'%PDF'):
+                            return raw, ''
+        except (urllib.error.URLError, TimeoutError, OSError):
+            pass
+    return _fetch_via_worker_official(url, allowed_hosts)
 
 
 def _capture_webpage_screenshot(
@@ -873,8 +876,10 @@ def main() -> int:
                 extracted_text = visible_text
 
         if not png_path or not png_path.exists():
-            print(f'SKIP: Could not render PDF or HD webpage screenshot for {target_url}')
-            return 0
+            return _skip(
+                'render_failed',
+                f'SKIPPED_RENDER_FAILED org={args.org} url={target_url[:100]}',
+            )
 
         if not website_date_verified:
             stale_body, stale_body_ref = is_stale_pre_today(args.title, target_url, extracted_text)
