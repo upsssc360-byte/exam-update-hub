@@ -54,7 +54,7 @@ NOISE_RE = re.compile(
     r'recruitment\s+gos?|no\s+notification|waiting\s+list|career\s+notices?|vacanc(?:y|ies)|'
     r'admit\s+cards?|notification\s+english|check\s+eligibility|vacancy\s+position|'
     r'tribunal\s+vacanc(?:y|ies)|welcome\s+to\s+the\s+new\s+website\.{0,3}|'
-    r'empanel{1,2}ed\s+hospitals?)$',
+    r'empanel{1,2}ed\s+hospitals?|one\s+time\s+registration(?:\s*\(?otr\)?)?)$',
     re.IGNORECASE,
 )
 NAV_GARBAGE_RE = re.compile(

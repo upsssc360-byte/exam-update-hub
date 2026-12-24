@@ -182,17 +182,69 @@ WORKER_OFFICIAL_FETCH_URL = (
 # Hard cap for official PDF bytes. Read one byte past the cap to detect truncation.
 OFFICIAL_PDF_MAX_BYTES = 15 * 1024 * 1024
 
+# Extract direct PDF links from HTML/JS payloads (href/src, JSON fileUrl fields,
+# and escaped-slash URLs). Bounded output is validated with is_official().
+_PDF_ATTR_RE = re.compile(
+    r'''(?:href|src|fileUrl|file_url|fileurl|pdfUrl|pdf_url|downloadUrl)\s*[=:]\s*["']([^"'\s<>]{4,500})["']''',
+    re.IGNORECASE,
+)
+_PDF_ABS_RE = re.compile(r'''https?://[^\s"'<>\\]+?\.pdf(?:\?[^\s"'<>\\]*)?''', re.IGNORECASE)
 
-def _fetch_via_worker_official(
+
+def _extract_embedded_pdf_urls(
+    html_body: str,
+    base_url: str,
+    allowed_hosts: frozenset[str],
+    limit: int = 5,
+) -> list[str]:
+    """Return up to `limit` official PDF URLs referenced inside a notice page."""
+    if not html_body:
+        return []
+    sample = html_body[:3_000_000].replace('\\/', '/')
+    found: list[str] = []
+    seen: set[str] = set()
+
+    def _add(raw: str) -> None:
+        if len(found) >= limit:
+            return
+        raw = raw.strip().replace('&amp;', '&')
+        if not raw or len(raw) > 2048:
+            return
+        try:
+            abs_u = urllib.parse.urljoin(base_url, raw)
+            parts = urllib.parse.urlsplit(abs_u)
+        except ValueError:
+            return
+        if parts.scheme not in ('http', 'https') or not parts.hostname:
+            return
+        if parts.username or parts.password:
+            return
+        if not PDF_HREF_RE.search(abs_u) or not is_official(abs_u, allowed_hosts):
+            return
+        if abs_u not in seen:
+            seen.add(abs_u)
+            found.append(abs_u)
+
+    for m in _PDF_ATTR_RE.finditer(sample):
+        _add(m.group(1))
+    for m in _PDF_ABS_RE.finditer(sample):
+        _add(m.group(0))
+    return found
+
+
+def _fetch_via_worker_official_raw(
     url: str,
     allowed_hosts: frozenset[str],
     timeout: int = 30,
-) -> tuple[bytes | None, str]:
-    """Authenticated Worker egress fallback for official hosts blocked on GitHub runners."""
+    *,
+    check_stale_lm: bool = True,
+) -> tuple[bytes | None, str, str]:
+    """Return (payload, stale_lm_date, content_type) from Worker official-fetch."""
     token = (os.environ.get('ADMIN_API_TOKEN') or '').strip()
     endpoint = (os.environ.get('WORKER_OFFICIAL_FETCH_URL') or WORKER_OFFICIAL_FETCH_URL).strip().rstrip('/')
     if not token or not endpoint or not is_official(url, allowed_hosts):
-        return None, ''
+        return None, '', ''
+    host = (urllib.parse.urlsplit(url).hostname or '').lower()
     try:
         w_req = urllib.request.Request(
             f'{endpoint}?url={urllib.parse.quote(url, safe="")}',
@@ -201,23 +253,44 @@ def _fetch_via_worker_official(
         with urllib.request.urlopen(w_req, timeout=timeout) as w_resp:
             final_u = (w_resp.headers.get('X-Final-URL') or '').strip()
             if not final_u or not is_official(final_u, allowed_hosts):
-                return None, ''
-            stale_lm, lm_iso = _is_last_modified_stale(w_resp.headers.get('Last-Modified'))
-            if stale_lm:
-                return None, lm_iso
+                print(f'WORKER_FETCH_REJECT host={host} reason=offsite_or_missing_final', file=sys.stderr)
+                return None, '', ''
+            if check_stale_lm:
+                stale_lm, lm_iso = _is_last_modified_stale(w_resp.headers.get('Last-Modified'))
+                if stale_lm:
+                    return None, lm_iso, ''
             raw = w_resp.read(OFFICIAL_PDF_MAX_BYTES + 1)
             if len(raw) > OFFICIAL_PDF_MAX_BYTES:
-                return None, ''
+                print(f'WORKER_FETCH_REJECT host={host} reason=too_large', file=sys.stderr)
+                return None, '', ''
             if 'gzip' in (w_resp.headers.get('Content-Encoding') or '').lower() or raw[:2] == b'\x1f\x8b':
                 try:
                     raw = gzip.decompress(raw)
                 except (OSError, EOFError):
-                    return None, ''
+                    print(f'WORKER_FETCH_REJECT host={host} reason=bad_gzip', file=sys.stderr)
+                    return None, '', ''
                 if len(raw) > OFFICIAL_PDF_MAX_BYTES:
-                    return None, ''
-            return (raw if raw.startswith(b'%PDF') else None), ''
-    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
-        return None, ''
+                    print(f'WORKER_FETCH_REJECT host={host} reason=too_large_after_gzip', file=sys.stderr)
+                    return None, '', ''
+            return raw, '', (w_resp.headers.get('Content-Type') or '').lower()
+    except urllib.error.HTTPError as e:
+        print(f'WORKER_FETCH_FAIL host={host} status={e.code}', file=sys.stderr)
+        return None, '', ''
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as e:
+        print(f'WORKER_FETCH_FAIL host={host} err={type(e).__name__}', file=sys.stderr)
+        return None, '', ''
+
+
+def _fetch_via_worker_official(
+    url: str,
+    allowed_hosts: frozenset[str],
+    timeout: int = 30,
+) -> tuple[bytes | None, str]:
+    """Authenticated Worker egress fallback for official hosts blocked on GitHub runners."""
+    raw, stale_iso, _ctype = _fetch_via_worker_official_raw(url, allowed_hosts, timeout)
+    if raw is None:
+        return None, stale_iso
+    return (raw if raw.startswith(b'%PDF') else None), ''
 
 
 def _download_official_pdf(
@@ -225,10 +298,14 @@ def _download_official_pdf(
     allowed_hosts: frozenset[str],
     timeout: int = 25,
 ) -> tuple[bytes | None, str]:
-    """Return (pdf_bytes, stale_lm_date). If stale_lm_date is non-empty, caller must skip as stale."""
+    """Return (pdf_bytes, stale_lm_date). If stale_lm_date is non-empty, caller must skip as stale.
+
+    Resolution order for the requested URL: direct -> India relay -> Worker official-fetch.
+    Any 200 HTML response is parsed for embedded official PDF links (href/src/JSON fileUrl),
+    because many portals (e.g. UPSC recruitment-test pages) render PDF links via JS/JSON.
+    """
     if not is_official(url, allowed_hosts):
         return None, ''
-    req = urllib.request.Request(url, headers={'User-Agent': UA})
     ctx = ssl.create_default_context()
     # Compatibility for official portals still using legacy TLS renegotiation.
     # Certificate & hostname verification stay strict unless the host is
@@ -241,51 +318,127 @@ def _download_official_pdf(
         print(f'TLS_EXCEPTION host={target_host}', file=sys.stderr)
         ctx.check_hostname = False
         ctx.verify_mode = ssl.CERT_NONE
-    # 1. Direct fetch; a 200 HTML/block page is not a PDF, so relay and Worker
-    # egress fallbacks must still run (GitHub runners are geo/WAF-blocked by
-    # several official portals that answer with 200 HTML challenge pages).
-    try:
-        with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
-            if not is_official(resp.geturl(), allowed_hosts):
-                return None, ''
-            stale_lm, lm_iso = _is_last_modified_stale(resp.headers.get('Last-Modified'))
-            if stale_lm:
-                return None, lm_iso
-            data = resp.read(OFFICIAL_PDF_MAX_BYTES + 1)
-            if len(data) > OFFICIAL_PDF_MAX_BYTES:
-                return None, ''
-            if data.startswith(b'%PDF'):
-                return data, ''
-            print(f'DIRECT_NON_PDF host={(urllib.parse.urlsplit(url).hostname or "").lower()} -> relay/worker fallback', file=sys.stderr)
-    except (urllib.error.URLError, TimeoutError, OSError, ssl.SSLError):
-        pass
 
     relay_base = (os.environ.get('INDIA_RELAY_URL') or 'https://test-8182.onvoroa.com').strip().rstrip('/')
     relay_tok = (os.environ.get('INDIA_RELAY_TOKEN') or os.environ.get('ADMIN_API_TOKEN') or '').strip()
-    if relay_base and relay_tok:
+
+    def _fetch_direct(u: str, *, check_stale_lm: bool) -> tuple[bytes | None, str, bytes | None]:
+        host = (urllib.parse.urlsplit(u).hostname or '').lower()
+        req = urllib.request.Request(u, headers={'User-Agent': UA})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
+                if not is_official(resp.geturl(), allowed_hosts):
+                    return None, '', None
+                if check_stale_lm:
+                    stale_lm, lm_iso = _is_last_modified_stale(resp.headers.get('Last-Modified'))
+                    if stale_lm:
+                        return None, lm_iso, None
+                data = resp.read(OFFICIAL_PDF_MAX_BYTES + 1)
+                if len(data) > OFFICIAL_PDF_MAX_BYTES:
+                    return None, '', None
+                if data.startswith(b'%PDF'):
+                    return data, '', None
+                print(f'DIRECT_NON_PDF host={host} bytes={len(data)} -> relay/worker fallback', file=sys.stderr)
+                return None, '', data
+        except urllib.error.HTTPError as e:
+            print(f'DIRECT_FAIL host={host} status={e.code}', file=sys.stderr)
+        except (urllib.error.URLError, TimeoutError, OSError, ssl.SSLError) as e:
+            print(f'DIRECT_FAIL host={host} err={type(e).__name__}', file=sys.stderr)
+        return None, '', None
+
+    def _fetch_relay(u: str, *, check_stale_lm: bool) -> tuple[bytes | None, str, bytes | None]:
+        if not relay_base or not relay_tok:
+            return None, '', None
+        host = (urllib.parse.urlsplit(u).hostname or '').lower()
         try:
             r_req = urllib.request.Request(
-                f'{relay_base}/fetch?url={urllib.parse.quote(url, safe="")}&raw=1',
+                f'{relay_base}/fetch?url={urllib.parse.quote(u, safe="")}&raw=1',
                 headers={'Authorization': f'Bearer {relay_tok}', 'Accept-Encoding': 'gzip', 'User-Agent': UA},
             )
             with urllib.request.urlopen(r_req, timeout=25) as r_resp:
-                final_u = r_resp.headers.get('X-Final-URL') or url
-                if is_official(final_u, allowed_hosts):
+                final_u = r_resp.headers.get('X-Final-URL') or u
+                if not is_official(final_u, allowed_hosts):
+                    return None, '', None
+                if check_stale_lm:
                     stale_lm, lm_iso = _is_last_modified_stale(r_resp.headers.get('Last-Modified'))
                     if stale_lm:
-                        return None, lm_iso
-                    raw = r_resp.read(OFFICIAL_PDF_MAX_BYTES + 1)
-                    if len(raw) <= OFFICIAL_PDF_MAX_BYTES:
-                        if 'gzip' in (r_resp.headers.get('Content-Encoding') or '').lower() or raw[:2] == b'\x1f\x8b':
-                            try:
-                                raw = gzip.decompress(raw)
-                            except (OSError, EOFError):
-                                raw = b''
-                        if len(raw) <= OFFICIAL_PDF_MAX_BYTES and raw.startswith(b'%PDF'):
-                            return raw, ''
-        except (urllib.error.URLError, TimeoutError, OSError):
-            pass
-    return _fetch_via_worker_official(url, allowed_hosts)
+                        return None, lm_iso, None
+                raw = r_resp.read(OFFICIAL_PDF_MAX_BYTES + 1)
+                if len(raw) > OFFICIAL_PDF_MAX_BYTES:
+                    return None, '', None
+                if 'gzip' in (r_resp.headers.get('Content-Encoding') or '').lower() or raw[:2] == b'\x1f\x8b':
+                    try:
+                        raw = gzip.decompress(raw)
+                    except (OSError, EOFError):
+                        return None, '', None
+                    if len(raw) > OFFICIAL_PDF_MAX_BYTES:
+                        return None, '', None
+                if raw.startswith(b'%PDF'):
+                    return raw, '', None
+                print(f'RELAY_NON_PDF host={host} bytes={len(raw)}', file=sys.stderr)
+                return None, '', raw
+        except urllib.error.HTTPError as e:
+            print(f'RELAY_FETCH_FAIL host={host} status={e.code}', file=sys.stderr)
+        except (urllib.error.URLError, TimeoutError, OSError) as e:
+            print(f'RELAY_FETCH_FAIL host={host} err={type(e).__name__}', file=sys.stderr)
+        return None, '', None
+
+    def _fetch_worker(u: str, *, check_stale_lm: bool) -> tuple[bytes | None, str, bytes | None]:
+        raw, lm_iso, _ctype = _fetch_via_worker_official_raw(
+            u, allowed_hosts, check_stale_lm=check_stale_lm
+        )
+        if raw is None:
+            return None, lm_iso, None
+        if raw.startswith(b'%PDF'):
+            return raw, '', None
+        host = (urllib.parse.urlsplit(u).hostname or '').lower()
+        print(f'WORKER_NON_PDF host={host} bytes={len(raw)}', file=sys.stderr)
+        return None, '', raw
+
+    embedded: list[str] = []
+    stale_seen = ''
+
+    def _collect_embedded(html_bytes: bytes | None, base_u: str) -> None:
+        if not html_bytes or len(embedded) >= 5:
+            return
+        text = html_bytes[:3_000_000].decode('utf-8', errors='replace')
+        for cand in _extract_embedded_pdf_urls(text, base_u, allowed_hosts, limit=5):
+            if cand not in embedded and cand not in (url,):
+                embedded.append(cand)
+        if embedded:
+            print(f'EMBEDDED_PDF_FOUND host={(urllib.parse.urlsplit(base_u).hostname or "").lower()} count={len(embedded)}', file=sys.stderr)
+
+    # 1. Direct fetch for the requested URL.
+    pdf, stale, html_bytes = _fetch_direct(url, check_stale_lm=True)
+    if pdf:
+        return pdf, ''
+    if stale:
+        return None, stale
+    _collect_embedded(html_bytes, url)
+
+    # 2. India relay fallback.
+    pdf, stale, html_bytes = _fetch_relay(url, check_stale_lm=True)
+    if pdf:
+        return pdf, ''
+    if stale:
+        stale_seen = stale_seen or stale
+    _collect_embedded(html_bytes, url)
+
+    # 3. Worker official-fetch fallback (Cloudflare egress).
+    pdf, stale, html_bytes = _fetch_worker(url, check_stale_lm=True)
+    if pdf:
+        return pdf, ''
+    if stale:
+        stale_seen = stale_seen or stale
+    _collect_embedded(html_bytes, url)
+
+    # 4. Embedded official PDFs discovered on HTML notice pages.
+    for cand in embedded[:5]:
+        for fetcher in (_fetch_direct, _fetch_worker, _fetch_relay):
+            pdf, _stale, _html = fetcher(cand, check_stale_lm=False)
+            if pdf:
+                return pdf, ''
+    return None, stale_seen
 
 
 def _capture_webpage_screenshot(
@@ -324,6 +477,7 @@ def _capture_webpage_screenshot(
             page.wait_for_timeout(3000)
             final_url = page.url or url
             if resp and resp.status >= 400:
+                print(f'SCREENSHOT_FAIL host={target_host} reason=http_status status={resp.status}', file=sys.stderr)
                 return False, final_url, '', None
 
             visible_text = (page.evaluate('() => (document.body && document.body.innerText) ? document.body.innerText : ""') or '').strip()
@@ -342,9 +496,14 @@ def _capture_webpage_screenshot(
                     break
 
             if re.search(r'just a moment|attention required!|access denied|403 forbidden|404 not found|cloudflare', visible_text[:400], re.IGNORECASE):
+                print(f'SCREENSHOT_FAIL host={target_host} reason=challenge_or_blocked_page', file=sys.stderr)
                 return False, final_url, '', None
             page.screenshot(path=str(out_png), type='png', full_page=False)
-            return out_png.exists() and out_png.stat().st_size > 12000 and len(visible_text) >= 40, final_url, visible_text, embedded_pdf
+            ok = out_png.exists() and out_png.stat().st_size > 12000 and len(visible_text) >= 40
+            if not ok:
+                size = out_png.stat().st_size if out_png.exists() else 0
+                print(f'SCREENSHOT_FAIL host={target_host} reason=too_small_or_short size={size} text_len={len(visible_text)}', file=sys.stderr)
+            return ok, final_url, visible_text, embedded_pdf
         except Exception as e:  # noqa: BLE001
             print(f'Playwright screenshot failed for {url}: {e}', file=sys.stderr)
             return False, url, '', None

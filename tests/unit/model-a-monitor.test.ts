@@ -120,6 +120,7 @@ describe('Model A Cloudflare Real-Time Monitor', () => {
       'Vacancy Position',
       'TRIBUNAL VACANCY',
       'Welcome to the New Website...',
+      'One Time Registration (OTR)',
     ];
     for (const title of negatives) {
       const res = classifyStudentNotice(title, 'https://upsssc.gov.in/admin.pdf');

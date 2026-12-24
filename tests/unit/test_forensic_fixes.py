@@ -6,6 +6,7 @@ import os
 import sqlite3
 import ssl
 import unittest
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from unittest import mock
@@ -152,6 +153,7 @@ class HybridScannerRegressionTests(unittest.TestCase):
             'Waiting List',
             'No Notification',
             'Welcome to the New Website...',
+            'One Time Registration (OTR)',
         ):
             self.assertIsNotNone(hbs.NOISE_RE.search(noise), f'noise_re missed: {noise}')
 
@@ -732,6 +734,104 @@ class PublishPdfNoticeHardeningTests(unittest.TestCase):
         self.assertTrue(calls[1].startswith('https://relay.example/fetch?'))
         self.assertTrue(calls[2].startswith('https://worker.example/api/internal/official-fetch?'))
         self.assertIn('DIRECT_NON_PDF host=upsssc.gov.in', err_out.getvalue())
+
+    def test_embedded_pdf_links_extracted_from_html_json_and_restricted_to_official_hosts(self) -> None:
+        html = (
+            '<a href="/files/relative.pdf">Rel</a>'
+            '<a href="https://evil.example/fake.pdf">Bad</a>'
+            '<script>{"fileUrl":"https://www.upsc.gov.in/uploads/2026/11/RT-TT-Engl-231226-9.pdf",'
+            '"date":"2026-12-23"}</script>'
+            '<script>{"fileUrl":"https:\\/\\/www.upsc.gov.in\\/uploads\\/2026\\/11\\/hindi.pdf"}</script>'
+        )
+        urls = ppn._extract_embedded_pdf_urls(
+            html,
+            'https://www.upsc.gov.in/latest-updates/recruitment-test/27589/',
+            frozenset(),
+        )
+        self.assertIn('https://www.upsc.gov.in/files/relative.pdf', urls)
+        self.assertIn('https://www.upsc.gov.in/uploads/2026/11/RT-TT-Engl-231226-9.pdf', urls)
+        self.assertIn('https://www.upsc.gov.in/uploads/2026/11/hindi.pdf', urls)
+        self.assertFalse(any('evil.example' in u for u in urls))
+
+    def test_html_notice_page_resolves_embedded_pdf_via_worker_when_direct_and_relay_fail(self) -> None:
+        import io
+        import time as _time
+        import urllib.error
+        from email.utils import formatdate
+
+        target = 'https://www.upsc.gov.in/latest-updates/recruitment-test/27589/'
+        embedded = 'https://www.upsc.gov.in/uploads/2026/11/RT-TT-Engl-231226-9.pdf'
+        pdf_bytes = b'%PDF-1.4\n%embedded official pdf\n'
+        page_html = (
+            b'<html><body><script>{"fileUrl":"' + embedded.encode('utf-8')
+            + b'","date":"2026-12-23 17:53:00"}</script></body></html>'
+        )
+        fresh_lm = formatdate(_time.time(), usegmt=True)
+
+        class HttpResp:
+            def __init__(self, body: bytes, url: str, headers: dict[str, str]) -> None:
+                self.headers = headers
+                self._body = body
+                self._url = url
+                self.status = 200
+
+            def geturl(self) -> str:
+                return self._url
+
+            def read(self, _n: int = -1) -> bytes:
+                return self._body
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        calls: list[str] = []
+
+        def fake_urlopen(req, timeout=0, context=None):
+            url = req.full_url
+            calls.append(url)
+            if url == target:
+                return HttpResp(page_html, target, {'Content-Type': 'text/html'})
+            if url.startswith('https://relay.example/fetch?'):
+                raise urllib.error.HTTPError(url, 503, 'Service Unavailable', {}, io.BytesIO(b''))
+            if url.startswith('https://worker.example/api/internal/official-fetch?'):
+                if urllib.parse.unquote(url).find(embedded) >= 0:
+                    return HttpResp(
+                        pdf_bytes,
+                        embedded,
+                        {'Content-Type': 'application/pdf', 'X-Final-URL': embedded, 'Last-Modified': fresh_lm},
+                    )
+                return HttpResp(
+                    page_html,
+                    target,
+                    {'Content-Type': 'text/html', 'X-Final-URL': target, 'Last-Modified': fresh_lm},
+                )
+            if url == embedded:
+                raise urllib.error.URLError('geo blocked on runner')
+            raise AssertionError(f'unexpected url {url}')
+
+        env = {
+            'ADMIN_API_TOKEN': 'worker-token',
+            'INDIA_RELAY_URL': 'https://relay.example',
+            'INDIA_RELAY_TOKEN': 'relay-token',
+            'WORKER_OFFICIAL_FETCH_URL': 'https://worker.example/api/internal/official-fetch',
+        }
+        err_out = io.StringIO()
+        with (
+            mock.patch.dict(os.environ, env, clear=True),
+            mock.patch('scripts.publish_pdf_notice.ssl.create_default_context', return_value=mock.MagicMock()),
+            mock.patch('scripts.publish_pdf_notice.urllib.request.urlopen', side_effect=fake_urlopen),
+            mock.patch('sys.stderr', new=err_out),
+        ):
+            data, stale = ppn._download_official_pdf(target, frozenset())
+        self.assertEqual(data, pdf_bytes)
+        self.assertEqual(stale, '')
+        self.assertTrue(any('official-fetch' in c and 'RT-TT-Engl' in urllib.parse.unquote(c) for c in calls))
+        logged = err_out.getvalue()
+        self.assertIn('DIRECT_NON_PDF host=www.upsc.gov.in', logged)
+        self.assertIn('EMBEDDED_PDF_FOUND host=www.upsc.gov.in', logged)
 
     def test_missing_render_sends_mark_skipped_render_failed_callback(self) -> None:
         import io
