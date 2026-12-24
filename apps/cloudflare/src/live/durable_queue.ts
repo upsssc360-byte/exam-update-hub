@@ -43,9 +43,14 @@ export type RenderMode =
   | 'blocked';
 
 export const PACING_CONFIG = {
-  /** Safe default 3-5 minute randomized gap (180s base + 0..120s jitter). */
+  /**
+   * Safe default 3-5 minute randomized gap (180s base + 0..50s jitter).
+   * The 1-minute cron tick quantizes dispatch to the next minute; keeping
+   * base+jitter <= 240s bounds worst-case actual dispatch gap to <5 min
+   * (<=230s + <60s tick wait = <290s).
+   */
   DEFAULT_BASE_GAP_MS: 180_000,
-  DEFAULT_JITTER_MAX_MS: 120_000,
+  DEFAULT_JITTER_MAX_MS: 50_000,
   /** Atomic in-flight dispatch lease TTL (120s) for fast direct send (F-04). */
   DISPATCH_LEASE_TTL_MS: 120_000,
   /** Extended workflow lease TTL (8 min) so active GitHub Actions runs never expire mid-flight. */

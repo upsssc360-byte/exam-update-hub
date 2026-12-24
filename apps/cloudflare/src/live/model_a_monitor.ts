@@ -1830,7 +1830,7 @@ async function saveHash(
     .run();
 }
 
-const MIN_AUTOMATED_PUBLISH_GAP_MS = PACING_CONFIG.DEFAULT_BASE_GAP_MS; // 3 min base + 0..2 min bounded jitter (3-5 min spacing)
+const MIN_AUTOMATED_PUBLISH_GAP_MS = PACING_CONFIG.DEFAULT_BASE_GAP_MS; // 3 min base + 0..50s bounded jitter (3-5 min spacing)
 const LAST_PUBLISH_KEY = 'system:last_group_publish_at';
 
 async function isPublishCooldownActive(db: LiveD1Database, now: Date, baseGapMs: number = MIN_AUTOMATED_PUBLISH_GAP_MS): Promise<boolean> {
@@ -1842,8 +1842,10 @@ async function isPublishCooldownActive(db: LiveD1Database, now: Date, baseGapMs:
     if (!row?.title) return false;
     const lastMs = Date.parse(row.title);
     if (Number.isNaN(lastMs)) return false;
-    // Bounded randomized jitter (0..120s) derived from last publish timestamp -> 3-5 min spacing
-    const jitterMs = (Math.floor(lastMs / 1000) % 121) * 1000;
+    // Bounded randomized jitter derived from last publish timestamp. Kept at the
+    // configured cap (0..50s) so the 1-minute cron tick never adds a 6th minute.
+    const jitterMaxSec = Math.floor(PACING_CONFIG.DEFAULT_JITTER_MAX_MS / 1000);
+    const jitterMs = (Math.floor(lastMs / 1000) % (jitterMaxSec + 1)) * 1000;
     return now.getTime() - lastMs < baseGapMs + jitterMs;
   } catch {
     return false;

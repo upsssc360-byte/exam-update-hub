@@ -376,8 +376,11 @@ describe('Model A Cloudflare Real-Time Monitor', () => {
 
   it('F-05 & F-20: enforces 3-5 minute pacing bounds, 8-min workflow lease, and fail-closed portal governance', async () => {
     expect(PACING_CONFIG.DEFAULT_BASE_GAP_MS).toBeGreaterThanOrEqual(180_000);
-    expect(PACING_CONFIG.DEFAULT_JITTER_MAX_MS).toBeLessThanOrEqual(120_000);
-    expect((PACING_CONFIG.DEFAULT_BASE_GAP_MS + PACING_CONFIG.DEFAULT_JITTER_MAX_MS)).toBeLessThanOrEqual(300_000);
+    expect(PACING_CONFIG.DEFAULT_JITTER_MAX_MS).toBeLessThanOrEqual(60_000);
+    // 1-minute cron ticks quantize dispatch; keep threshold <=240s so the
+    // worst-case actual gap (threshold + <60s tick wait) stays under 5 minutes.
+    expect((PACING_CONFIG.DEFAULT_BASE_GAP_MS + PACING_CONFIG.DEFAULT_JITTER_MAX_MS)).toBeLessThanOrEqual(240_000);
+    expect((PACING_CONFIG.DEFAULT_BASE_GAP_MS + PACING_CONFIG.DEFAULT_JITTER_MAX_MS + 60_000)).toBeLessThanOrEqual(300_000);
     expect(PACING_CONFIG.DISPATCH_LEASE_TTL_MS).toBeGreaterThanOrEqual(60_000);
     expect(PACING_CONFIG.GITHUB_WORKFLOW_LEASE_TTL_MS).toBeGreaterThanOrEqual(480_000);
 
