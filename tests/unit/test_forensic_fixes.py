@@ -144,8 +144,22 @@ class HybridScannerRegressionTests(unittest.TestCase):
             'Notice Inviting E-Tender for Stationary',
             'Annual Transfer Order of Clerks',
             'Quotation for AC Repair',
+            'Empanelled Hospitals',
+            'Public Notices',
+            'Admit Cards',
+            'Vacancies',
+            'Check Eligibility',
+            'Waiting List',
+            'No Notification',
+            'Welcome to the New Website...',
         ):
             self.assertIsNotNone(hbs.NOISE_RE.search(noise), f'noise_re missed: {noise}')
+
+        for positive in (
+            'Answer Key for SSC CGL Tier-1 Examination 2026',
+            'Vacancies Increased in BPSC 70th Recruitment',
+        ):
+            self.assertIsNone(hbs.NOISE_RE.search(positive), f'noise_re matched positive label prefix: {positive}')
 
     def test_pagination_discovery_bounded_to_same_host(self) -> None:
         html_doc = """
@@ -463,6 +477,18 @@ class HybridScannerRegressionTests(unittest.TestCase):
         logged = out.getvalue()
         self.assertIn('RELAY_FAIL url=https://ssc.gov.in/x', logged)
         self.assertIn('upstream_busy', logged)
+        self.assertIn('RELAY_CIRCUIT_OPEN', logged)
+
+        # Once the relay is confirmed 503-down, later calls short-circuit without
+        # burning retries/scan budget on every remaining blocked host.
+        with (
+            mock.patch.dict(os.environ, env),
+            mock.patch('scripts.hybrid_blocked_scanner.urllib.request.urlopen') as after_circuit,
+            mock.patch('sys.stdout', new=io.StringIO()),
+        ):
+            self.assertEqual(hbs._fetch_via_relay('https://ssc.gov.in/other'), (0, ''))
+            after_circuit.assert_not_called()
+        hbs._RELAY_DOWN_BASE = ''
 
 
 class PublishPdfNoticeHardeningTests(unittest.TestCase):
@@ -1022,11 +1048,41 @@ class ProductionGapsRegressionTests(unittest.TestCase):
             'rac.gov.in',
             'fci.gov.in',
             'uppbpb.gov.in',
+            'www.nabard.org',
+            'rpsc.rajasthan.gov.in',
+            'recruitment.rajasthan.gov.in',
+            'rrb.indianrailways.gov.in',
+            'www.rrbpatna.gov.in',
+            'www.rrbbnc.gov.in',
+            'www.rrbsecunderabad.gov.in',
+            'www.rrbkolkata.gov.in',
+            'www.rrcb.gov.in',
         ):
             self.assertIn(f"'{host}'", mon_ts)
         self.assertIn('JS_SPA_PORTAL_IDS', mon_ts)
         self.assertIn('preserveSpaLinks', mon_ts)
         self.assertIn('live_portal_health.links_found > 0', mon_ts)
+
+    def test_hybrid_scanner_enqueues_to_durable_queue_instead_of_direct_publish(self) -> None:
+        hbs_src = (ROOT / 'scripts' / 'hybrid_blocked_scanner.py').read_text(encoding='utf-8')
+        main_src = hbs_src[hbs_src.index('def main()'):]
+        self.assertIn("'action': 'enqueue_candidates'", main_src)
+        self.assertNotIn('publish_visual_via_script(', main_src)
+        self.assertNotIn('publish_album_via_script(', main_src)
+        self.assertNotIn('total_published', main_src)
+        self.assertIn('_RELAY_DOWN_BASE', hbs_src)
+        self.assertIn('RELAY_CIRCUIT_OPEN', hbs_src)
+        by_id = {p['id']: p for p in hbs.HYBRID_PORTALS}
+        self.assertEqual(by_id['mpesb']['url'], 'https://esb.mp.gov.in/e_default.html')
+        self.assertIn(
+            'https://esb.mp.gov.in/advertisement/Important_message_candidate.htm',
+            by_id['mpesb']['extra_urls'],
+        )
+
+        mon_ts = (ROOT / 'apps' / 'cloudflare' / 'src' / 'live' / 'model_a_monitor.ts').read_text(encoding='utf-8')
+        self.assertIn("action === 'enqueue_candidates'", mon_ts)
+        self.assertIn("action === 'mark_skipped'", mon_ts)
+        self.assertIn('markPendingNoticeSkipped', mon_ts)
 
     def test_hybrid_scanner_js_flags_and_spa_playwright_extraction(self) -> None:
         by_id = {p['id']: p for p in hbs.HYBRID_PORTALS}

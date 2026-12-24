@@ -49,7 +49,12 @@ NOISE_RE = re.compile(
     r'\b(?:tender|e-?tender|niq|nit\s+no|quotation|rfp|eoi|auction|geM\s+bid|'
     r'transfer\s+order|annual\s+transfer|deputation\s+order|pension\s+order|'
     r'about\s+department|previous\s+exam\s+details|national\s+informatics\s+centre)\b|'
-    r'निविदा|टेंडर|ई-निविदा|राष्ट्रीय\s+सूचना\s+विज्ञान\s+केंद्र|प्रचलित\s+भर्ती|शीर्ष\s+सूचनाएं',
+    r'निविदा|टेंडर|ई-निविदा|राष्ट्रीय\s+सूचना\s+विज्ञान\s+केंद्र|प्रचलित\s+भर्ती|शीर्ष\s+सूचनाएं|'
+    r'^(?:answer\s*keys?|public\s+notices?|tenders?\s*/?\s*notices?|interviews?|general\s+notices?|'
+    r'recruitment\s+gos?|no\s+notification|waiting\s+list|career\s+notices?|vacanc(?:y|ies)|'
+    r'admit\s+cards?|notification\s+english|check\s+eligibility|vacancy\s+position|'
+    r'tribunal\s+vacanc(?:y|ies)|welcome\s+to\s+the\s+new\s+website\.{0,3}|'
+    r'empanel{1,2}ed\s+hospitals?)$',
     re.IGNORECASE,
 )
 NAV_GARBAGE_RE = re.compile(
@@ -209,7 +214,7 @@ HYBRID_PORTALS: list[dict] = [
     {'id': 'patna_high_court', 'org': 'Patna High Court', 'url': 'https://patnahighcourt.gov.in/', 'js': False},
     # Verified National Expansion Portals (exact notice-board & careers sections)
     {'id': 'bssc', 'org': 'BSSC', 'url': 'https://bssc.bihar.gov.in/NoticeBoard.htm', 'extra_urls': ['https://bssc.bihar.gov.in/'], 'js': False},
-    {'id': 'mpesb', 'org': 'MPESB', 'url': 'https://esb.mp.gov.in/', 'js': True},
+    {'id': 'mpesb', 'org': 'MPESB', 'url': 'https://esb.mp.gov.in/e_default.html', 'extra_urls': ['https://esb.mp.gov.in/advertisement/Important_message_candidate.htm'], 'js': True},
     {'id': 'rssb', 'org': 'RSMSSB', 'url': 'https://rsmssb.rajasthan.gov.in/page?menuName=Home', 'extra_urls': ['https://rsmssb.rajasthan.gov.in/page?menuName=xSUMQBu0V74='], 'js': True},
     {'id': 'jkssb', 'org': 'JKSSB', 'url': 'https://jkssb.nic.in/WhatsNew.html', 'js': False},
     {'id': 'wbpsc', 'org': 'WBPSC', 'url': 'https://psc.wb.gov.in/notification_announcement.jsp', 'extra_urls': ['https://psc.wb.gov.in/advertisement.jsp', 'https://psc.wb.gov.in/results.jsp'], 'js': False},
@@ -426,13 +431,20 @@ def extract_next_page_urls(html_body: str, base_url: str, max_pages: int = MAX_P
     return out
 
 
+_RELAY_DOWN_BASE = ''
+
+
 def _fetch_via_relay(url: str) -> tuple[int, str]:
+    global _RELAY_DOWN_BASE
     relay_base = os.environ.get('INDIA_RELAY_URL', '').strip().rstrip('/')
     relay_tok = (os.environ.get('INDIA_RELAY_TOKEN') or os.environ.get('ADMIN_API_TOKEN') or '').strip()
     if not relay_base or not relay_tok:
         return 0, ''
+    if _RELAY_DOWN_BASE == relay_base:
+        return 0, ''
     relay_url = f'{relay_base}/fetch?url={urllib.parse.quote(url, safe="")}'
     last_err = ''
+    last_code = 0
     for attempt in range(2):
         try:
             r_req = urllib.request.Request(
@@ -446,6 +458,7 @@ def _fetch_via_relay(url: str) -> tuple[int, str]:
                         raw_b = gzip.decompress(raw_b)
                 return r_resp.status, raw_b.decode('utf-8', errors='replace')
         except urllib.error.HTTPError as r_err:
+            last_code = r_err.code
             snippet = ''
             with contextlib.suppress(Exception):
                 snippet = r_err.read(200).decode('utf-8', errors='replace').replace('\n', ' ').strip()
@@ -459,6 +472,11 @@ def _fetch_via_relay(url: str) -> tuple[int, str]:
                 break
             time.sleep(1.0)
     print(f'RELAY_FAIL url={url} err={last_err}')
+    if last_code == 503:
+        # Edge relay returns 503 when its tunnel/app is down; avoid burning the
+        # scan budget retrying every blocked host for the rest of this run.
+        _RELAY_DOWN_BASE = relay_base
+        print(f'RELAY_CIRCUIT_OPEN base={relay_base} status=503; skipping relay for remainder of run.')
     return 0, ''
 
 
@@ -957,6 +975,9 @@ def main() -> int:
         print('Missing ADMIN_API_TOKEN or TELEGRAM_EXAM_ALERT_BOT_TOKEN.')
         return 1
 
+    global _RELAY_DOWN_BASE
+    _RELAY_DOWN_BASE = ''
+
     try:
         budget_seconds = int(os.environ.get('HYBRID_SCAN_BUDGET_SECONDS', '1080'))
     except ValueError:
@@ -965,7 +986,7 @@ def main() -> int:
 
     from playwright.sync_api import sync_playwright
 
-    total_published = 0
+    total_enqueued = 0
     total_seeded = 0
     processed_portals = 0
 
@@ -994,7 +1015,10 @@ def main() -> int:
                         st, links = fetch_playwright_links(browser, u, timeout_ms=12000, settle_ms=settle_ms)
                     else:
                         st, links = fetch_http_links(u)
-                        if (st == 0 or len(links) < 3) and time.monotonic() < deadline:
+                        # Only spend Playwright time when the server actually returned HTML
+                        # with too few links (JS-rendered page); geo/WAF-blocked hosts (status 0)
+                        # time out identically in Chromium and burn the scan budget.
+                        if st == 200 and len(links) < 3 and time.monotonic() < deadline:
                             st2, links2 = fetch_playwright_links(browser, u, timeout_ms=10000, settle_ms=900)
                             if len(links2) > len(links):
                                 st, links = st2, links2
@@ -1113,7 +1137,6 @@ def main() -> int:
                     continue
 
                 is_seeded = bool(check.get('is_seeded'))
-                cooldown_active = bool(check.get('cooldown_active'))
                 unseen_candidates = check.get('unseen', [])[:25]
 
                 # AI Borderline Safety Gate for seeded portals
@@ -1156,7 +1179,10 @@ def main() -> int:
                     print(f'[{pid}] SEEDED {len(seed_records)} links silently into D1.')
                     continue
 
-                published_records: list[dict] = []
+                # Discovery -> durable D1 queue -> paced Worker/GitHub publisher.
+                # Never publish directly from the scanner: Worker queue enforces
+                # 3-5 minute spacing, per-portal fairness, and skip/dead-letter callbacks.
+                skipped_records: list[dict] = []
                 fresh_unseen: list[dict] = []
                 date_by_url = {c['url']: c.get('listed_date', '') for c in candidates + borderline}
                 for it in unseen_candidates:
@@ -1165,75 +1191,35 @@ def main() -> int:
                     if ld:
                         if not is_listing_date_fresh(ld):
                             print(f'[{pid}] Skipping old website date ({ld}): {it["title"][:60]}')
-                            published_records.append({'title': it['title'], 'url': it['url'], 'kind': 'stale_old'})
+                            skipped_records.append({'title': it['title'], 'url': it['url'], 'kind': 'stale_old'})
                             continue
                     else:
                         stale, stale_ref = is_stale_pre_today(it['title'], it['url'])
                         if stale:
                             print(f'[{pid}] Skipping pre-today notice ({stale_ref}): {it["title"][:60]}')
-                            published_records.append({'title': it['title'], 'url': it['url'], 'kind': 'stale_old'})
+                            skipped_records.append({'title': it['title'], 'url': it['url'], 'kind': 'stale_old'})
                             continue
                     fresh_unseen.append(it)
-                if cooldown_active and total_published == 0:
-                    print(f'[{pid}] Global publish cooldown active; deferring {len(fresh_unseen)} fresh notices.')
-                    fresh_unseen = []
-                if total_published >= 4:
-                    print(f'[{pid}] Anti-spam cap reached (4 posts/run); deferring remaining {len(fresh_unseen)} notices to next run.')
-                    break
-                if time.monotonic() >= deadline:
-                    print(f'[{pid}] Scan budget reached before publishing; deferring {len(fresh_unseen)} fresh notices to next run.')
-                    continue
-                batch = fresh_unseen[:10]
-                pdf_batch = [it for it in batch if PDF_URL_RE.search(it['url'])]
-                non_pdf_batch = [it for it in batch if not PDF_URL_RE.search(it['url'])]
 
-                def _human_pace_sleep(published_so_far: int, portal_label: str) -> bool:
-                    """Return True only when it is safe to publish right now without violating anti-ban pacing or the scan budget."""
-                    if time.monotonic() >= deadline:
-                        return False
-                    if published_so_far > 0:
-                        delay = random.uniform(65.0, 95.0)
-                        if deadline - time.monotonic() < delay + 15.0:
-                            print(f'[{portal_label}] Insufficient scan budget for human pacing; deferring next publish.')
-                            return False
-                        print(f'[{portal_label}] Anti-ban human pacing: sleeping {delay:.1f}s before next post...')
-                        time.sleep(delay)
-                    return time.monotonic() < deadline
-
-                portal_published_this_run = 0
-                if len(pdf_batch) >= 2:
-                    if _human_pace_sleep(total_published, pid) and publish_album_via_script(org, pdf_batch[0]['title'], [it['url'] for it in pdf_batch]):
-                        for it in pdf_batch:
-                            published_records.append({'title': it['title'], 'url': it['url'], 'kind': 'url'})
-                        total_published += 1
-                        portal_published_this_run += 1
-                else:
-                    for it in pdf_batch:
-                        if total_published >= 4:
-                            break
-                        if not _human_pace_sleep(total_published, pid):
-                            break
-                        res_state = publish_visual_via_script(org, it['title'], it['url'], it.get('listed_date', ''))
-                        if res_state == 'published':
-                            published_records.append({'title': it['title'], 'url': it['url'], 'kind': 'url'})
-                            total_published += 1
-                            portal_published_this_run += 1
-                            break  # Fair rotation: max 1 post per portal per run so all portals get turns
-                        elif res_state == 'skipped_stale':
-                            published_records.append({'title': it['title'], 'url': it['url'], 'kind': 'stale_old'})
-
-                for item in non_pdf_batch[:2]:
-                    if total_published >= 4 or portal_published_this_run >= 1:
-                        break
-                    if not _human_pace_sleep(total_published, pid):
-                        break
-                    res_state = publish_visual_via_script(org, item['title'], item['url'], item.get('listed_date', ''))
-                    if res_state == 'published':
-                        published_records.append({'title': item['title'], 'url': item['url'], 'kind': 'url'})
-                        total_published += 1
-                        portal_published_this_run += 1
-                    elif res_state == 'skipped_stale':
-                        published_records.append({'title': item['title'], 'url': item['url'], 'kind': 'stale_old'})
+                enqueued_here = 0
+                held_here = 0
+                for chunk_start in range(0, len(fresh_unseen[:100]), 25):
+                    chunk = fresh_unseen[chunk_start:chunk_start + 25]
+                    enq = sync_api(admin_token, {
+                        'action': 'enqueue_candidates',
+                        'portal_id': pid,
+                        'org': org,
+                        'items': [
+                            {'title': it['title'], 'url': it['url'], 'listed_date': it.get('listed_date', '')}
+                            for it in chunk
+                        ],
+                    })
+                    if enq and enq.get('ok'):
+                        enqueued_here += int(enq.get('enqueued') or 0)
+                        held_here += int(enq.get('held') or 0)
+                    else:
+                        print(f'[{pid}] enqueue_candidates failed for chunk {chunk_start // 25 + 1}; will retry next run.')
+                total_enqueued += enqueued_here
 
                 sync_api(admin_token, {
                     'action': 'mark_seen',
@@ -1243,13 +1229,17 @@ def main() -> int:
                     'http_status': best_status or 200,
                     'links_found': len(candidates),
                     'error': '',
-                    'records': published_records + ai_skipped_records,
+                    'records': skipped_records + ai_skipped_records,
                 })
-                print(f'[{pid}] links={len(candidates)} unseen={len(unseen_candidates)} published={len(published_records)} ai_skipped={len(ai_skipped_records)}')
+                print(
+                    f'[{pid}] links={len(candidates)} unseen={len(unseen_candidates)} '
+                    f'enqueued={enqueued_here} held={held_here} '
+                    f'stale_or_ai_skipped={len(skipped_records) + len(ai_skipped_records)}'
+                )
         finally:
             browser.close()
 
-    print(f'HYBRID_DONE seeded={total_seeded} published={total_published}')
+    print(f'HYBRID_DONE seeded={total_seeded} enqueued={total_enqueued}')
     return 0
 
 

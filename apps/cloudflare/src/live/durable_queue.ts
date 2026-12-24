@@ -43,8 +43,8 @@ export type RenderMode =
   | 'blocked';
 
 export const PACING_CONFIG = {
-  /** Safe default 2-4 minute randomized gap (120s base + 0..120s jitter). */
-  DEFAULT_BASE_GAP_MS: 120_000,
+  /** Safe default 3-5 minute randomized gap (180s base + 0..120s jitter). */
+  DEFAULT_BASE_GAP_MS: 180_000,
   DEFAULT_JITTER_MAX_MS: 120_000,
   /** Atomic in-flight dispatch lease TTL (120s) for fast direct send (F-04). */
   DISPATCH_LEASE_TTL_MS: 120_000,
@@ -66,7 +66,7 @@ export const PROTECTED_PORTAL_IDS = new Set(ALL_EXAM_PORTALS.map((p) => p.id));
  * Noise filtering is kept strictly separate from category classification.
  */
 export const NOISE_FILTER_RE =
-  /\b(?:tender|e-?tender|niq|nit\s+no|quotation|rfp|eoi|transfer\s+order|pension|retire(?:d|ment)|about\s+department|previous\s+exam\s+details|national\s+informatics\s+centre|vigilance|swatch\s+bharat|annual\s+report)\b|निविदा|टेंडर|राष्ट्रीय\s+सूचना\s+विज्ञान\s+केंद्र|प्रचलित\s+भर्ती|शीर्ष\s+सूचनाएं|स्थानांतरण\s+आदेश/i;
+  /\b(?:tender|e-?tender|niq|nit\s+no|quotation|rfp|eoi|transfer\s+order|pension|retire(?:d|ment)|about\s+department|previous\s+exam\s+details|national\s+informatics\s+centre|vigilance|swatch\s+bharat|annual\s+report)\b|निविदा|टेंडर|राष्ट्रीय\s+सूचना\s+विज्ञान\s+केंद्र|प्रचलित\s+भर्ती|शीर्ष\s+सूचनाएं|स्थानांतरण\s+आदेश|^(?:answer\s*keys?|public\s+notices?|tenders?\s*\/?\s*notices?|interviews?|general\s+notices?|recruitment\s+gos?|no\s+notification|waiting\s+list|career\s+notices?|vacanc(?:y|ies)|admit\s+cards?|notification\s+english|check\s+eligibility|vacancy\s+position|tribunal\s+vacanc(?:y|ies)|welcome\s+to\s+the\s+new\s+website\.{0,3}|empanel{1,2}ed\s+hospitals?)$/i;
 
 export const STUDENT_RELEVANCE_RE =
   /\b(?:recruit(?:ment|ed|ing|s)?|vacanc(?:y|ies)|advt\.?|advertisement|admit\s*cards?|hall\s*tickets?|call\s*letters?|score\s*cards?|scorecards?|scores?|marks?|results?|merit(?:\s*list)?|cut-?offs?|answer\s*keys?|response\s*sheets?|objections?|exams?|examinations?|prelims?|mains?|interviews?|allotments?|allocations?|provisional|shortlist(?:ed|ing|s)?|document\s+verification|dv\s+schedule|\bdv\b|typing(?:\s*test)?|skill\s*tests?|\bpet\b|\bpst\b|medical(?:\s+exam(?:ination)?)?|appointments?|appointment\s+letters?|joining(?:\s+(?:letter|instructions?))?|posting\s+orders?|counsell?ing|panels?|waitlist(?:ed|s)?|waiting\s+lists?|selected|selection(?:\s+list)?|qualified|roll\s*no\.?|schedules?|calendars?|syllabus|corrigend(?:um|a)|addend(?:um|a)|postpon(?:e|ed|ement|ing)|reschedul(?:e|ed|ing)|cancel(?:led|ed|lation)|revised|crp|notifications?|notices?|apply\s+online|online\s+applications?|applications?|application\s+correction|correction\s+window|registrations?|eligibility|last\s+date\s+exten(?:ded|sion)|extension\s+of\s+last\s+date|city\s+intimation|exam\s+city|district\s+information\s+slip|scholarships?|fellowships?|internships?|admissions?|entrance(?:\s+exam(?:ination)?)?)\b|भर्ती|रिक्ति(?:यां|याँ)?|विज्ञापन|आवेदन(?:\s+संशोधन)?|प्रवेश\s*पत्र|परिणाम|संशोधित\s+परिणाम|स्कोरकार्ड|अंक|साक्षात्कार|उत्तर\s*कुंजी|परीक्षा(?:\s+(?:तिथि|कार्यक्रम|स्थगित|रद्द|शहर))?|स्थगित|रद्द|संशोधित(?:\s+सूचना)?|शुद्धिपत्र|सूचना|चयन(?:\s+सूचना|\s+सूची)?|प्रतीक्षा\s*सूची|शॉर्टलिस्ट|दस्तावेज(?:\s+सत्यापन)?|काउंसलिंग|कट\s*ऑफ|कटऑफ|छात्रवृत्ति|फेलोशिप|नियुक्ति(?:\s+(?:पत्र|आदेश))?|कार्यभार\s+ग्रहण|चयनित|वितरण|अभिलेख|जॉइनिंग(?:\s+लेटर)?|योगदान|पदस्थापन|कार्यस्थल\s+आवंटन|आवंटन|अंतिम\s+तिथि\s+बढ़ाई\s+गई/i;
@@ -745,6 +745,31 @@ export async function markPendingNoticePublished(
        WHERE id = ? AND queue_status IN ('PROCESSING', 'PENDING', 'RETRY', 'APPROVED')`
     )
     .bind(nowIso, telegramMessageId, nowIso, noticeId)
+    .run();
+  return (res.meta?.changes ?? 0) > 0;
+}
+
+/**
+ * Terminal skip callback from the publisher workflow (stale/noise/duplicate gates).
+ * Moves the claimed notice to REJECTED so it never lingers in PROCESSING until the
+ * dispatch lease expires and burns retries into DEAD_LETTER.
+ */
+export async function markPendingNoticeSkipped(
+  db: D1Database,
+  noticeId: string,
+  now: Date,
+  reason: string
+): Promise<boolean> {
+  const nowIso = now.toISOString();
+  const res = await db
+    .prepare(
+      `UPDATE live_pending_notices
+       SET queue_status = 'REJECTED', next_retry_at = NULL,
+           lease_token = NULL, lease_expires_at = NULL,
+           last_error = ?, updated_at = ?
+       WHERE id = ? AND queue_status IN ('PROCESSING', 'PENDING', 'RETRY', 'APPROVED')`
+    )
+    .bind(reason.slice(0, 200), nowIso, noticeId)
     .run();
   return (res.meta?.changes ?? 0) > 0;
 }

@@ -577,6 +577,40 @@ def _notify_worker_published(org: str, notice_id: str = '', telegram_message_id:
     return False
 
 
+def _notify_worker_skipped(org: str, reason: str, notice_id: str = '') -> bool:
+    """Mark a publisher-skipped (stale/noise/AI-filtered) notice terminal so its D1 lease does not expire and retry."""
+    admin_token = os.environ.get('ADMIN_API_TOKEN', '').strip()
+    if not admin_token:
+        print('CALLBACK_SKIPPED missing ADMIN_API_TOKEN', file=sys.stderr)
+        return False
+    payload: dict[str, str] = {'action': 'mark_skipped', 'org': org, 'reason': reason}
+    if notice_id:
+        payload['notice_id'] = notice_id
+    body = json.dumps(payload).encode('utf-8')
+    for attempt in range(3):
+        req = urllib.request.Request(
+            WORKER_SYNC_URL,
+            data=body,
+            headers={'Authorization': f'Bearer {admin_token}', 'Content-Type': 'application/json', 'User-Agent': UA},
+            method='POST',
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                resp.read()
+                print(f'CALLBACK_OK action=mark_skipped org={org} notice_id={notice_id} reason={reason} status={resp.status} attempt={attempt + 1}')
+                return True
+        except urllib.error.HTTPError as e:
+            print(f'CALLBACK_HTTP_ERR action=mark_skipped status={e.code} attempt={attempt + 1}', file=sys.stderr)
+            if e.code not in (429, 500, 502, 503, 504):
+                return False
+        except (urllib.error.URLError, TimeoutError, OSError) as e:
+            print(f'CALLBACK_NET_ERR action=mark_skipped attempt={attempt + 1} err={e}', file=sys.stderr)
+        if attempt < 2:
+            time.sleep(2 * (attempt + 1))
+    print(f'CALLBACK_FAILED action=mark_skipped org={org} notice_id={notice_id} attempts=3', file=sys.stderr)
+    return False
+
+
 def _save_deadline_to_d1(org: str, title: str, url: str, last_date: str) -> None:
     admin_token = os.environ.get('ADMIN_API_TOKEN', '').strip()
     if not admin_token or not last_date:
@@ -698,24 +732,35 @@ def main() -> int:
         print('Missing TELEGRAM_EXAM_ALERT_BOT_TOKEN', file=sys.stderr)
         return 1
 
+    def _skip(reason: str, message: str) -> int:
+        _notify_worker_skipped(args.org, reason, notice_id=args.notice_id)
+        print(message)
+        return 0
+
     allowed_hosts = build_allowed_hosts(load_all_portals())
     target_url = args.notice_url.strip()
 
     if re.search(r'\{\{|\}\}|\|\s*translate|\bsetting_hm\b', args.title, re.IGNORECASE) or re.search(
         r'#(?:sitesettings|main|content|skip|top|nav|footer|header)\b', target_url, re.IGNORECASE
     ):
-        print(f'SKIPPED_TEMPLATE_OR_UI_GARBAGE org={args.org} title={args.title[:70]} url={target_url[:80]}')
-        return 0
+        return _skip(
+            'template_or_ui_garbage',
+            f'SKIPPED_TEMPLATE_OR_UI_GARBAGE org={args.org} title={args.title[:70]} url={target_url[:80]}',
+        )
 
     website_date_verified = is_listing_date_fresh(args.listed_date.strip())
     if args.listed_date.strip() and not website_date_verified:
-        print(f'SKIPPED_STALE_WEBSITE_DATE org={args.org} date={args.listed_date.strip()} title={args.title[:70]}')
-        return 0
+        return _skip(
+            'stale_website_date',
+            f'SKIPPED_STALE_WEBSITE_DATE org={args.org} date={args.listed_date.strip()} title={args.title[:70]}',
+        )
     if not website_date_verified:
         stale_meta, stale_meta_ref = is_stale_pre_today(args.title, target_url)
         if stale_meta:
-            print(f'SKIPPED_STALE_PRE_TODAY org={args.org} date={stale_meta_ref} title={args.title[:70]}')
-            return 0
+            return _skip(
+                'stale_pre_today',
+                f'SKIPPED_STALE_PRE_TODAY org={args.org} date={stale_meta_ref} title={args.title[:70]}',
+            )
 
     # Multi-PDF Album mode (2-10 related PDFs bundled into ONE single compact Telegram message!)
     if args.album_urls.strip():
@@ -743,8 +788,10 @@ def main() -> int:
                     pdf_text = extract_pdf_text(first_pdf)
                     stale, stale_ref = is_stale_pre_today(args.title, album_urls[0], pdf_text)
                     if stale:
-                        print(f'SKIPPED_STALE_PRE_TODAY album={args.org} date={stale_ref}')
-                        return 0
+                        return _skip(
+                            'stale_pre_today_album',
+                            f'SKIPPED_STALE_PRE_TODAY album={args.org} date={stale_ref}',
+                        )
                     _, label, _ = classify(args.title)
                     summary = summarize_notice(args.org, args.title[:220], album_urls[0], label, extracted_text=pdf_text)
                     caption = build_frontpage_caption(args.org, args.title[:220], album_urls[0], summary, is_pdf=True)
@@ -765,16 +812,20 @@ def main() -> int:
         # 1. Try direct official PDF download first
         pdf_bytes, lm_stale_date = _download_official_pdf(target_url, allowed_hosts)
         if lm_stale_date and not website_date_verified:
-            print(f'SKIPPED_STALE_LAST_MODIFIED org={args.org} date={lm_stale_date} url={target_url[:80]}')
-            return 0
+            return _skip(
+                'stale_last_modified',
+                f'SKIPPED_STALE_LAST_MODIFIED org={args.org} date={lm_stale_date} url={target_url[:80]}',
+            )
         if pdf_bytes:
             is_pdf = True
             pdf_path = tmp / 'notice.pdf'
             pdf_path.write_bytes(pdf_bytes)
             stale_pdf_meta, stale_pdf_date = _is_pdf_metadata_stale(pdf_path)
             if stale_pdf_meta and not website_date_verified:
-                print(f'SKIPPED_STALE_PDF_METADATA org={args.org} date={stale_pdf_date} url={target_url[:80]}')
-                return 0
+                return _skip(
+                    'stale_pdf_metadata',
+                    f'SKIPPED_STALE_PDF_METADATA org={args.org} date={stale_pdf_date} url={target_url[:80]}',
+                )
             extracted_text = extract_pdf_text(pdf_path)
             png_path = render_pdf_first_page(
                 pdf_path,
@@ -794,8 +845,10 @@ def main() -> int:
             if embedded_pdf and not emb_stale:
                 emb_bytes, emb_lm_stale = _download_official_pdf(embedded_pdf, allowed_hosts)
                 if emb_lm_stale:
-                    print(f'SKIPPED_STALE_LAST_MODIFIED org={args.org} date={emb_lm_stale} url={embedded_pdf[:80]}')
-                    return 0
+                    return _skip(
+                        'stale_last_modified',
+                        f'SKIPPED_STALE_LAST_MODIFIED org={args.org} date={emb_lm_stale} url={embedded_pdf[:80]}',
+                    )
                 if emb_bytes:
                     is_pdf = True
                     target_url = embedded_pdf
@@ -803,8 +856,10 @@ def main() -> int:
                     pdf_path.write_bytes(emb_bytes)
                     stale_pdf_meta, stale_pdf_date = _is_pdf_metadata_stale(pdf_path)
                     if stale_pdf_meta:
-                        print(f'SKIPPED_STALE_PDF_METADATA org={args.org} date={stale_pdf_date} url={target_url[:80]}')
-                        return 0
+                        return _skip(
+                            'stale_pdf_metadata',
+                            f'SKIPPED_STALE_PDF_METADATA org={args.org} date={stale_pdf_date} url={target_url[:80]}',
+                        )
                     extracted_text = extract_pdf_text(pdf_path)
                     png_path = render_pdf_first_page(
                         pdf_path,
@@ -824,8 +879,10 @@ def main() -> int:
         if not website_date_verified:
             stale_body, stale_body_ref = is_stale_pre_today(args.title, target_url, extracted_text)
             if stale_body:
-                print(f'SKIPPED_STALE_PRE_TODAY org={args.org} date={stale_body_ref} url={target_url[:80]}')
-                return 0
+                return _skip(
+                    'stale_pre_today',
+                    f'SKIPPED_STALE_PRE_TODAY org={args.org} date={stale_body_ref} url={target_url[:80]}',
+                )
 
         _, label, _ = classify(args.title)
         summary = summarize_notice(
@@ -837,13 +894,14 @@ def main() -> int:
             image_path=png_path,
         )
         if summary.skip:
-            print(f'SKIPPED (AI filter): {args.org} -> {args.title[:80]}')
-            return 0
+            return _skip('ai_filter', f'SKIPPED (AI filter): {args.org} -> {args.title[:80]}')
 
         # If website listing row date wasn't available, fall back to Vision-read full date
         if not website_date_verified and summary.notice_date and not is_listing_date_fresh(summary.notice_date):
-            print(f'SKIPPED_STALE_VISION_DATE org={args.org} date={summary.notice_date} headline={summary.headline[:70]}')
-            return 0
+            return _skip(
+                'stale_vision_date',
+                f'SKIPPED_STALE_VISION_DATE org={args.org} date={summary.notice_date} headline={summary.headline[:70]}',
+            )
 
         caption = build_frontpage_caption(args.org, args.title[:220], target_url, summary, is_pdf=is_pdf)
         fname = f'{args.org}_{"PDF" if is_pdf else "Notice"}_@examindiano1.png'

@@ -43,6 +43,7 @@ import {
   recoverExpiredLeases,
   claimNextFairPendingNotice,
   markPendingNoticePublished,
+  markPendingNoticeSkipped,
   markPendingNoticeRetryOrDeadLetter,
   recordSchedulerRun,
   recordDeliveryMetric,
@@ -624,6 +625,16 @@ const INDIA_RELAY_FIRST_HOSTS = new Set<string>([
   'www.fci.gov.in',
   'uppbpb.gov.in',
   'www.uppbpb.gov.in',
+  'nabard.org',
+  'www.nabard.org',
+  'rpsc.rajasthan.gov.in',
+  'recruitment.rajasthan.gov.in',
+  'rrb.indianrailways.gov.in',
+  'www.rrbpatna.gov.in',
+  'www.rrbbnc.gov.in',
+  'www.rrbsecunderabad.gov.in',
+  'www.rrbkolkata.gov.in',
+  'www.rrcb.gov.in',
 ]);
 
 // JS-rendered / SPA portals whose notice boards are populated by Layer-2 Playwright scanner.
@@ -1378,6 +1389,142 @@ export async function handleHybridSyncRequest(request: Request, env: ModelAEnv &
     });
   }
 
+  if (action === 'enqueue_candidates') {
+    // Hybrid scanner handoff: every discovered notice enters the durable D1 queue
+    // (same pacing/dispatch/skip lifecycle as the official monitor) instead of
+    // publishing directly from GitHub Actions.
+    const portalId = String(body.portal_id ?? '').trim();
+    const org = String(body.org ?? '').trim();
+    const items = Array.isArray(body.items) ? (body.items as Array<Record<string, unknown>>) : [];
+    if (!portalId || !org) {
+      return Response.json({ ok: false, error: 'INVALID_PORTAL' }, { status: 400 });
+    }
+    const gov = await evaluatePortalAuthorization(db as unknown as D1Database, portalId);
+    const now = new Date();
+    const minFreshIso = istDateIso(now, -1);
+    const todayIsoNow = istDateIso(now, 0);
+    let enqueued = 0;
+    let held = 0;
+    let duplicates = 0;
+    let stale = 0;
+    let noise = 0;
+    let invalid = 0;
+    for (const raw of items.slice(0, 100)) {
+      const title = String(raw.title ?? '').replace(/\s+/g, ' ').trim().slice(0, 220);
+      const rawUrl = String(raw.url ?? '').trim();
+      if (!title || !rawUrl || rawUrl.length > 2048) {
+        invalid += 1;
+        continue;
+      }
+      let parsed: URL;
+      try {
+        parsed = new URL(rawUrl);
+      } catch {
+        invalid += 1;
+        continue;
+      }
+      if (
+        (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
+        parsed.username ||
+        parsed.password
+      ) {
+        invalid += 1;
+        continue;
+      }
+      const canonicalUrl = canonicalizeNoticeUrl(rawUrl);
+      const uHash = await sha256Hex(`${org}|${canonicalUrl}`);
+      const topicKey = canonicalTopicKey(org, title);
+      const tHash = await sha256Hex(`topic|${topicKey}`);
+      const listedRaw = String(raw.listed_date ?? '').trim();
+      const listedDate = /^\d{4}-\d{2}-\d{2}$/.test(listedRaw) ? listedRaw : '';
+      const websiteDateVerified = Boolean(
+        listedDate && listedDate >= minFreshIso && listedDate <= todayIsoNow,
+      );
+      if (listedDate && !websiteDateVerified) {
+        await saveHash(db, uHash, portalId, 'stale_old', title, canonicalUrl);
+        stale += 1;
+        continue;
+      }
+      if (!websiteDateVerified && isStalePreTodayNotice(title, canonicalUrl, '', now)) {
+        await saveHash(db, uHash, portalId, 'stale_old', title, canonicalUrl);
+        stale += 1;
+        continue;
+      }
+      const cls = classifyStudentNotice(title, canonicalUrl);
+      if (cls.noiseRejected) {
+        await saveHash(db, uHash, portalId, 'noise', title, canonicalUrl);
+        noise += 1;
+        continue;
+      }
+      const dedup = evaluateNoticeDeduplication({
+        title,
+        urlSeen: await hasHash(db, uHash),
+        topicSeen: await hasHash(db, tHash),
+      });
+      if (dedup.isDuplicate) {
+        duplicates += 1;
+        continue;
+      }
+      const initialStatus = gov.authorized ? 'PENDING' : 'HELD_UNAUTHORIZED';
+      const inserted = await enqueuePendingNotice(db as unknown as D1Database, {
+        id: `n_${uHash.slice(0, 24)}`,
+        portalId,
+        org,
+        originalTitle: title,
+        normalizedTitle: topicKey,
+        originalUrl: rawUrl,
+        canonicalUrl,
+        urlHash: uHash,
+        topicHash: tHash,
+        listedDate: websiteDateVerified ? listedDate : (listedDate || null),
+        observedAt: now.toISOString(),
+        noticeCategory: cls.category,
+        extractedMetadata: {
+          isPdf: isPdfLikeUrl(canonicalUrl),
+          dateSource: websiteDateVerified ? 'portal_listing' : 'fallback',
+          dedupReason: dedup.reason,
+          renderMode: gov.renderMode,
+          discovery: 'hybrid_scanner',
+        },
+        classificationResult: cls.reason,
+        authorizationStatus: gov.authorizationStatus,
+        initialStatus,
+      }).catch(() => false);
+      if (inserted) {
+        await saveHash(db, uHash, portalId, gov.authorized ? 'queued' : 'held', title, canonicalUrl);
+        if (evaluateNoticeDeduplication({ title, urlSeen: false, topicSeen: false }).useTopicHash) {
+          await saveHash(db, tHash, portalId, 'topic', title, canonicalUrl);
+        }
+        if (gov.authorized) enqueued += 1;
+        else held += 1;
+      } else {
+        await saveHash(db, uHash, portalId, 'queued', title, canonicalUrl);
+        duplicates += 1;
+      }
+    }
+    await recordDeliveryMetric(
+      db as unknown as D1Database,
+      'hybrid_enqueue',
+      portalId,
+      null,
+      gov.authorized ? 200 : 202,
+      `enqueued=${enqueued} held=${held} dup=${duplicates} stale=${stale} noise=${noise}`,
+      now.toISOString(),
+    ).catch(() => undefined);
+    return Response.json({
+      ok: true,
+      portal_id: portalId,
+      authorized: gov.authorized,
+      authorization_status: gov.authorizationStatus,
+      enqueued,
+      held,
+      duplicates,
+      stale,
+      noise,
+      invalid,
+    });
+  }
+
   if (action === 'mark_seen') {
     const portalId = String(body.portal_id ?? '').trim();
     const org = String(body.org ?? '').trim();
@@ -1460,6 +1607,26 @@ export async function handleHybridSyncRequest(request: Request, env: ModelAEnv &
         .run();
     }
     return Response.json({ ok: true, portal_id: portalId, notice_id: noticeId || null });
+  }
+
+  if (action === 'mark_skipped') {
+    const portalId = String(body.portal_id ?? body.org ?? '').trim().toLowerCase();
+    const noticeId = String(body.notice_id ?? '').trim();
+    const reason = String(body.reason ?? 'publisher_skipped').trim().slice(0, 200) || 'publisher_skipped';
+    const nowDt = new Date();
+    if (noticeId) {
+      await markPendingNoticeSkipped(db as unknown as D1Database, noticeId, nowDt, reason).catch(() => false);
+    }
+    await recordDeliveryMetric(
+      db as unknown as D1Database,
+      'publisher_skipped',
+      portalId || null,
+      noticeId || null,
+      200,
+      reason,
+      nowDt.toISOString(),
+    );
+    return Response.json({ ok: true, portal_id: portalId, notice_id: noticeId || null, reason });
   }
 
   return Response.json({ ok: false, error: 'UNKNOWN_ACTION' }, { status: 400 });
@@ -1663,7 +1830,7 @@ async function saveHash(
     .run();
 }
 
-const MIN_AUTOMATED_PUBLISH_GAP_MS = PACING_CONFIG.DEFAULT_BASE_GAP_MS; // 2 min base + 0..2 min bounded jitter (2-4 min spacing)
+const MIN_AUTOMATED_PUBLISH_GAP_MS = PACING_CONFIG.DEFAULT_BASE_GAP_MS; // 3 min base + 0..2 min bounded jitter (3-5 min spacing)
 const LAST_PUBLISH_KEY = 'system:last_group_publish_at';
 
 async function isPublishCooldownActive(db: LiveD1Database, now: Date, baseGapMs: number = MIN_AUTOMATED_PUBLISH_GAP_MS): Promise<boolean> {
@@ -1675,7 +1842,7 @@ async function isPublishCooldownActive(db: LiveD1Database, now: Date, baseGapMs:
     if (!row?.title) return false;
     const lastMs = Date.parse(row.title);
     if (Number.isNaN(lastMs)) return false;
-    // Bounded randomized jitter (0..120s) derived from last publish timestamp -> 2-4 min spacing
+    // Bounded randomized jitter (0..120s) derived from last publish timestamp -> 3-5 min spacing
     const jitterMs = (Math.floor(lastMs / 1000) % 121) * 1000;
     return now.getTime() - lastMs < baseGapMs + jitterMs;
   } catch {

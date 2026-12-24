@@ -99,6 +99,7 @@ describe('Model A Cloudflare Real-Time Monitor', () => {
       'UPPSC RO/ARO Exam Postponed Notice',
       'RRB NTPC Rescheduled Exam Date 2026',
       'Lekhpal Appointment Letter & Posting Order Distribution',
+      'Answer Key for SSC CGL Tier-1 Examination 2026',
       'UPSSSC लेखपाल नियुक्ति पत्र वितरण सूचना',
       'बिहार कर्मचारी चयन आयोग प्रवेश पत्र जारी',
     ];
@@ -113,6 +114,12 @@ describe('Model A Cloudflare Real-Time Monitor', () => {
       'Annual Transfer Order of Section Officers',
       'Quotation for Photocopier Maintenance',
       'Pension Order Revision for Retired Staff',
+      'Empanelled Hospitals',
+      'Tenders Notices',
+      'Tenders / Notices',
+      'Vacancy Position',
+      'TRIBUNAL VACANCY',
+      'Welcome to the New Website...',
     ];
     for (const title of negatives) {
       const res = classifyStudentNotice(title, 'https://upsssc.gov.in/admin.pdf');
@@ -366,9 +373,10 @@ describe('Model A Cloudflare Real-Time Monitor', () => {
     ]);
   });
 
-  it('F-05 & F-20: enforces 2-4 minute pacing bounds, 8-min workflow lease, and fail-closed portal governance', async () => {
-    expect(PACING_CONFIG.DEFAULT_BASE_GAP_MS).toBeGreaterThanOrEqual(120_000);
-    expect((PACING_CONFIG.DEFAULT_BASE_GAP_MS + PACING_CONFIG.DEFAULT_JITTER_MAX_MS)).toBeLessThanOrEqual(240_000);
+  it('F-05 & F-20: enforces 3-5 minute pacing bounds, 8-min workflow lease, and fail-closed portal governance', async () => {
+    expect(PACING_CONFIG.DEFAULT_BASE_GAP_MS).toBeGreaterThanOrEqual(180_000);
+    expect(PACING_CONFIG.DEFAULT_JITTER_MAX_MS).toBeLessThanOrEqual(120_000);
+    expect((PACING_CONFIG.DEFAULT_BASE_GAP_MS + PACING_CONFIG.DEFAULT_JITTER_MAX_MS)).toBeLessThanOrEqual(300_000);
     expect(PACING_CONFIG.DISPATCH_LEASE_TTL_MS).toBeGreaterThanOrEqual(60_000);
     expect(PACING_CONFIG.GITHUB_WORKFLOW_LEASE_TTL_MS).toBeGreaterThanOrEqual(480_000);
 
