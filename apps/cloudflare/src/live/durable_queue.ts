@@ -709,6 +709,32 @@ export async function claimNextFairPendingNotice(
     .all<PendingNoticeRow>();
 
   for (const row of candidates.results ?? []) {
+    if (NOISE_FILTER_RE.test(row.original_title ?? '')) {
+      // Terminal UI/navigation-label garbage queued before stricter noise filters:
+      // reject in place so it can never consume a paced Telegram publish slot.
+      const rejected = await db
+        .prepare(
+          `UPDATE live_pending_notices
+           SET queue_status = 'REJECTED', next_retry_at = NULL,
+               lease_token = NULL, lease_expires_at = NULL,
+               last_error = 'noise_filter_rejected', updated_at = ?
+           WHERE id = ? AND queue_status IN ('PENDING', 'APPROVED', 'RETRY')`
+        )
+        .bind(nowIso, row.id)
+        .run();
+      if ((rejected.meta?.changes ?? 0) > 0) {
+        await recordDeliveryMetric(
+          db,
+          'queue_noise_rejected',
+          row.portal_id,
+          row.id,
+          200,
+          (row.original_title ?? '').slice(0, 120),
+          nowIso,
+        ).catch(() => undefined);
+      }
+      continue;
+    }
     const leaseToken = `lease_${now.getTime()}_${Math.random().toString(36).slice(2, 10)}`;
     const leaseExpiresAt = new Date(now.getTime() + leaseTtlMs).toISOString();
     const claim = await db

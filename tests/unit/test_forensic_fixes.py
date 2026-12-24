@@ -1083,6 +1083,9 @@ class ProductionGapsRegressionTests(unittest.TestCase):
         self.assertIn("action === 'enqueue_candidates'", mon_ts)
         self.assertIn("action === 'mark_skipped'", mon_ts)
         self.assertIn('markPendingNoticeSkipped', mon_ts)
+        dq_ts = (ROOT / 'apps' / 'cloudflare' / 'src' / 'live' / 'durable_queue.ts').read_text(encoding='utf-8')
+        self.assertIn('noise_filter_rejected', dq_ts)
+        self.assertIn('queue_noise_rejected', dq_ts)
 
     def test_hybrid_scanner_js_flags_and_spa_playwright_extraction(self) -> None:
         by_id = {p['id']: p for p in hbs.HYBRID_PORTALS}
