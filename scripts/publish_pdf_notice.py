@@ -33,6 +33,7 @@ from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 from scripts.collectors.pdf_renderer import render_pdf_first_page
+from scripts.collectors.telegram_sender import send_telegram_document
 from scripts.live_exam_monitor import (
     build_allowed_hosts,
     classify,
@@ -122,19 +123,19 @@ def extract_listing_date_iso(row_text: str) -> str:
     return max(dates) if dates else ''
 
 
-def is_listing_date_fresh(listed_date_iso: str) -> bool:
+def is_listing_date_fresh(listed_date_iso: str, reference: datetime | None = None) -> bool:
     """Return True iff listed_date_iso is Today or Yesterday (IST)."""
     if not listed_date_iso or not re.match(r'^\d{4}-\d{2}-\d{2}$', listed_date_iso):
         return False
-    now_ist = datetime.now(UTC) + timedelta(hours=5, minutes=30)
+    now_ist = (reference or datetime.now(UTC)) + timedelta(hours=5, minutes=30)
     today_iso = now_ist.strftime('%Y-%m-%d')
     min_fresh_iso = (now_ist - timedelta(days=1)).strftime('%Y-%m-%d')
     return min_fresh_iso <= listed_date_iso <= today_iso
 
 
-def is_stale_pre_today(title: str, url: str, body_text: str = '') -> tuple[bool, str]:
+def is_stale_pre_today(title: str, url: str, body_text: str = '', reference: datetime | None = None) -> tuple[bool, str]:
     """Return (True, detected_date_or_year) if notice is explicitly dated before today (IST)."""
-    now_ist = datetime.now(UTC) + timedelta(hours=5, minutes=30)
+    now_ist = (reference or datetime.now(UTC)) + timedelta(hours=5, minutes=30)
     today_iso = now_ist.strftime('%Y-%m-%d')
     min_fresh_iso = (now_ist - timedelta(days=1)).strftime('%Y-%m-%d')
     current_year = int(today_iso[:4])
@@ -886,7 +887,16 @@ def main() -> int:
     ap.add_argument('--album-urls', default='', help='Optional JSON list of 2-10 official PDF URLs to bundle as one Telegram Album')
     ap.add_argument('--listed-date', default='', help='Optional YYYY-MM-DD publish date read from the website listing row')
     ap.add_argument('--notice-id', default='', help='Optional durable D1 notice ID for idempotent mark_published callback')
+    ap.add_argument('--observed-at', default='', help='Original queue discovery timestamp')
     args = ap.parse_args()
+    reference = None
+    if args.notice_id and args.observed_at:
+        try:
+            observed = datetime.fromisoformat(args.observed_at)
+            if observed.tzinfo is not None and observed <= datetime.now(UTC):
+                reference = observed.astimezone(UTC)
+        except ValueError:
+            pass
 
     token = os.environ.get('TELEGRAM_EXAM_ALERT_BOT_TOKEN', '').strip()
     chat_id = os.environ.get('TELEGRAM_EXAM_CHAT_ID', '-1005639528588').strip()
@@ -910,14 +920,14 @@ def main() -> int:
             f'SKIPPED_TEMPLATE_OR_UI_GARBAGE org={args.org} title={args.title[:70]} url={target_url[:80]}',
         )
 
-    website_date_verified = is_listing_date_fresh(args.listed_date.strip())
+    website_date_verified = is_listing_date_fresh(args.listed_date.strip(), reference)
     if args.listed_date.strip() and not website_date_verified:
         return _skip(
             'stale_website_date',
             f'SKIPPED_STALE_WEBSITE_DATE org={args.org} date={args.listed_date.strip()} title={args.title[:70]}',
         )
     if not website_date_verified:
-        stale_meta, stale_meta_ref = is_stale_pre_today(args.title, target_url)
+        stale_meta, stale_meta_ref = is_stale_pre_today(args.title, target_url, reference=reference)
         if stale_meta:
             return _skip(
                 'stale_pre_today',
@@ -948,7 +958,7 @@ def main() -> int:
                     first_pdf = Path(td) / 'first.pdf'
                     first_pdf.write_bytes(downloaded[0][1])
                     pdf_text = extract_pdf_text(first_pdf)
-                    stale, stale_ref = is_stale_pre_today(args.title, album_urls[0], pdf_text)
+                    stale, stale_ref = is_stale_pre_today(args.title, album_urls[0], pdf_text, reference)
                     if stale:
                         return _skip(
                             'stale_pre_today_album',
@@ -1003,10 +1013,10 @@ def main() -> int:
                 shot_path,
                 allowed_hosts,
             )
-            emb_stale, _ = is_stale_pre_today('', embedded_pdf) if embedded_pdf else (False, '')
+            emb_stale, _ = is_stale_pre_today('', embedded_pdf, reference=reference) if embedded_pdf else (False, '')
             if embedded_pdf and not emb_stale:
                 emb_bytes, emb_lm_stale = _download_official_pdf(embedded_pdf, allowed_hosts)
-                if emb_lm_stale:
+                if emb_lm_stale and not website_date_verified:
                     return _skip(
                         'stale_last_modified',
                         f'SKIPPED_STALE_LAST_MODIFIED org={args.org} date={emb_lm_stale} url={embedded_pdf[:80]}',
@@ -1017,7 +1027,7 @@ def main() -> int:
                     pdf_path = tmp / 'embedded.pdf'
                     pdf_path.write_bytes(emb_bytes)
                     stale_pdf_meta, stale_pdf_date = _is_pdf_metadata_stale(pdf_path)
-                    if stale_pdf_meta:
+                    if stale_pdf_meta and not website_date_verified:
                         return _skip(
                             'stale_pdf_metadata',
                             f'SKIPPED_STALE_PDF_METADATA org={args.org} date={stale_pdf_date} url={target_url[:80]}',
@@ -1034,14 +1044,14 @@ def main() -> int:
                 target_url = final_url
                 extracted_text = visible_text
 
-        if not png_path or not png_path.exists():
+        if not is_pdf and (not png_path or not png_path.exists()):
             return _skip(
                 'render_failed',
                 f'SKIPPED_RENDER_FAILED org={args.org} url={target_url[:100]}',
             )
 
         if not website_date_verified:
-            stale_body, stale_body_ref = is_stale_pre_today(args.title, target_url, extracted_text)
+            stale_body, stale_body_ref = is_stale_pre_today(args.title, target_url, extracted_text, reference)
             if stale_body:
                 return _skip(
                     'stale_pre_today',
@@ -1061,7 +1071,7 @@ def main() -> int:
             return _skip('ai_filter', f'SKIPPED (AI filter): {args.org} -> {args.title[:80]}')
 
         # If website listing row date wasn't available, fall back to Vision-read full date
-        if not website_date_verified and summary.notice_date and not is_listing_date_fresh(summary.notice_date):
+        if not website_date_verified and summary.notice_date and not is_listing_date_fresh(summary.notice_date, reference):
             return _skip(
                 'stale_vision_date',
                 f'SKIPPED_STALE_VISION_DATE org={args.org} date={summary.notice_date} headline={summary.headline[:70]}',
@@ -1070,7 +1080,17 @@ def main() -> int:
         caption = build_frontpage_caption(args.org, args.title[:220], target_url, summary, is_pdf=is_pdf)
         fname = f'{args.org}_{"PDF" if is_pdf else "Notice"}_@examindiano1.png'
         send_meta: dict[str, str] = {}
-        ok = send_photo(token, chat_id, png_path, caption, fname, out_meta=send_meta)
+        if is_pdf:
+            # Attach the original document when it was downloaded. A screenshot
+            # remains the fallback for notices that have no PDF attachment.
+            response = send_telegram_document(token, chat_id, pdf_path, caption)
+            ok = bool(response.get('ok'))
+            if ok:
+                message_id = (response.get('result') or {}).get('message_id')
+                if message_id is not None:
+                    send_meta['message_id'] = str(message_id)
+        else:
+            ok = send_photo(token, chat_id, png_path, caption, fname, out_meta=send_meta)
         if ok:
             _notify_worker_published(args.org, notice_id=args.notice_id, telegram_message_id=send_meta.get('message_id', ''))
             _save_deadline_to_d1(args.org, summary.headline or args.title, target_url, _extract_last_date_iso(extracted_text))
