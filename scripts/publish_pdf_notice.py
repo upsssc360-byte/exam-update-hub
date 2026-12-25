@@ -892,7 +892,7 @@ def main() -> int:
     reference = None
     if args.notice_id and args.observed_at:
         try:
-            observed = datetime.fromisoformat(args.observed_at.replace('Z', '+00:00'))
+            observed = datetime.fromisoformat(args.observed_at)
             if observed.tzinfo is not None and observed <= datetime.now(UTC):
                 reference = observed.astimezone(UTC)
         except ValueError:
