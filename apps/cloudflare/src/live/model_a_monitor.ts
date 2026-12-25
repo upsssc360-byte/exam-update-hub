@@ -901,6 +901,7 @@ export async function dispatchPdfFrontPageWorkflow(
   pdfUrl: string,
   listedDate = '',
   noticeId = '',
+  observedAt = '',
 ): Promise<boolean> {
   const token = ghToken.trim();
   if (!token) return false;
@@ -913,6 +914,7 @@ export async function dispatchPdfFrontPageWorkflow(
       listed_date: cleanListedDate,
     };
     if (noticeId.trim()) inputs.notice_id = noticeId.trim().slice(0, 80);
+    if (observedAt && !Number.isNaN(Date.parse(observedAt))) inputs.observed_at = observedAt;
     const resp = await fetch(
       'https://api.github.com/repos/upsssc360-byte/exam-update-hub/actions/workflows/publish-pdf-notice.yml/dispatches',
       {
@@ -1837,30 +1839,18 @@ const MIN_AUTOMATED_PUBLISH_GAP_MS = PACING_CONFIG.DEFAULT_BASE_GAP_MS; // 3 min
 const LAST_PUBLISH_KEY = 'system:last_group_publish_at';
 const LAST_WORKFLOW_PUBLISH_KEY = 'system:last_workflow_publish_at';
 
-/**
- * Cooldown threshold in ms from the anchor timestamp (last publish/dispatch).
- * Regular dispatches wait the full 3-min base + 0..50s jitter. When the anchor
- * is an actual workflow publish callback, the workflow's own dispatch-to-send
- * lead is compensated so the next real Telegram send stays within 3-5 min.
+/** Use the full minimum interval after a recorded delivery or dispatch.
+ * Workflow runtime is variable, so an estimated lead cannot shorten the interval.
  */
 export function publishCooldownThresholdMs(
   lastMs: number,
   baseGapMs: number = MIN_AUTOMATED_PUBLISH_GAP_MS,
-  workflowPublish = false,
+  _workflowPublish = false,
 ): number {
-  const lastSec = Math.floor(lastMs / 1000);
-  if (workflowPublish) {
-    const leadCompensated = Math.max(0, baseGapMs - PACING_CONFIG.WORKFLOW_DISPATCH_LEAD_MS);
-    const followupJitterMaxSec = Math.floor(
-      Math.min(PACING_CONFIG.DEFAULT_JITTER_MAX_MS, PACING_CONFIG.WORKFLOW_FOLLOWUP_JITTER_MAX_MS) / 1000,
-    );
-    const jitterMs = (lastSec % (followupJitterMaxSec + 1)) * 1000;
-    return leadCompensated + jitterMs;
-  }
-  // Kept at the configured cap (0..50s) so the 1-minute cron tick never adds a 6th minute.
+  const base = Math.max(MIN_AUTOMATED_PUBLISH_GAP_MS, baseGapMs);
   const jitterMaxSec = Math.floor(PACING_CONFIG.DEFAULT_JITTER_MAX_MS / 1000);
-  const jitterMs = (lastSec % (jitterMaxSec + 1)) * 1000;
-  return baseGapMs + jitterMs;
+  const jitterMs = (Math.floor(lastMs / 1000) % (jitterMaxSec + 1)) * 1000;
+  return base + jitterMs;
 }
 
 async function isPublishCooldownActive(db: LiveD1Database, now: Date, baseGapMs: number = MIN_AUTOMATED_PUBLISH_GAP_MS): Promise<boolean> {
@@ -1871,7 +1861,7 @@ async function isPublishCooldownActive(db: LiveD1Database, now: Date, baseGapMs:
       .first<{ title?: string }>();
     if (!row?.title) return false;
     const lastMs = Date.parse(row.title);
-    if (Number.isNaN(lastMs)) return false;
+    if (Number.isNaN(lastMs)) return true;
     let workflowPublish = false;
     try {
       const marker = await db
@@ -1886,7 +1876,8 @@ async function isPublishCooldownActive(db: LiveD1Database, now: Date, baseGapMs:
     }
     return now.getTime() - lastMs < publishCooldownThresholdMs(lastMs, baseGapMs, workflowPublish);
   } catch {
-    return false;
+    // Do not dispatch when the previous delivery time cannot be read.
+    return true;
   }
 }
 
@@ -1947,9 +1938,6 @@ export async function runModelAScheduledTick(
     env.PUBLISH_PUBLIC_CHANNEL !== 'true'
   ) {
     return { executed: false, reason: 'model_a_disabled', checkedPortals: 0, seededPortals: 0, published: 0 };
-  }
-  if (isSleepHoursIst(now)) {
-    return { executed: false, reason: 'sleep_window_ist', checkedPortals: 0, seededPortals: 0, published: 0 };
   }
   const token = (env.TELEGRAM_EXAM_ALERT_BOT_TOKEN ?? '').trim();
   const chatId = (env.TELEGRAM_EXAM_CHAT_ID ?? '-1005639528588').trim();
@@ -2276,7 +2264,8 @@ export async function runModelAScheduledTick(
     ? Number(env.MIN_PUBLISH_GAP_MS)
     : MIN_AUTOMATED_PUBLISH_GAP_MS;
   const cooldownActive = await isPublishCooldownActive(db, now, configuredGapMs);
-  if (!cooldownActive) {
+  // Discover overnight, but leave notices pending until the daytime delivery window.
+  if (!cooldownActive && !isSleepHoursIst(now)) {
     const claimed = await claimNextFairPendingNotice(db as unknown as D1Database, now, lastPubPortal || null);
     if (claimed) {
       const item = claimed.notice;
@@ -2287,7 +2276,6 @@ export async function runModelAScheduledTick(
       let pdfBytes: Uint8Array | null = null;
       let pageText = '';
       let targetUrl = item.canonical_url;
-      const websiteDateVerified = Boolean(item.listed_date && item.listed_date >= istDateIso(now, -1) && item.listed_date <= istDateIso(now, 0));
 
       if (meta.isPdf || isPdfLikeUrl(item.canonical_url)) {
         const resp = await fetchWithTimeout(item.canonical_url, 10_000);
@@ -2327,8 +2315,9 @@ export async function runModelAScheduledTick(
           item.org,
           item.original_title,
           targetUrl,
-          websiteDateVerified && item.listed_date ? item.listed_date : '',
+          item.listed_date ?? '',
           item.id,
+          item.observed_at,
         );
         if (dispatched) {
           dispatchedOk = true;
@@ -2583,7 +2572,7 @@ export async function processModelAQueueMessage(
   const row = await db
     .prepare('SELECT * FROM live_pending_notices WHERE id = ? LIMIT 1')
     .bind(payload.noticeId)
-    .first<{ id: string; queue_status: string; authorization_status: string; org: string; original_title: string; canonical_url: string; listed_date: string | null }>();
+    .first<{ id: string; queue_status: string; authorization_status: string; org: string; original_title: string; canonical_url: string; listed_date: string | null; observed_at: string }>();
   if (!row) return 'ack';
   if (row.queue_status === 'PUBLISHED' || row.queue_status === 'REJECTED' || row.queue_status === 'DEAD_LETTER') {
     return 'ack';
@@ -2614,6 +2603,7 @@ export async function processModelAQueueMessage(
       row.canonical_url,
       row.listed_date ?? '',
       row.id,
+      row.observed_at,
     );
     if (ok) {
       await markGroupPublishTimestamp(db as unknown as LiveD1Database, now);
