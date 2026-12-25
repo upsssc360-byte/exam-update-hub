@@ -246,6 +246,11 @@ export function isStalePreTodayNotice(
   return false;
 }
 
+export function isFreshListedDate(listedDate: string, now: Date): boolean {
+  return /^\d{4}-\d{2}-\d{2}$/.test(listedDate) &&
+    listedDate >= istDateIso(now, -1) && listedDate <= istDateIso(now, 0);
+}
+
 export function getIstClock(now: Date = new Date()): { hour: number; minute: number; totalMinutes: number } {
   const istMs = now.getTime() + 330 * 60_000;
   const d = new Date(istMs);
@@ -2174,7 +2179,14 @@ export async function runModelAScheduledTick(
     if (!isSeeded || unseededPageUrls.size > 0) {
       for (const c of candidates) {
         if (!isSeeded || seedOnlyUrls.has(c.absUrl)) {
-          const uHash = await sha256Hex(`${portal.org}|${c.absUrl}`);
+          // A newly added page can already contain today's notices. Keep those
+          // eligible for the normal queue and seed only older/undated links.
+          if (isFreshListedDate(c.listedDate, now)) {
+            seedOnlyUrls.delete(c.absUrl);
+            continue;
+          }
+          seedOnlyUrls.add(c.absUrl);
+          const uHash = await sha256Hex(`${portal.org}|${canonicalizeNoticeUrl(c.absUrl)}`);
           const tHash = await sha256Hex(`topic|${c.topicKey}`);
           await saveHash(db, uHash, portal.id, 'url', c.title, c.absUrl);
           await saveHash(db, tHash, portal.id, 'topic', c.title, c.absUrl);
@@ -2182,7 +2194,7 @@ export async function runModelAScheduledTick(
       }
       for (const b of borderline.slice(0, 50)) {
         if (!isSeeded || seedOnlyUrls.has(b.absUrl)) {
-          const uHash = await sha256Hex(`${portal.org}|${b.absUrl}`);
+          const uHash = await sha256Hex(`${portal.org}|${canonicalizeNoticeUrl(b.absUrl)}`);
           await saveHash(db, uHash, portal.id, 'seeded_borderline', b.title, b.absUrl);
         }
       }
@@ -2193,7 +2205,6 @@ export async function runModelAScheduledTick(
       if (!isSeeded) {
         await saveHash(db, baselineKey, portal.id, 'baseline', portal.org, portal.url);
         seededPortals += 1;
-        continue;
       }
     }
 
@@ -2205,7 +2216,9 @@ export async function runModelAScheduledTick(
       const bFresh = b.listedDate && b.listedDate >= minFreshIso && b.listedDate <= todayIsoNow ? 0 : 1;
       return aFresh - bFresh;
     });
-    for (const c of freshFirst.slice(0, 100)) {
+    let insertedThisScan = 0;
+    for (const c of freshFirst) {
+      if (insertedThisScan >= 100) break;
       if (seedOnlyUrls.has(c.absUrl)) continue;
       const canonicalUrl = canonicalizeNoticeUrl(c.absUrl);
       const uHash = await sha256Hex(`${portal.org}|${canonicalUrl}`);
@@ -2250,8 +2263,9 @@ export async function runModelAScheduledTick(
         classificationResult: cls.reason,
         authorizationStatus: portalGov.authorizationStatus,
         initialStatus,
-      }).catch(() => false);
+      });
       if (inserted) {
+        insertedThisScan += 1;
         if (portalGov.authorized) enqueued += 1;
         else heldUnauthorized += 1;
       }
