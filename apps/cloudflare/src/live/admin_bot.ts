@@ -21,12 +21,12 @@ import {
 } from './self_healing';
 
 export const AUTHORIZED_ADMIN_ID = 1138783169;
-const DEFAULT_GROUP_CHAT_ID = '-1005639528588';
 const REPO = 'upsssc360-byte/exam-update-hub';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
 export interface AdminBotEnv extends ModelAEnv {
   ADMIN_API_TOKEN?: string;
+  PUBLISH_PUBLIC_CHANNEL?: string;
   TELEGRAM_ADMIN_CHAT_ID?: string;
   TELEGRAM_WEBHOOK_SECRET?: string;
   GH_PERSONAL_ACCESS_TOKEN?: string;
@@ -175,7 +175,17 @@ async function tgApi(token: string, method: string, payload: Record<string, unkn
   }
 }
 
-async function replyAdmin(
+/**
+ * Public-channel publishing is an explicit opt-in. Without PUBLISH_PUBLIC_CHANNEL=true
+ * and a configured destination, the agent must not send anything to the public channel.
+ */
+export function resolvePublicChannel(env: AdminBotEnv): string | null {
+  if ((env.PUBLISH_PUBLIC_CHANNEL ?? '').trim() !== 'true') return null;
+  const chat = (env.TELEGRAM_EXAM_CHAT_ID ?? '').trim();
+  return chat.length > 0 ? chat : null;
+}
+
+export async function replyAdmin(
   token: string,
   chatId: number,
   text: string,
@@ -192,6 +202,9 @@ async function replyAdmin(
   }
   const res = await tgApi(token, 'sendMessage', payload);
   if (res?.ok === true) return true;
+  // Retry only when Telegram definitively rejected the HTML (400, not delivered).
+  // A null result (timeout/network) is ambiguous: the message may already exist, so never resend.
+  if (!(res && res.ok === false && res.error_code === 400)) return false;
   const plain: Record<string, unknown> = {
     chat_id: chatId,
     text: text.replace(/<[^>]+>/g, '').slice(0, 4000),
@@ -396,7 +409,7 @@ async function ghFetch(env: AdminBotEnv, path: string, init?: RequestInit): Prom
   }
 }
 
-async function executeAgentTool(
+export async function executeAgentTool(
   env: AdminBotEnv,
   db: LiveD1Database,
   token: string,
@@ -404,7 +417,7 @@ async function executeAgentTool(
   tool: string,
   args: Record<string, unknown>,
 ): Promise<string> {
-  const groupChatId = (env.TELEGRAM_EXAM_CHAT_ID ?? DEFAULT_GROUP_CHAT_ID).trim();
+  const groupChatId = resolvePublicChannel(env) ?? '';
 
   if (tool === 'get_system_status') {
     const counts = await db.prepare("SELECT COUNT(*) AS total FROM live_seen_notices WHERE kind = 'url'").first<{ total?: number }>();
@@ -554,6 +567,7 @@ async function executeAgentTool(
   }
 
   if (tool === 'publish_group_post_now') {
+    if (!resolvePublicChannel(env)) return JSON.stringify({ ok: false, error: 'PUBLIC_PUBLISHING_DISABLED' });
     const headline = String(args.headline ?? '').trim();
     const bullets = Array.isArray(args.bullets) ? args.bullets.map(String) : [];
     const linkUrl = String(args.url ?? '').trim();
@@ -575,6 +589,7 @@ async function executeAgentTool(
   }
 
   if (tool === 'publish_group_posts_batch') {
+    if (!resolvePublicChannel(env)) return JSON.stringify({ ok: false, error: 'PUBLIC_PUBLISHING_DISABLED', sent: 0 });
     const rawPosts = Array.isArray(args.posts) ? (args.posts as Array<Record<string, unknown>>) : [];
     let sentCount = 0;
     const errors: string[] = [];
@@ -659,7 +674,7 @@ async function executeAgentTool(
 
   if (tool === 'trigger_workflow') {
     const wf = String(args.workflow ?? '').trim();
-    const allowed = new Set(['deploy-production.yml', 'nightly-code-doctor.yml', 'live-exam-monitor.yml']);
+    const allowed = new Set(['nightly-code-doctor.yml', 'live-exam-monitor.yml']);
     if (!allowed.has(wf)) return JSON.stringify({ ok: false, error: 'Unsupported workflow' });
     const inputs =
       wf === 'deploy-production.yml'
@@ -769,7 +784,7 @@ async function handleMediaMessage(
   const caption = formatGroupCaption(headline, bullets);
 
   if (directPost) {
-    const groupChatId = (env.TELEGRAM_EXAM_CHAT_ID ?? DEFAULT_GROUP_CHAT_ID).trim();
+    const groupChatId = resolvePublicChannel(env) ?? '';
     const res =
       mediaType === 'photo'
         ? await tgApi(token, 'sendPhoto', { chat_id: groupChatId, photo: fileId, caption, parse_mode: 'HTML' })
@@ -832,9 +847,13 @@ async function handleCallback(
 ): Promise<void> {
   const data = cb.data ?? '';
   const chatId = cb.message?.chat.id ?? AUTHORIZED_ADMIN_ID;
-  const groupChatId = (env.TELEGRAM_EXAM_CHAT_ID ?? DEFAULT_GROUP_CHAT_ID).trim();
+  const groupChatId = resolvePublicChannel(env) ?? '';
 
   if (data.startsWith('post_draft:')) {
+    if (!resolvePublicChannel(env)) {
+      await tgApi(token, 'answerCallbackQuery', { callback_query_id: cb.id, text: 'Public publishing band hai.' });
+      return;
+    }
     const id = data.slice('post_draft:'.length);
     const draft = await db
       .prepare('SELECT media_type, file_id, caption FROM admin_drafts WHERE id = ? LIMIT 1')
@@ -999,10 +1018,9 @@ async function processTelegramUpdate(
     (incomingMsg.chat.type === 'group' || incomingMsg.chat.type === 'supergroup') &&
     ((incomingMsg.new_chat_members && incomingMsg.new_chat_members.length > 0) || Boolean(incomingMsg.left_chat_member))
   ) {
-    const groupChatId = (env.TELEGRAM_EXAM_CHAT_ID ?? DEFAULT_GROUP_CHAT_ID).trim();
+    const groupChatId = (env.TELEGRAM_EXAM_CHAT_ID ?? '').trim();
     const matchesTargetGroup =
       String(incomingMsg.chat.id) === groupChatId ||
-      String(incomingMsg.chat.id) === DEFAULT_GROUP_CHAT_ID ||
       (Boolean(incomingMsg.chat.username) && `@${incomingMsg.chat.username!.toLowerCase()}` === groupChatId.toLowerCase());
     if (matchesTargetGroup) {
       const delRes = await tgApi(token, 'deleteMessage', {

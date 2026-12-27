@@ -1,6 +1,7 @@
 """Comprehensive regression & integration tests for Forensic Audit Fixes (F-01 through F-20)."""
 from __future__ import annotations
 
+import email.utils
 import json
 import os
 import sqlite3
@@ -8,6 +9,7 @@ import ssl
 import unittest
 import urllib.parse
 import urllib.request
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
@@ -640,7 +642,8 @@ class PublishPdfNoticeHardeningTests(unittest.TestCase):
                 self.headers = {
                     'Content-Type': 'application/pdf',
                     'X-Final-URL': target,
-                    'Last-Modified': 'Wed, 23 Dec 2026 08:00:00 GMT',
+                    # Fresh Last-Modified: this test targets the size cap, not staleness (a fixed past date goes stale over time).
+                    'Last-Modified': email.utils.format_datetime(datetime.now(UTC), usegmt=True),
                 }
 
             def read(self, _n: int = -1) -> bytes:
