@@ -633,6 +633,8 @@ class PublishPdfNoticeHardeningTests(unittest.TestCase):
         self.assertIn('2020-01-01', stale[1])
 
     def test_worker_official_fetch_rejects_oversized_pdf(self) -> None:
+        from email.utils import formatdate
+
         target = 'https://upsssc.gov.in/ViewPdf.aspx?/abc=='
 
         class WorkerResp:
@@ -640,7 +642,7 @@ class PublishPdfNoticeHardeningTests(unittest.TestCase):
                 self.headers = {
                     'Content-Type': 'application/pdf',
                     'X-Final-URL': target,
-                    'Last-Modified': 'Wed, 23 Dec 2026 08:00:00 GMT',
+                    'Last-Modified': formatdate(usegmt=True),
                 }
 
             def read(self, _n: int = -1) -> bytes:
