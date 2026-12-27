@@ -473,11 +473,26 @@ def _fetch_via_relay(url: str) -> tuple[int, str]:
             time.sleep(1.0)
     print(f'RELAY_FAIL url={url} err={last_err}')
     if last_code == 503:
-        # Edge relay returns 503 when its tunnel/app is down; avoid burning the
-        # scan budget retrying every blocked host for the rest of this run.
-        _RELAY_DOWN_BASE = relay_base
-        print(f'RELAY_CIRCUIT_OPEN base={relay_base} status=503; skipping relay for remainder of run.')
+        # A 503 can be target-specific (the relay forwarded an upstream 503) or
+        # mean the edge relay/tunnel itself is down. Only open the circuit when
+        # the relay root is unhealthy too, so one blocked target cannot starve
+        # relay fallback for every other portal in this run.
+        if _relay_service_reachable(relay_base):
+            print(f'RELAY_TARGET_503 base={relay_base}; relay root healthy, continuing with other hosts.')
+        else:
+            _RELAY_DOWN_BASE = relay_base
+            print(f'RELAY_CIRCUIT_OPEN base={relay_base} status=503; skipping relay for remainder of run.')
     return 0, ''
+
+
+def _relay_service_reachable(relay_base: str) -> bool:
+    try:
+        root_req = urllib.request.Request(f'{relay_base}/', headers={'User-Agent': UA})
+        with urllib.request.urlopen(root_req, timeout=8) as root_resp:
+            body = root_resp.read(400).decode('utf-8', errors='replace')
+            return root_resp.status == 200 and 'exam-hub-india-relay' in body
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+        return False
 
 
 def _fetch_single_http_page(url: str) -> tuple[int, str]:

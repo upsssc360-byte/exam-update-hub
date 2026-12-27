@@ -492,6 +492,61 @@ class HybridScannerRegressionTests(unittest.TestCase):
             after_circuit.assert_not_called()
         hbs._RELAY_DOWN_BASE = ''
 
+    def test_relay_upstream_503_keeps_relay_available_for_other_hosts(self) -> None:
+        import io
+        import urllib.error
+
+        class FakeResp:
+            def __init__(self, body: bytes = b'{"ok":true,"service":"exam-hub-india-relay"}') -> None:
+                self.status = 200
+                self._body = body
+                self.headers = {'Content-Type': 'application/json'}
+
+            def read(self, _n: int = -1) -> bytes:
+                return self._body
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        env = {'INDIA_RELAY_URL': 'https://relay.example', 'INDIA_RELAY_TOKEN': 'tok'}
+        calls: list[str] = []
+
+        def fake_urlopen(req, timeout=0, context=None):
+            calls.append(req.full_url)
+            if '/fetch?' in req.full_url and 'upsssc.gov.in' in req.full_url:
+                raise urllib.error.HTTPError(
+                    req.full_url,
+                    503,
+                    'Service Unavailable',
+                    {},
+                    io.BytesIO(b'<html>upstream unavailable</html>'),
+                )
+            if req.full_url.endswith('/'):
+                return FakeResp()
+            return FakeResp(b'<html>ok</html>')
+
+        out = io.StringIO()
+        hbs._RELAY_DOWN_BASE = ''
+        try:
+            with (
+                mock.patch.dict(os.environ, env),
+                mock.patch('scripts.hybrid_blocked_scanner.urllib.request.urlopen', side_effect=fake_urlopen),
+                mock.patch('scripts.hybrid_blocked_scanner.time.sleep'),
+                mock.patch('sys.stdout', new=out),
+            ):
+                self.assertEqual(hbs._fetch_via_relay('https://upsssc.gov.in/Default.aspx'), (0, ''))
+                self.assertEqual(hbs._RELAY_DOWN_BASE, '')
+                self.assertEqual(hbs._fetch_via_relay('https://ssc.gov.in/x'), (200, '<html>ok</html>'))
+        finally:
+            hbs._RELAY_DOWN_BASE = ''
+        logged = out.getvalue()
+        self.assertIn('RELAY_TARGET_503', logged)
+        self.assertNotIn('RELAY_CIRCUIT_OPEN', logged)
+        self.assertTrue(any('ssc.gov.in' in c and '/fetch?' in c for c in calls))
+
 
 class PublishPdfNoticeHardeningTests(unittest.TestCase):
     def test_html_safe_caption_truncation_never_breaks_tags(self) -> None:
