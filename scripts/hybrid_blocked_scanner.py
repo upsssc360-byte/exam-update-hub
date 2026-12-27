@@ -432,6 +432,9 @@ def extract_next_page_urls(html_body: str, base_url: str, max_pages: int = MAX_P
 
 
 _RELAY_DOWN_BASE = ''
+# Hosts that already returned a target-specific 503 via the relay in this run;
+# skip further relay attempts for the same host so the scan budget is preserved.
+_RELAY_TARGET_503_ORIGINS: set[str] = set()
 
 
 def _fetch_via_relay(url: str) -> tuple[int, str]:
@@ -441,6 +444,9 @@ def _fetch_via_relay(url: str) -> tuple[int, str]:
     if not relay_base or not relay_tok:
         return 0, ''
     if _RELAY_DOWN_BASE == relay_base:
+        return 0, ''
+    target_host = (urllib.parse.urlsplit(url).hostname or '').lower()
+    if target_host and target_host in _RELAY_TARGET_503_ORIGINS:
         return 0, ''
     relay_url = f'{relay_base}/fetch?url={urllib.parse.quote(url, safe="")}'
     last_err = ''
@@ -478,6 +484,8 @@ def _fetch_via_relay(url: str) -> tuple[int, str]:
         # the relay root is unhealthy too, so one blocked target cannot starve
         # relay fallback for every other portal in this run.
         if _relay_service_reachable(relay_base):
+            if target_host:
+                _RELAY_TARGET_503_ORIGINS.add(target_host)
             print(f'RELAY_TARGET_503 base={relay_base}; relay root healthy, continuing with other hosts.')
         else:
             _RELAY_DOWN_BASE = relay_base
@@ -992,6 +1000,7 @@ def main() -> int:
 
     global _RELAY_DOWN_BASE
     _RELAY_DOWN_BASE = ''
+    _RELAY_TARGET_503_ORIGINS.clear()
 
     try:
         budget_seconds = int(os.environ.get('HYBRID_SCAN_BUDGET_SECONDS', '1080'))

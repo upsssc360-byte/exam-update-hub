@@ -530,6 +530,7 @@ class HybridScannerRegressionTests(unittest.TestCase):
 
         out = io.StringIO()
         hbs._RELAY_DOWN_BASE = ''
+        hbs._RELAY_TARGET_503_ORIGINS.clear()
         try:
             with (
                 mock.patch.dict(os.environ, env),
@@ -539,9 +540,13 @@ class HybridScannerRegressionTests(unittest.TestCase):
             ):
                 self.assertEqual(hbs._fetch_via_relay('https://upsssc.gov.in/Default.aspx'), (0, ''))
                 self.assertEqual(hbs._RELAY_DOWN_BASE, '')
+                calls_after_first = len(calls)
+                self.assertEqual(hbs._fetch_via_relay('https://upsssc.gov.in/AllNotifications.aspx'), (0, ''))
+                self.assertEqual(len(calls), calls_after_first)
                 self.assertEqual(hbs._fetch_via_relay('https://ssc.gov.in/x'), (200, '<html>ok</html>'))
         finally:
             hbs._RELAY_DOWN_BASE = ''
+            hbs._RELAY_TARGET_503_ORIGINS.clear()
         logged = out.getvalue()
         self.assertIn('RELAY_TARGET_503', logged)
         self.assertNotIn('RELAY_CIRCUIT_OPEN', logged)
