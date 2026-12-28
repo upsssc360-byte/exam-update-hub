@@ -32,6 +32,7 @@ import urllib.parse
 import urllib.request
 from datetime import UTC, datetime, timedelta
 
+from scripts.live_exam_monitor import build_allowed_hosts, is_official, load_all_portals
 from scripts.publish_pdf_notice import (
     extract_listing_date_iso,
     is_listing_date_fresh,
@@ -50,7 +51,7 @@ NOISE_RE = re.compile(
     r'transfer\s+order|annual\s+transfer|deputation\s+order|pension\s+order|'
     r'about\s+department|previous\s+exam\s+details|national\s+informatics\s+centre)\b|'
     r'निविदा|टेंडर|ई-निविदा|राष्ट्रीय\s+सूचना\s+विज्ञान\s+केंद्र|प्रचलित\s+भर्ती|शीर्ष\s+सूचनाएं|'
-    r'^(?:answer\s*keys?|public\s+notices?|tenders?\s*/?\s*notices?|interviews?|general\s+notices?|'
+    r'^(?:answer\s*keys?|public\s+notices?|tenders?\s*/?\s*notices?|interviews?|advertisements?|general\s+notices?|'
     r'recruitment\s+gos?|no\s+notification|waiting\s+list|career\s+notices?|vacanc(?:y|ies)|'
     r'admit\s+cards?|notification\s+english|check\s+eligibility|vacancy\s+position|'
     r'tribunal\s+vacanc(?:y|ies)|welcome\s+to\s+the\s+new\s+website\.{0,3}|'
@@ -1001,6 +1002,7 @@ def main() -> int:
     global _RELAY_DOWN_BASE
     _RELAY_DOWN_BASE = ''
     _RELAY_TARGET_503_ORIGINS.clear()
+    allowed_hosts = build_allowed_hosts(load_all_portals())
 
     try:
         budget_seconds = int(os.environ.get('HYBRID_SCAN_BUDGET_SECONDS', '1080'))
@@ -1135,6 +1137,8 @@ def main() -> int:
                     listed_date = entry_raw[2] if len(entry_raw) >= 3 else ""
                     clean = re.sub(r'\s+', ' ', title).strip()
                     if len(clean) < 8 or abs_url in seen_urls:
+                        continue
+                    if not is_official(abs_url, allowed_hosts):
                         continue
                     if NOISE_RE.search(clean) or NAV_GARBAGE_RE.match(clean):
                         continue

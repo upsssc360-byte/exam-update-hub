@@ -459,6 +459,9 @@ def _capture_webpage_screenshot(
         if h.strip()
     }
     target_host = (urllib.parse.urlsplit(url).hostname or '').lower()
+    if not is_official(url, allowed_hosts):
+        print(f'SCREENSHOT_FAIL host={target_host} reason=unofficial_url', file=sys.stderr)
+        return False, url, '', None
     allow_insecure_https = target_host in insecure_hosts
     if allow_insecure_https:
         print(f'PLAYWRIGHT_TLS_INSECURE_OPT_IN host={target_host}', file=sys.stderr)
@@ -477,6 +480,9 @@ def _capture_webpage_screenshot(
             resp = page.goto(url, wait_until='domcontentloaded', timeout=22000)
             page.wait_for_timeout(3000)
             final_url = page.url or url
+            if not is_official(final_url, allowed_hosts):
+                print(f'SCREENSHOT_FAIL host={target_host} reason=offsite_redirect', file=sys.stderr)
+                return False, final_url, '', None
             if resp and resp.status >= 400:
                 print(f'SCREENSHOT_FAIL host={target_host} reason=http_status status={resp.status}', file=sys.stderr)
                 return False, final_url, '', None
@@ -911,6 +917,14 @@ def main() -> int:
 
     allowed_hosts = build_allowed_hosts(load_all_portals())
     target_url = args.notice_url.strip()
+
+    # Fail closed: never fetch, screenshot, or publish a non-official URL even if
+    # an upstream scanner or queue row was poisoned with an external link.
+    if not is_official(target_url, allowed_hosts):
+        return _skip(
+            'unofficial_url',
+            f'SKIPPED_UNOFFICIAL_URL org={args.org} url={target_url[:100]}',
+        )
 
     if re.search(r'\{\{|\}\}|\|\s*translate|\bsetting_hm\b', args.title, re.IGNORECASE) or re.search(
         r'#(?:sitesettings|main|content|skip|top|nav|footer|header)\b', target_url, re.IGNORECASE

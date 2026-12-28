@@ -4,6 +4,7 @@ import {
   canonicalTopicKey,
   cleanRawTitle,
   fetchExtraApiLinks,
+  handleHybridSyncRequest,
   handleOfficialFetchRequest,
   isGenericAnchor,
   isOfficialUrl,
@@ -402,6 +403,51 @@ describe('Model A Cloudflare Real-Time Monitor', () => {
     const protectedPortal = await evaluatePortalAuthorization(undefined, 'ssc');
     expect(protectedPortal.authorized).toBe(true);
     expect(protectedPortal.authorizationStatus).toBe('protected_approved');
+  });
+});
+
+describe('Hybrid sync fail-closed enqueue validation', () => {
+  const endpoint = 'https://exam-update-hub-prod-worker.ahs864260.workers.dev/api/internal/hybrid-sync';
+
+  it('rejects external URLs and generic advertisement headings without queue writes', async () => {
+    const statements: string[] = [];
+    const fakeDb = {
+      prepare: (sql: string) => {
+        statements.push(sql);
+        const stmt = {
+          bind: (..._args: unknown[]) => stmt,
+          run: async () => ({ meta: { changes: 0 } }),
+          first: async () => null,
+          all: async () => ({ results: [] }),
+        };
+        return stmt;
+      },
+    };
+    const req = new Request(endpoint, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer test-admin-token', 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'enqueue_candidates',
+        portal_id: 'mp_psc',
+        org: 'MPPSC',
+        items: [
+          { title: 'e-Certificate - State Eligibility Test 2025', url: 'https://mppsc2026.com' },
+          { title: 'Advertisements', url: 'https://mppsc.mp.gov.in/Advertisement' },
+        ],
+      }),
+    });
+    const resp = await handleHybridSyncRequest(req, {
+      ADMIN_API_TOKEN: 'test-admin-token',
+      DB: fakeDb as never,
+    });
+    expect(resp.status).toBe(200);
+    const body = await resp.json();
+    expect(body.ok).toBe(true);
+    expect(body.enqueued).toBe(0);
+    expect(body.unofficial).toBe(1);
+    expect(body.noise).toBe(1);
+    expect(isOfficialUrl('https://mppsc2026.com')).toBe(false);
+    expect(statements.some((sql) => /INSERT\s+INTO\s+live_pending_notices/i.test(sql))).toBe(false);
   });
 });
 

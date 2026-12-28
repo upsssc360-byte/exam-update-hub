@@ -1378,6 +1378,7 @@ export async function handleHybridSyncRequest(request: Request, env: ModelAEnv &
     }
     const unseen: Array<{ title: string; url: string; uHash: string; tHash: string }> = [];
     for (const it of items.slice(0, 80)) {
+      if (!isOfficialUrl(it.url)) continue;
       const uHash = await sha256Hex(`${org}|${it.url}`);
       const tHash = await sha256Hex(`topic|${canonicalTopicKey(org, it.title)}`);
       if (!(await hasHash(db, uHash)) && !(await hasHash(db, tHash))) {
@@ -1416,6 +1417,7 @@ export async function handleHybridSyncRequest(request: Request, env: ModelAEnv &
     let stale = 0;
     let noise = 0;
     let invalid = 0;
+    let unofficial = 0;
     for (const raw of items.slice(0, 100)) {
       const title = String(raw.title ?? '').replace(/\s+/g, ' ').trim().slice(0, 220);
       const rawUrl = String(raw.url ?? '').trim();
@@ -1436,6 +1438,10 @@ export async function handleHybridSyncRequest(request: Request, env: ModelAEnv &
         parsed.password
       ) {
         invalid += 1;
+        continue;
+      }
+      if (!isOfficialUrl(rawUrl)) {
+        unofficial += 1;
         continue;
       }
       const canonicalUrl = canonicalizeNoticeUrl(rawUrl);
@@ -1515,7 +1521,7 @@ export async function handleHybridSyncRequest(request: Request, env: ModelAEnv &
       portalId,
       null,
       gov.authorized ? 200 : 202,
-      `enqueued=${enqueued} held=${held} dup=${duplicates} stale=${stale} noise=${noise}`,
+      `enqueued=${enqueued} held=${held} dup=${duplicates} stale=${stale} noise=${noise} unofficial=${unofficial}`,
       now.toISOString(),
     ).catch(() => undefined);
     return Response.json({
@@ -1529,6 +1535,7 @@ export async function handleHybridSyncRequest(request: Request, env: ModelAEnv &
       stale,
       noise,
       invalid,
+      unofficial,
     });
   }
 

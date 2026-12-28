@@ -552,8 +552,53 @@ class HybridScannerRegressionTests(unittest.TestCase):
         self.assertNotIn('RELAY_CIRCUIT_OPEN', logged)
         self.assertTrue(any('ssc.gov.in' in c and '/fetch?' in c for c in calls))
 
+    def test_hybrid_scanner_rejects_unofficial_links_and_generic_advertisement_titles(self) -> None:
+        hbs_src = (ROOT / 'scripts' / 'hybrid_blocked_scanner.py').read_text(encoding='utf-8')
+        self.assertIn('allowed_hosts = build_allowed_hosts(load_all_portals())', hbs_src)
+        self.assertIn('if not is_official(abs_url, allowed_hosts):', hbs_src)
+        self.assertTrue(hbs.NOISE_RE.search('Advertisements'))
+        self.assertFalse(hbs.NOISE_RE.search('Advertisement No 05/2026 Recruitment'))
+
 
 class PublishPdfNoticeHardeningTests(unittest.TestCase):
+    def test_publisher_fails_closed_on_unofficial_urls_before_network_or_screenshot(self) -> None:
+        import io
+        import sys
+
+        self.assertFalse(ppn.is_official('https://mppsc2026.com', frozenset()))
+        self.assertTrue(ppn.is_official('https://mppsc.mp.gov.in/Advertisement', frozenset()))
+        self.assertEqual(
+            ppn._capture_webpage_screenshot('https://mppsc2026.com', Path('unused.png'), frozenset()),
+            (False, 'https://mppsc2026.com', '', None),
+        )
+        pub_src = (ROOT / 'scripts' / 'publish_pdf_notice.py').read_text(encoding='utf-8')
+        self.assertIn('reason=unofficial_url', pub_src)
+        self.assertIn('reason=offsite_redirect', pub_src)
+
+        out = io.StringIO()
+        with (
+            mock.patch.object(
+                sys,
+                'argv',
+                [
+                    'publish_pdf_notice.py',
+                    '--org',
+                    'MPPSC',
+                    '--title',
+                    'e-Certificate - State Eligibility Test 2025',
+                    '--url',
+                    'https://mppsc2026.com',
+                ],
+            ),
+            mock.patch.dict(os.environ, {'TELEGRAM_EXAM_ALERT_BOT_TOKEN': 'tok'}, clear=False),
+            mock.patch.object(ppn, '_notify_worker_skipped') as skip_cb,
+            mock.patch('sys.stdout', new=out),
+        ):
+            rc = ppn.main()
+        self.assertEqual(rc, 0)
+        skip_cb.assert_called_once_with('MPPSC', 'unofficial_url', notice_id='')
+        self.assertIn('SKIPPED_UNOFFICIAL_URL', out.getvalue())
+
     def test_html_safe_caption_truncation_never_breaks_tags(self) -> None:
         bullets = ['अ' * 350, 'ब' * 350, 'स' * 350, 'द' * 350]
         summary = ppn.NoticeSummary(
