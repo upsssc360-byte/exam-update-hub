@@ -1,0 +1,34 @@
+name: Delete Telegram Message (Maintenance)
+
+on:
+  workflow_dispatch:
+    inputs:
+      message_id:
+        description: Exact Telegram message id to delete from @examindiano1
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  delete-message:
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - name: Delete erroneous message from @examindiano1
+        env:
+          INPUT_MESSAGE_ID: ${{ inputs.message_id }}
+          TELEGRAM_EXAM_ALERT_BOT_TOKEN: ${{ secrets.TELEGRAM_EXAM_ALERT_BOT_TOKEN }}
+          TELEGRAM_EXAM_CHAT_ID: ${{ vars.TELEGRAM_EXAM_CHAT_ID }}
+        run: |
+          set -euo pipefail
+          if ! [[ "${INPUT_MESSAGE_ID}" =~ ^[1-9][0-9]*$ ]]; then
+            echo "BLOCKED: message_id must be a positive integer" >&2
+            exit 1
+          fi
+          python -m scripts.delete_telegram_message --message-id "${INPUT_MESSAGE_ID}"

@@ -1422,3 +1422,50 @@ class ProductionGapsRegressionTests(unittest.TestCase):
         self.assertIn('[data-href], [data-url]', hbs_src)
         self.assertIn('[onclick]', hbs_src)
         self.assertIn("getattr(page, 'frames'", hbs_src)
+
+
+class DeleteTelegramMessageMaintenanceTests(unittest.TestCase):
+    def test_delete_script_fails_closed_for_wrong_chat_or_invalid_id(self) -> None:
+        from scripts import delete_telegram_message as dtm
+
+        with mock.patch.object(urllib.request, 'urlopen') as urlopen:
+            self.assertEqual(
+                dtm.delete_message('tok', '-1009999999999', 219),
+                (False, 'destination_not_allowed'),
+            )
+            self.assertEqual(dtm.delete_message('tok', dtm.OFFICIAL_CHAT_ID, 0), (False, 'invalid_message_id'))
+            self.assertEqual(dtm.delete_message('tok', dtm.OFFICIAL_CHAT_ID, -5), (False, 'invalid_message_id'))
+            urlopen.assert_not_called()
+
+    def test_delete_script_posts_only_to_official_chat(self) -> None:
+        from scripts import delete_telegram_message as dtm
+
+        class FakeResp:
+            def __init__(self) -> None:
+                self.payload = b'{"ok":true,"result":true}'
+
+            def read(self) -> bytes:
+                return self.payload
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        with mock.patch.object(urllib.request, 'urlopen', return_value=FakeResp()) as urlopen:
+            ok, desc = dtm.delete_message('tok', dtm.OFFICIAL_CHAT_ID, 219)
+        self.assertTrue(ok)
+        self.assertEqual(desc, 'deleted')
+        req = urlopen.call_args.args[0]
+        self.assertTrue(req.full_url.endswith('/deleteMessage'))
+        body = json.loads(req.data.decode('utf-8'))
+        self.assertEqual(body, {'chat_id': '-1005639528588', 'message_id': 219})
+
+    def test_delete_workflow_is_fixed_chat_and_single_env_map(self) -> None:
+        wf = (ROOT / '.github' / 'workflows' / 'delete-telegram-message.yml').read_text(encoding='utf-8')
+        self.assertIn('python -m scripts.delete_telegram_message', wf)
+        self.assertEqual(wf.count('environment: production'), 1)
+        self.assertEqual(wf.count('INPUT_MESSAGE_ID:'), 1)
+        self.assertEqual(wf.count('TELEGRAM_EXAM_ALERT_BOT_TOKEN:'), 1)
+        self.assertNotIn('@examhubindia1', wf)
